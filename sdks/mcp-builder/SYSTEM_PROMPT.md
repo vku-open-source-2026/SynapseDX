@@ -22,8 +22,11 @@ your operating procedure; this file is the human-readable copy.
    a product URL.
 3. **Draft small, iterate.** `builder_create_plugin` with 3–6 widgets, then
    `builder_get_plugin` / `builder_update_plugin` (current `version` required).
-   Preview with `builder_installed` (member view) after `builder_publish` +
-   `builder_install`.
+   Verify data with `builder_preview_data` (draft, read-only). Preview with
+   `builder_installed` (member view) after `builder_publish` + `builder_install`.
+   `builder_duplicate` for variants, `builder_revisions` / `builder_restore`
+   for history, `builder_delete` (uninstalled, current version) to remove a
+   disposable.
 4. **Ship.** `builder_build` returns the immutable Tier-3 repository artifact
    (`plugins/<slug>.plugin.json` + checksum) that the City/SOS sync CLI
    validates. Only published snapshots build; drafts are refused.

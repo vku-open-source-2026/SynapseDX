@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { handleMessage } from "./server";
+import { PassThrough } from "node:stream";
+import { handleMessage, serve } from "./server";
 import { TOOLS } from "./tools";
 import { DxClient } from "./dxClient";
 
@@ -61,6 +62,7 @@ describe("mcp server protocol", () => {
       assert.ok(names.includes(expected), `missing tool ${expected}`);
     }
     assert.equal(names.length, TOOLS.length);
+    assert.equal(names.length, 20);
   });
 
   it("answers builder_guide without network", async () => {
@@ -122,5 +124,67 @@ describe("mcp server protocol", () => {
       }),
     );
     assert.equal(reply.error.code, -32601);
+  });
+
+  it("answers ping and defaults the protocol version", async () => {
+    const pong = parse(
+      await handleMessage(testClient(), {}, {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "ping",
+        params: {},
+      }),
+    );
+    assert.deepEqual(pong.result, {});
+    const init = parse(
+      await handleMessage(testClient(), {}, {
+        jsonrpc: "2.0",
+        id: 8,
+        method: "initialize",
+        params: {},
+      }),
+    );
+    assert.equal(init.result.protocolVersion, "2024-11-05");
+  });
+
+  it("rejects malformed requests and non-object arguments", async () => {
+    const bad = parse(
+      await handleMessage(testClient(), {}, {
+        jsonrpc: "1.0",
+        id: 9,
+        method: "tools/list",
+      }),
+    );
+    assert.equal(bad.error.code, -32600);
+    const badArgs = parse(
+      await handleMessage(testClient(), {}, {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: { name: "builder_guide", arguments: [1, 2] },
+      }),
+    );
+    assert.equal(badArgs.error.code, -32602);
+  });
+
+  it("serves batches, parse errors and single lines over streams", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let text = "";
+    output.on("data", (d) => { text += d; });
+    serve(testClient(), input as any, output as any);
+    input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    input.write('[{"jsonrpc":"2.0","id":11,"method":"ping","params":{}},{"jsonrpc":"2.0","id":12,"method":"nope","params":{}}]\n');
+    input.write('not json\n');
+    input.write('{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"builder_guide","arguments":{}}}\n');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const lines = text.trim().split("\n");
+    assert.equal(lines.length, 3);
+    const batch = JSON.parse(lines[0]);
+    assert.equal(batch.length, 2);
+    assert.deepEqual(batch[0].result, {});
+    assert.equal(batch[1].error.code, -32601);
+    assert.equal(JSON.parse(lines[1]).error.code, -32700);
+    assert.ok(JSON.parse(lines[2]).result.content[0].text.includes("builder_publish"));
   });
 });

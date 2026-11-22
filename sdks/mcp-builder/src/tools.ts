@@ -176,6 +176,67 @@ export const TOOLS: ToolDef[] = [
       "List same-organization workflow artifacts available for binding form widgets (id, name, active state).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
+  {
+    name: "builder_delete",
+    description:
+      "Delete a plugin draft and its history. Requires the current version and refuses installed plugins — uninstall first. Irreversible.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, version: { type: "number" } },
+      required: ["id", "version"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_duplicate",
+    description: "Duplicate a plugin into a new draft (save as copy). The source is never modified.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        slug: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_revisions",
+    description: "List the immutable revision history of a plugin.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_restore",
+    description: "Restore a stored revision into a new draft version. History stays immutable.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, version: { type: "number" } },
+      required: ["id", "version"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_preview_data",
+    description:
+      "Preview one draft widget's live data through the exact member read path before publishing. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        widgetId: { type: "string" },
+        limit: { type: "number" },
+        search: { type: "string" },
+      },
+      required: ["id", "widgetId"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const GUIDE = `SynapseDX LCDP builder — business description to running app.
@@ -291,6 +352,37 @@ export async function dispatch(
     }
     case "builder_workflow_artifacts":
       return client.workflowArtifacts();
+    case "builder_delete": {
+      const id = requireString(args, "id");
+      if (typeof args.version !== "number") {
+        throw argError('"version" must be a number (from builder_get_plugin)');
+      }
+      return client.deletePlugin(id, args.version);
+    }
+    case "builder_duplicate": {
+      const id = requireString(args, "id");
+      const options: { name?: string; slug?: string } = {};
+      if (args.name !== undefined) options.name = String(args.name);
+      if (args.slug !== undefined) options.slug = String(args.slug);
+      return client.duplicatePlugin(id, options);
+    }
+    case "builder_revisions":
+      return client.listRevisions(requireString(args, "id"));
+    case "builder_restore": {
+      const id = requireString(args, "id");
+      if (typeof args.version !== "number") {
+        throw argError('"version" must be an existing revision number');
+      }
+      return client.restoreRevision(id, args.version);
+    }
+    case "builder_preview_data": {
+      const id = requireString(args, "id");
+      const widgetId = requireString(args, "widgetId");
+      return client.previewWidgetData(id, widgetId, {
+        ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+        ...(typeof args.search === "string" ? { search: args.search } : {}),
+      });
+    }
     default: {
       const error = new Error(`Unknown tool '${name}'`);
       (error as { code?: string }).code = "method_not_found";

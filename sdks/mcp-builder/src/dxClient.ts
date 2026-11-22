@@ -179,6 +179,47 @@ export class DxClient {
     });
   }
 
+  deletePlugin(id: string, version: number): Promise<unknown> {
+    return this.request<unknown>(
+      `${BASE}/plugins/${encodeURIComponent(id)}`,
+      { method: "DELETE", body: JSON.stringify({ version }) },
+    );
+  }
+
+  duplicatePlugin(id: string, options?: { name?: string; slug?: string }): Promise<unknown> {
+    return this.request<unknown>(
+      `${BASE}/plugins/${encodeURIComponent(id)}/duplicate`,
+      { method: "POST", body: JSON.stringify(options ?? {}) },
+    );
+  }
+
+  listRevisions(id: string): Promise<unknown> {
+    return this.request<unknown>(
+      `${BASE}/plugins/${encodeURIComponent(id)}/revisions`,
+    );
+  }
+
+  restoreRevision(id: string, version: number): Promise<unknown> {
+    return this.request<unknown>(
+      `${BASE}/plugins/${encodeURIComponent(id)}/revisions/${encodeURIComponent(String(version))}/restore`,
+      { method: "POST" },
+    );
+  }
+
+  previewWidgetData(
+    id: string,
+    widgetId: string,
+    query?: { limit?: number; search?: string; action?: string },
+  ): Promise<unknown> {
+    const params = new URLSearchParams();
+    params.set("limit", String(query?.limit ?? 25));
+    if (query?.search) params.set("search", query.search);
+    if (query?.action) params.set("action", query.action);
+    return this.request<unknown>(
+      `${BASE}/plugins/${encodeURIComponent(id)}/preview/widgets/${encodeURIComponent(widgetId)}/data?${params}`,
+    );
+  }
+
   workflowArtifacts(): Promise<unknown> {
     return this.request<unknown>(ARTIFACTS);
   }

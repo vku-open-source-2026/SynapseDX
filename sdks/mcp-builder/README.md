@@ -59,13 +59,18 @@ paste a token — never commit the real file):
 Claude Code / Cursor accept the same shape as an MCP stdio server
 (`synapsedx-mcp-builder -- SYNAPSEDX_TOKEN=…`).
 
-## Tools (15)
+## Tools (20)
 
 `builder_guide`, `builder_catalog`, `builder_list_plugins`,
 `builder_get_plugin`, `builder_create_plugin`, `builder_update_plugin`,
-`builder_publish`, `builder_unpublish`, `builder_install`, `builder_uninstall`,
+`builder_publish`, `builder_unpublish`, `builder_delete`, `builder_duplicate`,
+`builder_revisions`, `builder_restore`, `builder_install`, `builder_uninstall`,
 `builder_installed`, `builder_export`, `builder_build`, `builder_import`,
-`builder_workflow_artifacts`.
+`builder_preview_data`, `builder_workflow_artifacts`.
+
+Deliberately out of scope (console/operator-owned): runtime token minting
+(secrets must never pass through an AI transcript), member management,
+form execution, workflow artifact authoring, dataset provisioning.
 
 See `SYSTEM_PROMPT.md` for the business-to-plugin playbook the agent follows.
 
