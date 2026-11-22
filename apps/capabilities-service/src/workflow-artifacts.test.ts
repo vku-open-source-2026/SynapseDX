@@ -813,6 +813,66 @@ test('workflow import rejects malformed, unsafe and oversized definitions', asyn
 
     // Invalid imports never create a Tier-1 workflow.
     assert.equal(harness.fake.workflows.size, 0);
+
+    // A dynamic URL expression is accepted ONLY on a node that declares a
+    // public-HTTPS origin allowlist; the Tier-1 engine enforces that allowlist
+    // on the resolved URL at runtime (engine assertCredentialOrigin), which is
+    // the real SSRF boundary for record-id URLs.
+    const dynamicAllowed = await call(harness, '/v1/capabilities/workflow-artifacts/import', {
+      method: 'POST',
+      token: 'user-token',
+      body: {
+        name: 'Dynamic record read',
+        activate: true,
+        definition: {
+          nodes: [{
+            name: 'Read record', type: 'n8n-nodes-base.httpRequest',
+            parameters: {
+              method: 'GET',
+              url: "={{ 'https://synapsedx.sbs/v1/capabilities/datasets/x/records/' + $json.encodedId }}",
+              auth: { credentialRef: 'synapsedx-organization', header: 'X-API-Key', allowedOrigins: ['https://synapsedx.sbs'] },
+            },
+          }],
+          connections: {},
+        },
+      },
+    });
+    assert.equal(dynamicAllowed.status, 201, JSON.stringify(dynamicAllowed.body));
+    assert.equal(dynamicAllowed.body.active, true);
+    // Exactly one Tier-1 workflow exists after the whole gauntlet: the
+    // allowlisted dynamic-URL import above.
+    assert.equal(harness.fake.workflows.size, 1);
+
+    // The allowlist itself must be public, exact and https-only.
+    for (const [label, origins] of [
+      ['private origin', ['http://127.0.0.1:8082']],
+      ['plaintext origin', ['http://synapsedx.sbs']],
+      ['pathy origin', ['https://synapsedx.sbs/v1']],
+      ['internal suffix', ['https://feeds.internal']],
+      ['service name', ['https://capabilities']],
+      ['template origin', ['https://{{ host }}']],
+    ] as const) {
+      const response = await call(harness, '/v1/capabilities/workflow-artifacts/import', {
+        method: 'POST',
+        token: 'user-token',
+        body: {
+          name: `Bad allowlist ${label}`,
+          definition: {
+            nodes: [{
+              name: 'Read record', type: 'n8n-nodes-base.httpRequest',
+              parameters: {
+                method: 'GET',
+                url: "={{ 'https://synapsedx.sbs/v1/capabilities/datasets/x/records/' + $json.encodedId }}",
+                auth: { credentialRef: 'synapsedx-organization', header: 'X-API-Key', allowedOrigins: [...origins] },
+              },
+            }],
+            connections: {},
+          },
+        },
+      });
+      assert.equal(response.status, 400, `${label}: ${JSON.stringify(response.body)}`);
+      assert.equal(response.body.error.code, 'blocked_url', label);
+    }
   } finally {
     await harness.close();
   }

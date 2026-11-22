@@ -300,6 +300,40 @@ export function findBlockedWorkflowUrl(value: unknown): string | null {
   return walk(value, 0);
 }
 
+/**
+ * A dynamic URL expression cannot be resolved at import time, so it may only
+ * ride on a node that declares a public-HTTPS origin allowlist. The Tier-1
+ * engine enforces that allowlist on the RESOLVED URL before any credential is
+ * attached and re-checks every redirect hop (workflow-service engine.ts
+ * assertUrlAllowed + assertCredentialOrigin), so the SSRF boundary stays
+ * runtime-enforced instead of being guessed at import time.
+ */
+function declaresPublicOriginAllowlist(auth: unknown): boolean {
+  if (!auth || typeof auth !== 'object' || Array.isArray(auth)) return false;
+  const origins = (auth as Record<string, unknown>).allowedOrigins;
+  if (!Array.isArray(origins) || origins.length === 0 || origins.length > 20) return false;
+  for (const entry of origins) {
+    if (typeof entry !== 'string') return false;
+    let origin: URL;
+    try {
+      origin = new URL(entry.trim());
+    } catch {
+      return false;
+    }
+    if (origin.protocol !== 'https:') return false;
+    if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) return false;
+    if (origin.hostname !== origin.hostname.toLowerCase()) return false;
+    if (PRIVATE_HOST_TOKEN_RE.test(entry)) return false;
+    // The allowlist itself must be a public host: single-label service names,
+    // internal DNS suffixes and private IPs would otherwise pass import time
+    // and fail only at Tier-1 runtime. Same policy as blockedEmbeddedUrl.
+    if (isPrivateHost(origin.hostname)) return false;
+    // Exact origins only: no template holes the engine would evaluate later.
+    if (/\{\{|\$\{/.test(entry)) return false;
+  }
+  return true;
+}
+
 function validateNode(node: unknown, index: number, names: Set<string>): void {
   if (!node || typeof node !== 'object' || Array.isArray(node)) {
     badDocument(`nodes[${index}] must be an object`);
@@ -324,10 +358,15 @@ function validateNode(node: unknown, index: number, names: Set<string>): void {
       throw apiError(413, 'payload_too_large', `nodes['${name}'].code exceeds 50KB`);
     }
     if (type.toLowerCase().includes('httprequest') && parameters.url !== undefined) {
-      // A dynamic URL cannot be checked against the private-host policy at
-      // import time, so it is rejected rather than delegated to runtime.
-      if (typeof parameters.url !== 'string' || /\{\{|\$\{/.test(parameters.url)) {
-        throw apiError(400, 'blocked_url', `nodes['${name}'].url must be a literal public HTTP(S) URL`, {
+      // A dynamic URL expression is only accepted when the node declares a
+      // public-HTTPS auth.allowedOrigins allowlist; the Tier-1 engine
+      // enforces it on the resolved URL at runtime (see
+      // declaresPublicOriginAllowlist). Without the allowlist the destination
+      // cannot be bounded, so the node is rejected.
+      const dynamic =
+        typeof parameters.url !== 'string' || /\{\{|\$\{/.test(parameters.url);
+      if (dynamic && !declaresPublicOriginAllowlist(parameters.auth)) {
+        throw apiError(400, 'blocked_url', `nodes['${name}'].url must be a literal public HTTP(S) URL or declare auth.allowedOrigins`, {
           reason: 'dynamic_url',
         });
       }

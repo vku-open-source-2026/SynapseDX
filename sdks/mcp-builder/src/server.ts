@@ -139,11 +139,12 @@ export async function handleMessage(
   }
 }
 
-export function serve(client: DxClient): void {
-  const rl = readline.createInterface({
-    input: process.stdin,
-    terminal: false,
-  });
+export function serve(
+  client: DxClient,
+  input: NodeJS.ReadableStream = process.stdin,
+  output: NodeJS.WritableStream = process.stdout,
+): void {
+  const rl = readline.createInterface({ input, terminal: false });
   const state: PendingClient = {};
   rl.on("line", (line) => {
     const trimmed = line.trim();
@@ -152,7 +153,7 @@ export function serve(client: DxClient): void {
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      process.stdout.write(`${rpcError(null, -32700, "Parse error")}\n`);
+      output.write(`${rpcError(null, -32700, "Parse error")}\n`);
       return;
     }
     void (async () => {
@@ -163,12 +164,12 @@ export function serve(client: DxClient): void {
           if (reply !== null) replies.push(reply);
         }
         if (replies.length > 0) {
-          process.stdout.write(`[${replies.join(",")}]\n`);
+          output.write(`[${replies.join(",")}]\n`);
         }
         return;
       }
       const reply = await handleMessage(client, state, parsed);
-      if (reply !== null) process.stdout.write(`${reply}\n`);
+      if (reply !== null) output.write(`${reply}\n`);
     })();
   });
 }

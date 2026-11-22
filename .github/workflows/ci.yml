@@ -76,6 +76,27 @@ jobs:
           npm install "$TARBALL" >/dev/null
           node -e "const m = require('@synapsedx/capabilities'); if (typeof m.CapabilitiesClient !== 'function') process.exit(1); console.log('sdk-ok')"
 
+  # AGENTS.md requires `(cd apps/gateway && cargo test)`. The Rust gateway is
+  # a separate crate (Axum) with its own unit tests, so it gets the same
+  # fmt/clippy/test gate as sdks/capabilities-rust.
+  gateway-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/gateway
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
   console-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20

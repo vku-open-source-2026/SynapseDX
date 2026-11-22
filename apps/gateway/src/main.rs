@@ -165,7 +165,8 @@ fn is_private_host(raw: &str) -> bool {
 }
 
 fn validate_upstream(raw: &str, is_prod: bool, allow_local: bool) -> Result<String, String> {
-    let parsed = Url::parse(raw).map_err(|e| format!("CAPABILITIES_SERVICE_URL is not an absolute URL: {e}"))?;
+    let parsed = Url::parse(raw)
+        .map_err(|e| format!("CAPABILITIES_SERVICE_URL is not an absolute URL: {e}"))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err("CAPABILITIES_SERVICE_URL must be an HTTP(S) URL".into());
     }
@@ -240,7 +241,11 @@ async fn cors_and_headers_middleware(
         .map(|s| s.trim().to_string());
 
     let corr_id = match incoming_corr {
-        Some(ref val) if !val.is_empty() && val.len() <= 200 && val.bytes().all(|b| (0x20..=0x7E).contains(&b)) => {
+        Some(ref val)
+            if !val.is_empty()
+                && val.len() <= 200
+                && val.bytes().all(|b| (0x20..=0x7E).contains(&b)) =>
+        {
             val.clone()
         }
         _ => Uuid::new_v4().to_string(),
@@ -268,7 +273,10 @@ async fn cors_and_headers_middleware(
             if let Some(ref o) = origin {
                 if let Ok(val) = HeaderValue::from_str(o) {
                     headers.insert("access-control-allow-origin", val);
-                    headers.insert("access-control-allow-credentials", HeaderValue::from_static("true"));
+                    headers.insert(
+                        "access-control-allow-credentials",
+                        HeaderValue::from_static("true"),
+                    );
                 }
             }
         }
@@ -306,7 +314,10 @@ async fn cors_and_headers_middleware(
         if let Some(ref o) = origin {
             if let Ok(val) = HeaderValue::from_str(o) {
                 headers.insert("access-control-allow-origin", val);
-                headers.insert("access-control-allow-credentials", HeaderValue::from_static("true"));
+                headers.insert(
+                    "access-control-allow-credentials",
+                    HeaderValue::from_static("true"),
+                );
             }
         }
     }
@@ -334,7 +345,10 @@ async fn cors_and_headers_middleware(
     );
     headers.insert("access-control-max-age", HeaderValue::from_static("600"));
 
-    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
     headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
 
@@ -391,11 +405,24 @@ async fn health_handler(State(state): State<AppState>, req: Request) -> Response
                 "time": Utc::now().to_rfc3339()
             });
 
-            let status_code = if is_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
-            (status_code, [("content-type", "application/json")], body.to_string()).into_response()
+            let status_code = if is_ok {
+                StatusCode::OK
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            (
+                status_code,
+                [("content-type", "application/json")],
+                body.to_string(),
+            )
+                .into_response()
         }
         Err(err) => {
-            let error_kind = if err.is_timeout() { "timeout" } else { "unreachable" };
+            let error_kind = if err.is_timeout() {
+                "timeout"
+            } else {
+                "unreachable"
+            };
             let body = json!({
                 "status": "down",
                 "service": "synapsedx-gateway",
@@ -407,7 +434,12 @@ async fn health_handler(State(state): State<AppState>, req: Request) -> Response
                 }],
                 "time": Utc::now().to_rfc3339()
             });
-            (StatusCode::SERVICE_UNAVAILABLE, [("content-type", "application/json")], body.to_string()).into_response()
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [("content-type", "application/json")],
+                body.to_string(),
+            )
+                .into_response()
         }
     }
 }
@@ -447,11 +479,24 @@ async fn ready_handler(State(state): State<AppState>, req: Request) -> Response 
                 "time": Utc::now().to_rfc3339()
             });
 
-            let status_code = if is_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
-            (status_code, [("content-type", "application/json")], body.to_string()).into_response()
+            let status_code = if is_ok {
+                StatusCode::OK
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            (
+                status_code,
+                [("content-type", "application/json")],
+                body.to_string(),
+            )
+                .into_response()
         }
         Err(err) => {
-            let error_kind = if err.is_timeout() { "timeout" } else { "unreachable" };
+            let error_kind = if err.is_timeout() {
+                "timeout"
+            } else {
+                "unreachable"
+            };
             let body = json!({
                 "status": "degraded",
                 "service": "synapsedx-gateway",
@@ -463,7 +508,12 @@ async fn ready_handler(State(state): State<AppState>, req: Request) -> Response 
                 }],
                 "time": Utc::now().to_rfc3339()
             });
-            (StatusCode::SERVICE_UNAVAILABLE, [("content-type", "application/json")], body.to_string()).into_response()
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [("content-type", "application/json")],
+                body.to_string(),
+            )
+                .into_response()
         }
     }
 }
@@ -477,7 +527,10 @@ async fn proxy_handler(State(state): State<AppState>, req: Request) -> Response 
 
     let method = req.method().clone();
     let uri = req.uri().clone();
-    let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or(uri.path());
+    let path_and_query = uri
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or(uri.path());
     let target_url = format!("{}{}", state.upstream, path_and_query);
     // Server-Sent Events are long-lived by design. A total request timeout
     // would terminate every stream at UPSTREAM_TIMEOUT_MS, so the SSE route is
@@ -531,7 +584,8 @@ async fn proxy_handler(State(state): State<AppState>, req: Request) -> Response 
         Ok(res) => {
             let upstream_status = res.status();
             let mut response_builder = Response::builder().status(
-                StatusCode::from_u16(upstream_status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                StatusCode::from_u16(upstream_status.as_u16())
+                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             );
 
             let res_headers = response_builder.headers_mut().unwrap();
@@ -543,7 +597,9 @@ async fn proxy_handler(State(state): State<AppState>, req: Request) -> Response 
                     }
                     continue;
                 }
-                if FORWARDED_RESPONSE_HEADERS.contains(&name_lower.as_str()) || name_lower.starts_with("x-") {
+                if FORWARDED_RESPONSE_HEADERS.contains(&name_lower.as_str())
+                    || name_lower.starts_with("x-")
+                {
                     res_headers.insert(name.clone(), value.clone());
                 }
             }
@@ -651,8 +707,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,synapsedx_gateway=info")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("info,synapsedx_gateway=info")
+            }),
         )
         .init();
 
@@ -688,7 +745,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = create_app(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    tracing::info!("[synapsedx-gateway] listening on :{} (upstream: {})", port, upstream);
+    tracing::info!(
+        "[synapsedx-gateway] listening on :{} (upstream: {})",
+        port,
+        upstream
+    );
     let listener = TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
 
@@ -705,10 +766,15 @@ mod tests {
     async fn native_upload_forwards_filename_app_and_binary_body() {
         let bytes = vec![173u8; 3 * 1024 * 1024];
         let upstream = Router::new().fallback(any(|request: Request| async move {
-            assert_eq!(request.headers()["x-file-name"], "T%C3%A0i%20li%E1%BB%87u.csv");
+            assert_eq!(
+                request.headers()["x-file-name"],
+                "T%C3%A0i%20li%E1%BB%87u.csv"
+            );
             assert_eq!(request.headers()["x-workspace-app"], "city");
             assert_eq!(request.headers()["content-type"], "text/csv");
-            let received = axum::body::to_bytes(request.into_body(), 4 * 1024 * 1024).await.unwrap();
+            let received = axum::body::to_bytes(request.into_body(), 4 * 1024 * 1024)
+                .await
+                .unwrap();
             assert_eq!(received.len(), 3 * 1024 * 1024);
             assert!(received.iter().all(|b| *b == 173));
             StatusCode::CREATED
@@ -716,44 +782,104 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-        let gateway = create_app(AppState { upstream: format!("http://{address}"), timeout: Duration::from_secs(5), cors_origins: vec!["https://synapsedx.sbs".into()], client: reqwest::Client::new() });
+        let gateway = create_app(AppState {
+            upstream: format!("http://{address}"),
+            timeout: Duration::from_secs(5),
+            cors_origins: vec!["https://synapsedx.sbs".into()],
+            client: reqwest::Client::new(),
+        });
         let result = gateway.clone().oneshot(HttpRequest::builder().method("POST")
             .uri("/v1/capabilities/workspaces/installed/page/widgets/form/upload?action=upload")
             .header("x-file-name", "T%C3%A0i%20li%E1%BB%87u.csv").header("x-workspace-app", "city")
             .header("content-type", "text/csv").body(Body::from(bytes)).unwrap()).await.unwrap();
         assert_eq!(result.status(), StatusCode::CREATED);
-        let preflight = gateway.oneshot(HttpRequest::builder().method("OPTIONS").uri("/v1/capabilities/files")
-            .header("origin", "https://synapsedx.sbs").header("access-control-request-headers", "x-file-name")
-            .body(Body::empty()).unwrap()).await.unwrap();
-        assert!(preflight.headers()["access-control-allow-headers"].to_str().unwrap().contains("x-file-name"));
+        let preflight = gateway
+            .oneshot(
+                HttpRequest::builder()
+                    .method("OPTIONS")
+                    .uri("/v1/capabilities/files")
+                    .header("origin", "https://synapsedx.sbs")
+                    .header("access-control-request-headers", "x-file-name")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(preflight.headers()["access-control-allow-headers"]
+            .to_str()
+            .unwrap()
+            .contains("x-file-name"));
         task.abort();
     }
 
     #[tokio::test]
     async fn forwards_common_workspace_app_context_and_allows_browser_preflight() {
         let upstream = Router::new().fallback(any(|request: Request| async move {
-            request.headers().get("x-workspace-app").and_then(|value|value.to_str().ok()).unwrap_or("missing").to_string()
+            request
+                .headers()
+                .get("x-workspace-app")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("missing")
+                .to_string()
         }));
-        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address=listener.local_addr().unwrap();
-        let task=tokio::spawn(async move {axum::serve(listener,upstream).await.unwrap()});
-        let gateway=create_app(AppState {upstream:format!("http://{address}"),timeout:Duration::from_secs(2),cors_origins:vec!["https://synapsedx.sbs".into()],client:reqwest::Client::new()});
-        for app in ["city","sos"] {
-            let result=gateway.clone().oneshot(HttpRequest::builder().uri("/v1/capabilities/projects").header("x-workspace-app",app).body(Body::empty()).unwrap()).await.unwrap();
-            assert_eq!(result.status(),StatusCode::OK);
-            let body=axum::body::to_bytes(result.into_body(),1024).await.unwrap();
-            assert_eq!(body.as_ref(),app.as_bytes());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let gateway = create_app(AppState {
+            upstream: format!("http://{address}"),
+            timeout: Duration::from_secs(2),
+            cors_origins: vec!["https://synapsedx.sbs".into()],
+            client: reqwest::Client::new(),
+        });
+        for app in ["city", "sos"] {
+            let result = gateway
+                .clone()
+                .oneshot(
+                    HttpRequest::builder()
+                        .uri("/v1/capabilities/projects")
+                        .header("x-workspace-app", app)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(result.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(body.as_ref(), app.as_bytes());
         }
-        let result=gateway.oneshot(HttpRequest::builder().method("OPTIONS").uri("/v1/capabilities/projects").header("origin","https://synapsedx.sbs").header("access-control-request-method","GET").header("access-control-request-headers","x-workspace-app").body(Body::empty()).unwrap()).await.unwrap();
+        let result = gateway
+            .oneshot(
+                HttpRequest::builder()
+                    .method("OPTIONS")
+                    .uri("/v1/capabilities/projects")
+                    .header("origin", "https://synapsedx.sbs")
+                    .header("access-control-request-method", "GET")
+                    .header("access-control-request-headers", "x-workspace-app")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert!(result.status().is_success());
-        assert!(result.headers().get("access-control-allow-headers").unwrap().to_str().unwrap().contains("x-workspace-app"));
+        assert!(result
+            .headers()
+            .get("access-control-allow-headers")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("x-workspace-app"));
         task.abort();
     }
 
     #[tokio::test]
     async fn forwards_workspace_token_through_public_gateway() {
         let upstream = Router::new().fallback(any(|request: Request| async move {
-            if request.headers().get("x-workspace-token").and_then(|v| v.to_str().ok())
+            if request
+                .headers()
+                .get("x-workspace-token")
+                .and_then(|v| v.to_str().ok())
                 == Some("test-layout-credential")
             {
                 StatusCode::NO_CONTENT
@@ -770,14 +896,25 @@ mod tests {
             cors_origins: vec!["https://synapsedx.sbs".into()],
             client: reqwest::Client::new(),
         });
-        let result = gateway.oneshot(HttpRequest::builder()
-            .uri("/v1/capabilities/workspaces/runtime/city")
-            .header("x-workspace-token", "test-layout-credential")
-            .body(Body::empty()).unwrap()).await.unwrap();
+        let result = gateway
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/v1/capabilities/workspaces/runtime/city")
+                    .header("x-workspace-token", "test-layout-credential")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         task.abort();
         assert_eq!(result.status(), StatusCode::NO_CONTENT);
-        assert!(!result.headers().get("access-control-allow-headers").unwrap()
-            .to_str().unwrap().contains("x-workspace-token"));
+        assert!(!result
+            .headers()
+            .get("access-control-allow-headers")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("x-workspace-token"));
     }
 
     #[tokio::test]
@@ -816,7 +953,9 @@ mod tests {
             .to_str()
             .unwrap()
             .starts_with("text/event-stream"));
-        let body = axum::body::to_bytes(result.into_body(), 1024).await.unwrap();
+        let body = axum::body::to_bytes(result.into_body(), 1024)
+            .await
+            .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("event: capability"));
         let preflight = gateway
             .oneshot(
