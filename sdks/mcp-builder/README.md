@@ -1,0 +1,76 @@
+# synapsedx-mcp-builder
+
+Local MCP (Model Context Protocol) server for the SynapseDX low-code workspace
+Studio. It lets an AI coding assistant (opencode, Claude Code, Cursor, …) build
+workspace plugins from a business description — the "vibe + low-code" demo:
+describe the operation, the AI drafts declarative widgets, and the reviewer
+publishes/installs/builds through the normal Tier-2 gates.
+
+## Tier boundary
+
+This package is a **Tier-2 client**, like a Tier-3 product:
+
+- calls only the public Tier-2 API (`https://synapsedx.sbs` by default);
+- never imports `@synapseone/sdk`, never calls Tier-1 service ports;
+- never touches a database, queue or Tier-3 backend;
+- the capability service owns every authorization decision (admin gate,
+  roles, workflow pins, installation state). The builder cannot widen them.
+
+## Run
+
+```bash
+npm run build
+SYNAPSEDX_BASE_URL=https://synapsedx.sbs \
+SYNAPSEDX_TOKEN=<org-admin-Bearer-JWT> \
+  node dist/index.js
+# or: SYNAPSEDX_API_KEY=<key> node dist/index.js
+```
+
+Environment:
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `SYNAPSEDX_BASE_URL` | `https://synapsedx.sbs` | Must be HTTPS. Local URLs need `ALLOW_LOCAL_DEPENDENCIES=true` (tests only). |
+| `SYNAPSEDX_TOKEN` | — | Verified org-admin Bearer JWT (preferred). |
+| `SYNAPSEDX_API_KEY` | — | Alternative credential. One of the two is required. |
+| `SYNAPSEDX_TIMEOUT_MS` | `20000` | Per-request timeout, 1000–120000. |
+
+## opencode
+
+`opencode.example.json` (copy to `opencode.json`, replace the binary path and
+paste a token — never commit the real file):
+
+```json
+{
+  "mcp": {
+    "synapsedx-builder": {
+      "type": "local",
+      "command": ["node", "/absolute/path/to/sdks/mcp-builder/dist/index.js"],
+      "environment": {
+        "SYNAPSEDX_BASE_URL": "https://synapsedx.sbs",
+        "SYNAPSEDX_TOKEN": "__PASTE_ORG_ADMIN_TOKEN__"
+      },
+      "enabled": true
+    }
+  }
+}
+```
+
+Claude Code / Cursor accept the same shape as an MCP stdio server
+(`synapsedx-mcp-builder -- SYNAPSEDX_TOKEN=…`).
+
+## Tools (15)
+
+`builder_guide`, `builder_catalog`, `builder_list_plugins`,
+`builder_get_plugin`, `builder_create_plugin`, `builder_update_plugin`,
+`builder_publish`, `builder_unpublish`, `builder_install`, `builder_uninstall`,
+`builder_installed`, `builder_export`, `builder_build`, `builder_import`,
+`builder_workflow_artifacts`.
+
+See `SYSTEM_PROMPT.md` for the business-to-plugin playbook the agent follows.
+
+## Tests
+
+```bash
+npm test   # tsc + node --test (13 tests, no network)
+```

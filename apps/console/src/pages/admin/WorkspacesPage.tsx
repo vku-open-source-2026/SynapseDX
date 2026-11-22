@@ -16,6 +16,7 @@ import {
 import { Button, Card, Pill, Skeleton } from "../../components/ui";
 import { ModalError } from "../../components/Modal";
 import { BuilderPanel } from "./workspaces/BuilderPanel";
+import { McpConnectCard } from "./workspaces/McpConnectCard";
 import { InstallPanel } from "./workspaces/InstallPanel";
 import { MembersPanel } from "./workspaces/MembersPanel";
 import { TokensPanel } from "./workspaces/TokensPanel";
@@ -279,7 +280,9 @@ export function WorkspacesPage() {
       ) : null}
 
       {tab === "builder" ? (
-        pluginsQuery.isError ? (
+        <>
+          <McpConnectCard />
+          {pluginsQuery.isError ? (
           <Card className="p-5">
             <ModalError message={errorText(pluginsQuery.error)} />
             <Button
@@ -312,7 +315,8 @@ export function WorkspacesPage() {
               void pluginsQuery.refetch();
             }}
           />
-        )
+          )}
+        </>
       ) : null}
 
       {tab === "install" ? (
