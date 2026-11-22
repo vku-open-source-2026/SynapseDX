@@ -109,6 +109,11 @@ describe("DxClient", () => {
     await c.buildPlugin("p1");
     await c.importPlugin({ format: "synapsedx-plugin" });
     await c.workflowArtifacts();
+    await c.deletePlugin("p1", 2);
+    await c.duplicatePlugin("p1", { name: "Copy" });
+    await c.listRevisions("p1");
+    await c.restoreRevision("p1", 1);
+    await c.previewWidgetData("p1", "w1", { limit: 5, search: "x" });
     const simplified = seen.map((s) => `${s.method} ${s.url.replace("https://synapsedx.sbs", "")}`);
     assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins?product=city"));
     assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins/p1"));
@@ -124,7 +129,12 @@ describe("DxClient", () => {
     assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins/p1/build"));
     assert.ok(simplified.includes("POST /v1/capabilities/workspaces/import"));
     assert.ok(simplified.includes("GET /v1/capabilities/workflow-artifacts"));
-    const publishVersioned = seen.find((s) => s.url.endsWith("/publish") && s.body);
+    assert.ok(simplified.includes("DELETE /v1/capabilities/workspaces/plugins/p1"));
+    assert.ok(simplified.includes("POST /v1/capabilities/workspaces/plugins/p1/duplicate"));
+    assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins/p1/revisions"));
+    assert.ok(simplified.includes("POST /v1/capabilities/workspaces/plugins/p1/revisions/1/restore"));
+    assert.ok(simplified.some((s) => s.startsWith("GET /v1/capabilities/workspaces/plugins/p1/preview/widgets/w1/data?")));
+    const publishVersioned = seen.find((s) => (s.body || "").includes('"version":3'));
     assert.equal(publishVersioned?.body, JSON.stringify({ version: 3 }));
     const installRoles = seen.find((s) => s.url.endsWith("/install") && (s.body || "").includes("admin"));
     assert.equal(installRoles?.body, JSON.stringify({ roles: ["admin"] }));

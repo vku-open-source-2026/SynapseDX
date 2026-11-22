@@ -178,13 +178,18 @@ describe("mcp server protocol", () => {
     input.write('not json\n');
     input.write('{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"builder_guide","arguments":{}}}\n');
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const lines = text.trim().split("\n");
+    // Responses are correlated by id, not by order: concurrent line handlers
+    // resolve independently.
+    const lines = text.trim().split("\n").map((line) => JSON.parse(line));
     assert.equal(lines.length, 3);
-    const batch = JSON.parse(lines[0]);
+    const batch = lines.find((line) => Array.isArray(line));
+    assert.ok(batch, "expected one batch reply");
     assert.equal(batch.length, 2);
     assert.deepEqual(batch[0].result, {});
     assert.equal(batch[1].error.code, -32601);
-    assert.equal(JSON.parse(lines[1]).error.code, -32700);
-    assert.ok(JSON.parse(lines[2]).result.content[0].text.includes("builder_publish"));
+    const parseError = lines.find((line) => line?.error?.code === -32700);
+    assert.ok(parseError, "expected one parse-error reply");
+    const guide = lines.find((line) => line?.id === 13);
+    assert.ok(guide.result.content[0].text.includes("builder_publish"));
   });
 });

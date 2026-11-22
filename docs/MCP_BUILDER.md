@@ -31,10 +31,12 @@ builder cannot widen them.
 
 ## Prerequisites
 
-1. A SynapseDX organization and a verified organization admin session.
-2. A credential for the MCP process (mint in `/admin/workspaces` → Runtime
-   tokens, or use an org-admin user JWT):
-   `SYNAPSEDX_TOKEN` (preferred) or `SYNAPSEDX_API_KEY`. Never commit it.
+1. A SynapseDX organization and a verified organization admin account.
+2. A credential for the MCP process: an **org-admin user JWT**
+   (`SYNAPSEDX_TOKEN`, obtained from a console login session). Runtime tokens
+   from the Tokens tab do NOT work here — they are read-only layout tokens,
+   and the builder surface requires a verified user bearer token
+   (`user_token_required` otherwise). Never commit the credential.
 3. `npm run build` inside `sdks/mcp-builder`.
 
 ## Configure the client

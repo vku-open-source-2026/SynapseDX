@@ -77,10 +77,11 @@ export function McpConnectCard() {
               <code className="font-mono">SynapseDX/sdks/mcp-builder</code>.
             </li>
             <li>
-              Mint a credential in the <strong>Runtime tokens</strong> tab (or
-              use your org-admin session JWT). Paste it only into your local{" "}
+              Use your <strong>org-admin session JWT</strong> as{" "}
+              <code className="font-mono">SYNAPSEDX_TOKEN</code> in your local{" "}
               <code className="font-mono">opencode.json</code> — never commit
-              it.
+              it. Runtime tokens from the Tokens tab are read-only and do not
+              work for the builder.
             </li>
             <li>
               Restart the AI client, then ask it to call{" "}

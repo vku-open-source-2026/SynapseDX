@@ -8,14 +8,19 @@ Keep a Changelog format and version tags use Semantic Versioning.
 ### Added
 - **MCP builder for Workspace Studio.** `sdks/mcp-builder` is a local
   stdio MCP server (`synapsedx-mcp-builder`, zero runtime dependencies)
-  exposing 15 `builder_*` tools (guide, catalog, CRUD, publish/unpublish,
-  install/uninstall, installed preview, export, Tier-3 build, import,
+  exposing 20 `builder_*` tools (guide, catalog, plugin CRUD incl.
+  delete/duplicate/revisions/restore, publish/unpublish, install/uninstall,
+  installed preview, draft data preview, export, Tier-3 build, import,
   workflow artifacts) so an AI coding assistant (opencode, Claude Code,
   Cursor) can draft declarative workspace plugins from a business
   description. It is a Tier-2 client over public HTTPS only; every
   authorization decision stays server-owned. `/admin/workspaces` shows an
   "AI builder via MCP" card with a copyable `opencode.json` snippet and the
   `docs/MCP_BUILDER.md` demo guide.
+- **Full setup guide.** `docs/SETUP.md` walks Tier 2 from zero to running:
+  prerequisites, env, install/build/test, Compose run, Tier-1 dependency,
+  verification, first login/admin, console tour, SDKs, MCP builder, Tier-3
+  wiring, workflows, production deploy-from-source, troubleshooting.
 - **Spatial record queries.** Datasets can bind `geo.field`; Tier-2 maintains a
   per-dataset SynapseBase PostGIS index and serves `near`, `bbox` and `within`
   with record-visibility re-checks, reindex/status and best-effort index sync.

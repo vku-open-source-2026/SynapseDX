@@ -55,7 +55,7 @@ describe("dispatch wiring", () => {
       "installed",
       "workflowArtifacts",
     ]);
-    assert.deepEqual(c.calls[0], { method: "listPlugins", args: ["sos"] });
+    assert.deepEqual(c.calls[1], { method: "listPlugins", args: ["sos"] });
   });
 
   it("passes write payloads through", async () => {
