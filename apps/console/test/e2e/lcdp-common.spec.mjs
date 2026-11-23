@@ -3,6 +3,11 @@ import { materializeActions } from "../../src/lib/studioActions.ts";
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import os from "node:os";
+
+// Debug screenshots honour TMPDIR (os.tmpdir) so the suite also runs where
+// /tmp itself is not writable (sandboxed runners); CI keeps using /tmp.
+const TMP = os.tmpdir();
 const widgets = materializeActions(
   JSON.parse(
     fs.readFileSync(
@@ -208,7 +213,7 @@ test("LCDP Common supports references, task creation, board drag, sections and a
     header: "city",
   });
   await page.screenshot({
-    path: "/tmp/dx-lcdp-common-desktop.png",
+    path: TMP + "/dx-lcdp-common-desktop.png",
     fullPage: true,
   });
   await page.getByRole("link", { name: "Projects", exact: true }).click();
@@ -233,7 +238,7 @@ test("LCDP Common supports references, task creation, board drag, sections and a
   );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({
-    path: "/tmp/dx-lcdp-common-mobile.png",
+    path: TMP + "/dx-lcdp-common-mobile.png",
     fullPage: true,
   });
   expect(
@@ -367,7 +372,7 @@ test('native schema, query and map editors preserve advanced settings and submit
   const map = page.getByLabel('Service area drawing map');
   for (const position of [{ x: 120, y: 80 }, { x: 200, y: 80 }, { x: 180, y: 160 }]) await map.click({ position });
   await page.getByRole('button', { name: 'Use geometry', exact: true }).click();
-  await page.screenshot({ path: '/tmp/dx-native-editors.png', fullPage: true });
+  await page.screenshot({ path: TMP + '/dx-native-editors.png', fullPage: true });
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm action', exact: true }).click();
   await expect(page.getByText('Completed successfully.', { exact: true })).toBeVisible();

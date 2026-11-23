@@ -2,6 +2,11 @@ import { materializeActions } from "../../src/lib/studioActions.ts";
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { test, expect } from "@playwright/test";
+import os from "node:os";
+
+// Debug screenshots honour TMPDIR (os.tmpdir) so the suite also runs where
+// /tmp itself is not writable (sandboxed runners); CI keeps using /tmp.
+const TMP = os.tmpdir();
 
 // The CSP/sandbox security checks need the production nginx headers that the
 // console image serves on /studio-sandbox.html (sandbox allow-scripts,
@@ -303,7 +308,7 @@ test("City and SOS keep separate Common workspace plugins and send the selected 
     0,
   );
   await expect(page.getByText("Edit in Studio")).toHaveCount(0);
-  await page.screenshot({ path: "/tmp/dx-city-workspace.png", fullPage: true });
+  await page.screenshot({ path: TMP + "/dx-city-workspace.png", fullPage: true });
   await page.getByRole("link", { name: "Team tasks" }).click();
   await expect(page).toHaveURL(
     /product=city.*page=city-common-workspace.*module=tasks/,
@@ -322,7 +327,7 @@ test("City and SOS keep separate Common workspace plugins and send the selected 
   await expect(
     page.getByRole("heading", { name: "Response overview" }),
   ).toBeVisible();
-  await page.screenshot({ path: "/tmp/dx-sos-workspace.png", fullPage: true });
+  await page.screenshot({ path: TMP + "/dx-sos-workspace.png", fullPage: true });
   const taskRequest = page.waitForRequest((request) =>
     request.url().includes("/project-tasks"),
   );
@@ -337,7 +342,7 @@ test("City and SOS keep separate Common workspace plugins and send the selected 
     page.getByRole("button", { name: "Common workspace", exact: true }),
   ).toBeVisible();
   await page.screenshot({
-    path: "/tmp/dx-workspace-mobile.png",
+    path: TMP + "/dx-workspace-mobile.png",
     fullPage: true,
   });
 });
@@ -404,7 +409,7 @@ test("H-D-P-I migration template builds a page with a real drag-and-drop canvas 
   await page.getByRole("button", { name: "Mobile preview" }).click();
   await page.getByRole("button", { name: "Desktop preview" }).click();
   await page.screenshot({
-    path: "/tmp/dx-workspace-studio.png",
+    path: TMP + "/dx-workspace-studio.png",
     fullPage: true,
   });
 });
@@ -508,7 +513,7 @@ test("map and record details preserve geometry, prefill contextual actions and c
   ).toBeVisible();
   await expect(page.getByText("1 located · 0 without location")).toBeVisible();
   await page.getByRole("button", { name: "Fit all locations" }).click();
-  await page.screenshot({ path: "/tmp/dx-business-map.png", fullPage: true });
+  await page.screenshot({ path: TMP + "/dx-business-map.png", fullPage: true });
   await page.getByRole("button", { name: "View Han River bridge" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByText("Inspected this morning")).toBeVisible();
@@ -613,7 +618,7 @@ test("Code Studio authors HTML CSS JavaScript, runs a preview with logs and save
   await dialog.getByRole("button", { name: "Run preview" }).click();
   await expect(frame.getByRole("heading", { name: "7 records" })).toBeVisible();
   await expect(dialog.getByRole("log")).toContainText("bound query 7");
-  await page.screenshot({ path: "/tmp/dx-code-studio.png", fullPage: true });
+  await page.screenshot({ path: TMP + "/dx-code-studio.png", fullPage: true });
   await dialog.getByRole("button", { name: "Apply code" }).click();
   const saved = page.waitForRequest(
     (r) => r.method() === "PUT" && r.url().endsWith("/plugins/city-page"),
@@ -887,7 +892,7 @@ test("admin sidebar collapses persistently, grows the canvas and keeps the mobil
   ).toBeVisible();
   await canvas.scrollIntoViewIfNeeded();
   await page.screenshot({
-    path: "/tmp/dx-studio-wide-canvas.png",
+    path: TMP + "/dx-studio-wide-canvas.png",
     fullPage: true,
   });
   await page.getByRole("link", { name: "Datasets", exact: true }).click();
@@ -982,7 +987,7 @@ test("Studio header creates another plugin, manages actions and wires a button w
   );
   await expect(header.getByLabel("Choose page")).toHaveValue("new-plugin");
   await page.screenshot({
-    path: "/tmp/dx-actions-studio-header.png",
+    path: TMP + "/dx-actions-studio-header.png",
     fullPage: true,
   });
 });
@@ -1025,7 +1030,7 @@ test("Action Studio presets map a field from the selected form and simulate writ
     '"preview": true',
   );
   await page.screenshot({
-    path: "/tmp/dx-action-preset-editor.png",
+    path: TMP + "/dx-action-preset-editor.png",
     fullPage: true,
   });
 });
@@ -1270,7 +1275,7 @@ test("all chart types render through their declared source queries", async ({
   expect(reads).toHaveLength(5);
   for (const read of reads) expect(read.action).toBe(`act-${read.id}-load`);
   await page.screenshot({
-    path: "/tmp/dx-governed-charts.png",
+    path: TMP + "/dx-governed-charts.png",
     fullPage: true,
   });
 });
