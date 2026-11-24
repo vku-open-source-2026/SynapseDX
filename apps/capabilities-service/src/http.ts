@@ -148,6 +148,8 @@ export const KNOWN_ROUTES: KnownRoute[] = [
   { pattern: /^\/v1\/capabilities\/events$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/events\/stream$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/events\/outbox\/flush$/, methods: ['POST'] },
+  { pattern: /^\/v1\/capabilities\/telemetry\/ingest$/, methods: ['POST'] },
+  { pattern: /^\/v1\/capabilities\/telemetry\/stream$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/auth\/(login|refresh|logout|logout-all|register|password-reset|password\/change|password\/forgot|password\/reset|email\/verify|email\/verify\/request|exchange)$/, methods: ['POST'] },
   { pattern: /^\/v1\/capabilities\/auth\/me$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/auth\/sessions$/, methods: ['GET'] },

@@ -20,6 +20,7 @@ import { registerAuthRoutes } from './routes/auth';
 import { registerDatasetRoutes } from './routes/datasets';
 import { registerEventRoutes } from './routes/events';
 import { registerEventStreamRoutes } from './routes/event-stream';
+import { registerTelemetryRoutes } from './routes/telemetry';
 import { registerHealthRoutes, registerCapabilityAdvertisement } from './routes/health';
 import { registerJobRoutes } from './routes/jobs';
 import { registerManagementRoutes } from './routes/management';
@@ -70,6 +71,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerRecordRoutes(app, config);
   registerEventRoutes(app, config);
   registerEventStreamRoutes(app, config);
+  registerTelemetryRoutes(app, config);
   registerAiRoutes(app, config);
   registerJobRoutes(app, config);
   registerAuditRoutes(app, config);

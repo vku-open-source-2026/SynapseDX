@@ -2249,6 +2249,29 @@ export class CapabilitiesClient {
     ) => AsyncGenerator<EventStreamItem>;
   };
 
+  readonly telemetry: {
+    ingest: (
+      input: {
+        datasetId: string;
+        readings: Array<Record<string, unknown>>;
+        source?: 'http' | 'mqtt' | 'mock' | 'csv';
+        streamTopic?: string;
+      },
+      opts?: RequestOptions,
+    ) => Promise<{
+      datasetId: string;
+      source: string;
+      created: Array<{ id: string; sensor_id: string; value: number; timestamp: string }>;
+      errors: Array<{ index: number; code: string; message: string }>;
+      total: number;
+      stream: { topic: string; published: boolean };
+    }>;
+    stream: (
+      query?: { topic?: string; since?: string; count?: number },
+      opts?: RequestOptions,
+    ) => Promise<{ topic: string; events: Array<{ id: string; payload: unknown }>; count: number; nextCursor: string | null }>;
+  };
+
   readonly auth: {
     login: (
       input: AuthLoginInput,
@@ -3097,6 +3120,33 @@ export class CapabilitiesClient {
         );
         yield* parseEventStream(response.body!);
       }.bind(this) as CapabilitiesClient["events"]["stream"],
+    };
+
+    this.telemetry = {
+      ingest: (input, requestOpts) =>
+        this.http.request<{
+          datasetId: string;
+          source: string;
+          created: Array<{ id: string; sensor_id: string; value: number; timestamp: string }>;
+          errors: Array<{ index: number; code: string; message: string }>;
+          total: number;
+          stream: { topic: string; published: boolean };
+        }>(
+          `/v1/capabilities/telemetry/ingest`,
+          { method: "POST", body: JSON.stringify(input) },
+          requestOpts,
+        ),
+      stream: (query = {}, requestOpts) =>
+        this.http.request<{
+          topic: string;
+          events: Array<{ id: string; payload: unknown }>;
+          count: number;
+          nextCursor: string | null;
+        }>(
+          `/v1/capabilities/telemetry/stream${queryString({ topic: query.topic, since: query.since, count: query.count })}`,
+          {},
+          requestOpts,
+        ),
     };
 
     this.auth = {
