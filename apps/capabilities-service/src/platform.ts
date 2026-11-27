@@ -283,8 +283,11 @@ export async function queryDocuments<T>(
       ...(hasWhere ? { where: options.where } : {}),
       ...(options.orderBy ? { orderBy: options.orderBy as any } : {}),
       ...(options.limit !== undefined ? { limit: Math.min(options.limit, 1000) } : {}),
-      ...(options.offset !== undefined ? { offset: options.offset } : {}),
-      ...(options.cursor ? { cursor: options.cursor } : {}),
+      ...(options.cursor
+        ? { cursor: options.cursor }
+        : options.offset !== undefined
+          ? { offset: options.offset }
+          : {}),
       as: 'data',
     }) as BaseQueryResult<any>;
   } catch (error) {

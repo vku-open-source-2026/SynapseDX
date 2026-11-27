@@ -1214,6 +1214,9 @@ export class FakeTier1 {
         return a.id.localeCompare(b.id);
       });
       const limit = Math.min(Math.max(Number(body?.limit ?? 100), 1), 1000);
+      if (body?.cursor && body?.offset !== undefined) {
+        return this.json(res, 400, { error: 'invalid_query', message: 'use either cursor or offset, not both' });
+      }
       const offset = body?.cursor
         ? Number(Buffer.from(String(body.cursor), 'base64url').toString() || 0)
         : Math.max(Number(body?.offset ?? 0), 0);
