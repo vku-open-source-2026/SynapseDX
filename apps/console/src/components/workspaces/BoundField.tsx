@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext } from "react";
 import { WorkspaceActions } from "./WorkspaceActions";
 import type { ReferenceOptions } from "../../lib/workspacesApi";
+import { formatEnumLabel } from "../../lib/lcdpFormat";
 import { inputClassName } from "../ui";
 import type { WorkspaceField } from "../../lib/workspaces";
 export function BoundField({
@@ -52,7 +53,7 @@ export function BoundField({
           </option>
           {(field.options || []).map((option) => (
             <option key={option} value={option}>
-              {option.replaceAll("_", " ")}
+              {formatEnumLabel(option)}
             </option>
           ))}
           {options.data?.items.map((option) => (

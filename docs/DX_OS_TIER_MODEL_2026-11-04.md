@@ -13,7 +13,7 @@ Date: 2026-11-04. Source material:
 ## 1. What the exam actually asks for
 
 The 2026 open-source software exam asks teams to build a **DX-OS Open-Core**
-model: a headless Tier-1 platform plus at least one H-P-D-I application in
+model: a headless Tier-1 platform plus the four H-D-P-I capability spaces in
 Tier 2. The scoring is 50 points on project health (PoF) and 50 points on the
 product/demo:
 
@@ -36,7 +36,7 @@ The exam defines a three-tier separation of concerns:
 | Tier | Name | Owns | Must not own |
 | --- | --- | --- | --- |
 | 1 | Core digital service platform (PaaS, headless) | identity/SSO/MFA, API gateway, structured/unstructured data, workflow, queue/stream, storage, notifications, audit, tenancy, AI inference primitives | product UI, domain business rules, city/SOS-specific models |
-| 2 | Digital capability layer (H-P-D-I) | reusable human/process/data/intelligence capabilities, management plane, shared templates, HITL, reports, knowledge, agent operations | a specific city's assets, incidents, budgets, dispatch or EOP policy |
+| 2 | Digital capability layer (H-D-P-I) | reusable human/data/process/intelligence capabilities, management plane, shared templates, HITL, reports, knowledge, OCR, agent operations | a specific city's assets, incidents, budgets, dispatch or EOP policy |
 | 3 | Digital business platform | domain apps: City infrastructure operations, SOS emergency operations, and future verticals | reimplementing Tier-1 primitives or bypassing Tier-2 |
 
 The dependency direction is strict:
@@ -48,31 +48,32 @@ Tier 3 (City / SOS) -> Tier 2 (SynapseDX API/SDK) -> Tier 1 (@synapseone/sdk)
 No Tier-3 product imports `@synapseone/sdk`, calls a Tier-1 service, shares a
 Tier-1 database, or calls the other Tier-3 product.
 
-## 3. H-P-D-I is a capability map, not four dashboards
+## 3. H-D-P-I is a capability progression, not four isolated dashboards
 
-The book describes a maturity path where control moves from people to
-algorithms. The four spaces are cumulative:
+The four spaces follow a cumulative operational data-and-risk pipeline where
+control moves from human actors through verified data truth and governed
+processes to bounded AI autonomy:
 
 | Space | Question it answers | Tier-2 capability examples |
 | --- | --- | --- |
-| **H — Human** | Can people work in one digital environment? | workspace, personal drive, knowledge wiki, directory, activity feed, collaboration, notifications, mobile field app |
-| **P — Process** | Is the work standardized and enforced? | forms, BPMN/process definitions, approvals/HITL, SLA, e-office, people/KPI, projects/timesheets, policy checks |
-| **D — Data** | Can managers decide from a single source of truth? | dataset contracts, NGSI-LD projection, schema registry, quality checks, lineage, reports/BI, IOC dashboards, data products |
-| **I — Intelligence** | Can the system act with bounded autonomy? | RAG assistant, document OCR/extraction, recommendations, anomaly detection, agent registry, tool permissions, human approval gates |
+| **H — Human** | Can people collaborate in one digital environment? | inbox & preferences, workspaces & PARA wiki, task Kanban board, team & role directory |
+| **D — Data** | Can managers decide from a single source of truth? | NGSI-LD dataset contracts, PostGIS spatial records, Lakehouse/Warehouse OLAP, publication moderation, data quality & lineage, reports/BI, cold audit & event stream |
+| **P — Process** | Is the work standardized and enforced by HITL gates? | dynamic e-Office forms, BPMN/workflow artifacts, approvals/HITL, SLA, people directory & KPIs, projects & EOP plans |
+| **I — Intelligence** | Can the system act with bounded autonomy? | citation-enforced RAG assistant, document OCR & human correction queue (`vie+eng`), AI agent registry & tool allowlists, MCP AI Studio builder |
 
-A product that only has H is a portal. A product with H+P is workflow
-automation. H+P+D is management by evidence. H+P+D+I is an AI-native operating
-system — and only if the first three are stable. The exam explicitly warns that
-AI on top of dirty data produces "data hallucinations".
+A product that only has H is a collaboration portal. H+D establishes verified
+evidence before automation. H+D+P enforces standard operating procedures and
+HITL gates. H+D+P+I delivers an AI-native operating system without data
+hallucinations.
 
 ## 4. Tier-2: ERP-grade capability substrate, not a monolith
 
 The useful reading of "Tier 2 is like ERP" is **ERP-grade shared capabilities**,
 not a single ERP product:
 
-- ERP gives every department one identity, one process engine, one data model,
+- ERP gives every department one identity, one data model, one process engine,
   one approval trail and one reporting layer.
-- DX-OS Tier 2 should give every domain product the same H-P-D-I capabilities
+- DX-OS Tier 2 should give every domain product the same H-D-P-I capabilities
   through one contract, so City, SOS and future verticals do not rebuild them.
 - Vertical ERP suites (OMS/WMS/POS/TMS, MES/SCADA, EMR, LMS, CRM, BMS) remain
   **Tier-3 business applications** or optional Tier-3 packs. Putting them in
@@ -82,11 +83,11 @@ not a single ERP product:
 Tier-2 should therefore expose **bounded, composable modules**:
 
 ```text
-Identity/workspace (H)  -> who works, where they work, what they know
-Process/approval (P)    -> what must happen, who approves, what the SLA is
-Data/reporting (D)      -> what is true, what changed, what it means
-Intelligence (I)        -> what the system recommends, with a human gate
-Management plane        -> who can operate which module, with audit
+Human (H)         -> who works, where they collaborate, what tasks & knowledge they share
+Data (D)          -> what is true (NGSI-LD, PostGIS, Warehouse, moderation, quality, audit)
+Process (P)       -> what must happen, who approves (HITL), workflows, projects, KPIs
+Intelligence (I)  -> OCR extraction, grounded RAG, governed AI agents & MCP Studio
+Management plane  -> Overview UX flow + AI transformation/effort dashboard + RBAC
 ```
 
 Each module must be usable by at least two domain products. A feature that only
@@ -165,7 +166,9 @@ different product roles; that mapping stays in Tier 3.
 
 The Tier-2 console at `cloud.synapsedx.sbs` should cover:
 
-1. **Overview**: dataset counts, publications, review queue, outbox, tier health.
+1. **Overview**: H-D-P-I UX flow navigator, AI transformation & workflow effort
+   evaluation (ticket/dispatch, OCR, data publication, HITL EOP, RAG/LCDP),
+   dataset counts, publications, review queue, outbox, and tier health.
 2. **Datasets**: create/edit, license/schema, public flag, publish/revoke,
    review submission, delete with purge.
 3. **Records**: browse, create/edit/delete, bulk import, publication flag.
@@ -189,7 +192,7 @@ Before submission (deadline 2026-12-06 17:00, demo 2026-12-10):
 - [ ] Reproducible `docker compose` demo with seed data.
 - [ ] SBOM and dependency license report attached to the release.
 - [ ] Screenshots and a 15-minute demo script covering architecture, features,
-      DX-Lab scenario, H-P-D-I and HITL.
+      DX-Lab scenario, H-D-P-I and HITL.
 - [ ] No secrets, private endpoints or operator credentials in the repository.
 - [ ] Tier boundary verified: City/SOS never import Tier-1; no cross-product API.
 

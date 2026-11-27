@@ -3,6 +3,7 @@
 import { createContext, useContext, useState } from "react";
 import type { RuntimeWidget, WidgetData } from "../../lib/workspaces";
 import { safeCellText } from "../../lib/workspaces";
+import { formatEnumLabel } from "../../lib/lcdpFormat";
 import { RecordSelection } from "./RecordSelection";
 
 export const BoardActions = createContext<{
@@ -85,8 +86,8 @@ export function KanbanView({
             }}
             className={`min-w-[240px] flex-1 rounded-xl border p-3 ${over === status ? "border-teal-400 bg-teal-50 dark:bg-teal-950" : "border-transparent bg-dx-subtle"}`}
           >
-            <div className="mb-3 flex items-center justify-between text-xs font-semibold capitalize">
-              <span>{status.replaceAll("_", " ")}</span>
+            <div className="mb-3 flex items-center justify-between text-xs font-semibold">
+              <span>{formatEnumLabel(status)}</span>
               <span className="rounded-md bg-dx-surface px-2 py-1 text-dx-muted">
                 {
                   rows.filter(
@@ -129,11 +130,11 @@ export function KanbanView({
                         aria-label={`Status for ${safeCellText(row[widget.columns?.[0] || "title"])}`}
                         value={String(row[group])}
                         onChange={(event) => void move(row, event.target.value)}
-                        className="mt-3 w-full rounded-md border border-dx-line bg-dx-surface px-2 py-1.5 text-[11px] capitalize"
+                        className="mt-3 w-full rounded-md border border-dx-line bg-dx-surface px-2 py-1.5 text-[11px]"
                       >
                         {groups.map((value) => (
                           <option key={value} value={value}>
-                            {value.replaceAll("_", " ")}
+                            {formatEnumLabel(value)}
                           </option>
                         ))}
                       </select>

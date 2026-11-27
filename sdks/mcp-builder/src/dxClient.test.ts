@@ -113,7 +113,27 @@ describe("DxClient", () => {
     await c.duplicatePlugin("p1", { name: "Copy" });
     await c.listRevisions("p1");
     await c.restoreRevision("p1", 1);
-    await c.previewWidgetData("p1", "w1", { limit: 5, search: "x" });
+    await c.previewWidgetData("p1", "w1", {
+      limit: 5,
+      offset: 10,
+      search: "x",
+      status: "open",
+      sortBy: "createdAt",
+      sortDirection: "desc",
+      action: "act-load",
+    });
+    await c.access();
+    await c.importPluginsBulk([{ format: "synapsedx-plugin" }]);
+    await c.provisionPlugin("p1");
+    await c.listMembers();
+    await c.setMemberRoles("user-1", { city: ["technician"] });
+    await c.workflowReadiness();
+    await c.getWorkflowArtifact("wf-1");
+    await c.importWorkflowArtifact({ workflowId: "t1-wf", clone: true });
+    await c.updateWorkflowArtifact("wf-1", { version: 1, activate: true });
+    await c.reconcileWorkflowArtifact("wf-1", 1);
+    await c.exportWorkflowArtifact("wf-1");
+    await c.listWorkflowArtifactVersions("wf-1");
     const simplified = seen.map((s) => `${s.method} ${s.url.replace("https://synapsedx.sbs", "")}`);
     assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins?product=city"));
     assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins/p1"));
@@ -133,7 +153,23 @@ describe("DxClient", () => {
     assert.ok(simplified.includes("POST /v1/capabilities/workspaces/plugins/p1/duplicate"));
     assert.ok(simplified.includes("GET /v1/capabilities/workspaces/plugins/p1/revisions"));
     assert.ok(simplified.includes("POST /v1/capabilities/workspaces/plugins/p1/revisions/1/restore"));
-    assert.ok(simplified.some((s) => s.startsWith("GET /v1/capabilities/workspaces/plugins/p1/preview/widgets/w1/data?")));
+    assert.ok(
+      simplified.includes(
+        "GET /v1/capabilities/workspaces/plugins/p1/preview/widgets/w1/data?limit=5&offset=10&search=x&status=open&sortBy=createdAt&sortDirection=desc&action=act-load",
+      ),
+    );
+    assert.ok(simplified.includes("GET /v1/capabilities/workspaces/access"));
+    assert.ok(simplified.includes("POST /v1/capabilities/workspaces/plugins/import-bulk"));
+    assert.ok(simplified.includes("POST /v1/capabilities/workspaces/plugins/p1/provision"));
+    assert.ok(simplified.includes("GET /v1/capabilities/workspaces/members"));
+    assert.ok(simplified.includes("PUT /v1/capabilities/workspaces/members/user-1"));
+    assert.ok(simplified.includes("GET /v1/capabilities/workflow-artifacts/readiness"));
+    assert.ok(simplified.includes("GET /v1/capabilities/workflow-artifacts/wf-1"));
+    assert.ok(simplified.includes("POST /v1/capabilities/workflow-artifacts/import"));
+    assert.ok(simplified.includes("PUT /v1/capabilities/workflow-artifacts/wf-1"));
+    assert.ok(simplified.includes("POST /v1/capabilities/workflow-artifacts/wf-1/reconcile"));
+    assert.ok(simplified.includes("GET /v1/capabilities/workflow-artifacts/wf-1/export"));
+    assert.ok(simplified.includes("GET /v1/capabilities/workflow-artifacts/wf-1/versions"));
     const publishVersioned = seen.find((s) => (s.body || "").includes('"version":3'));
     assert.equal(publishVersioned?.body, JSON.stringify({ version: 3 }));
     const installRoles = seen.find((s) => s.url.endsWith("/install") && (s.body || "").includes("admin"));

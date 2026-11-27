@@ -209,18 +209,109 @@ export class DxClient {
   previewWidgetData(
     id: string,
     widgetId: string,
-    query?: { limit?: number; search?: string; action?: string },
+    query?: {
+      limit?: number;
+      offset?: number;
+      search?: string;
+      status?: string;
+      sortBy?: string;
+      sortDirection?: string;
+      action?: string;
+    },
   ): Promise<unknown> {
     const params = new URLSearchParams();
     params.set("limit", String(query?.limit ?? 25));
+    if (typeof query?.offset === "number") params.set("offset", String(query.offset));
     if (query?.search) params.set("search", query.search);
+    if (query?.status) params.set("status", query.status);
+    if (query?.sortBy) params.set("sortBy", query.sortBy);
+    if (query?.sortDirection) params.set("sortDirection", query.sortDirection);
     if (query?.action) params.set("action", query.action);
     return this.request<unknown>(
       `${BASE}/plugins/${encodeURIComponent(id)}/preview/widgets/${encodeURIComponent(widgetId)}/data?${params}`,
     );
   }
 
+  access(): Promise<unknown> {
+    return this.request<unknown>(`${BASE}/access`);
+  }
+
+  importPluginsBulk(bundles: unknown[]): Promise<unknown> {
+    return this.request<unknown>(`${BASE}/plugins/import-bulk`, {
+      method: "POST",
+      body: JSON.stringify({ bundles }),
+    });
+  }
+
+  provisionPlugin(id: string): Promise<unknown> {
+    return this.request<unknown>(
+      `${BASE}/plugins/${encodeURIComponent(id)}/provision`,
+      { method: "POST" },
+    );
+  }
+
+  listMembers(): Promise<unknown> {
+    return this.request<unknown>(`${BASE}/members`);
+  }
+
+  setMemberRoles(
+    subject: string,
+    productRoles: Record<string, string[]>,
+  ): Promise<unknown> {
+    return this.request<unknown>(
+      `${BASE}/members/${encodeURIComponent(subject)}`,
+      { method: "PUT", body: JSON.stringify({ productRoles }) },
+    );
+  }
+
   workflowArtifacts(): Promise<unknown> {
     return this.request<unknown>(ARTIFACTS);
+  }
+
+  workflowReadiness(): Promise<unknown> {
+    return this.request<unknown>(`${ARTIFACTS}/readiness`);
+  }
+
+  getWorkflowArtifact(id: string): Promise<unknown> {
+    return this.request<unknown>(`${ARTIFACTS}/${encodeURIComponent(id)}`);
+  }
+
+  importWorkflowArtifact(input: Record<string, unknown>): Promise<unknown> {
+    return this.request<unknown>(`${ARTIFACTS}/import`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateWorkflowArtifact(
+    id: string,
+    input: Record<string, unknown>,
+  ): Promise<unknown> {
+    return this.request<unknown>(`${ARTIFACTS}/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  reconcileWorkflowArtifact(id: string, version?: number): Promise<unknown> {
+    return this.request<unknown>(
+      `${ARTIFACTS}/${encodeURIComponent(id)}/reconcile`,
+      {
+        method: "POST",
+        body: JSON.stringify(version === undefined ? {} : { version }),
+      },
+    );
+  }
+
+  exportWorkflowArtifact(id: string): Promise<unknown> {
+    return this.request<unknown>(
+      `${ARTIFACTS}/${encodeURIComponent(id)}/export`,
+    );
+  }
+
+  listWorkflowArtifactVersions(id: string): Promise<unknown> {
+    return this.request<unknown>(
+      `${ARTIFACTS}/${encodeURIComponent(id)}/versions`,
+    );
   }
 }

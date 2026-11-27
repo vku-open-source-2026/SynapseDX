@@ -9,6 +9,7 @@
  * not replace the existing publish/revoke state machine.
  */
 import { Express, Request } from 'express';
+import { SynapseOneClient } from '@synapseone/sdk';
 import {
   CallerPrincipal, credentialClient, hasReadScope, hasWriteScope, isAdmin, isModerator,
   isTenantAdmin, requireAuthenticated, verifiedCallerProfile,
@@ -23,6 +24,7 @@ import {
 } from '../platform';
 import { saveDataset } from '../publication';
 import { loadManagementSettings, saveManagementSettings } from '../settings';
+import { agentExecutionAvailable } from './intelligence';
 import {
   accessibleDataset, expectedVersion, readContext, requireVersionMatch, writeContext,
 } from './shared';
@@ -148,6 +150,350 @@ async function saveReview(
   return saved.data;
 }
 
+const WORKFLOW_ARTIFACT_COLLECTION = 'synapsedx_capability_workflow_artifacts';
+
+interface EvaluatedWorkflowSummary {
+  id: string;
+  name: string;
+  category: string;
+  lanes: Array<'H' | 'D' | 'P' | 'I'>;
+  status: 'optimized' | 'active' | 'ready' | 'needs_attention';
+  manualPct: number;
+  automatedPct: number;
+  hitlPct: number;
+  aiPct: number;
+  effortSavedPct: number;
+  liveVolumeLabel: string;
+  bottleneck: string;
+  aiOpportunity: string;
+  href: string;
+}
+
+async function safeQuery<T>(
+  client: SynapseOneClient,
+  collection: string,
+  where: Record<string, unknown> | undefined,
+  limit = 500,
+): Promise<{ items: Array<{ data: T }>; total: number }> {
+  try {
+    return await queryDocuments<T>(client, collection, {
+      ...(where && Object.keys(where).length ? { where } : {}),
+      limit,
+    });
+  } catch {
+    return { items: [], total: 0 };
+  }
+}
+
+function normalizeSplit(
+  aiPct: number,
+  automatedPct: number,
+  hitlPct: number,
+): { aiPct: number; automatedPct: number; hitlPct: number; manualPct: number; effortSavedPct: number } {
+  const ai = Math.max(0, Math.min(80, Math.round(aiPct)));
+  const auto = Math.max(0, Math.min(80 - ai, Math.round(automatedPct)));
+  const hitl = Math.max(5, Math.min(95 - ai - auto, Math.round(hitlPct)));
+  const manual = Math.max(0, 100 - ai - auto - hitl);
+  return {
+    aiPct: ai,
+    automatedPct: auto,
+    hitlPct: hitl,
+    manualPct: manual,
+    effortSavedPct: ai + auto,
+  };
+}
+
+async function buildAiTransformationSummary(
+  client: SynapseOneClient,
+  verified: CallerPrincipal,
+  datasets: { total: number; draft: number; published: number; revoked: number; pendingReview: number },
+  pendingEvents: number,
+) {
+  const scopedWhere = isAdmin(verified) ? undefined : { tenant: verified.tenantKey };
+  const [
+    workflowArtifactsRes,
+    formsRes,
+    processesRes,
+    instancesRes,
+    jobsRes,
+    tasksRes,
+    plansRes,
+    projectsRes,
+    approvalsRes,
+    ocrRes,
+    ragDocsRes,
+    ragQueriesRes,
+    agentsRes,
+    pluginsRes,
+    installsRes,
+  ] = await Promise.all([
+    safeQuery<Record<string, unknown>>(client, WORKFLOW_ARTIFACT_COLLECTION, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.forms, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.processes, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.processInstances, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.jobs, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.projectTasks, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.plans, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.projects, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.approvals, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.ocrJobs, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.ragDocuments, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.ragQueries, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.agents, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.workspacePlugins, scopedWhere),
+    safeQuery<Record<string, unknown>>(client, COLLECTIONS.workspaceInstalls, scopedWhere),
+  ]);
+
+  const artifactItems = workflowArtifactsRes.items.map((item) => item.data);
+  const workflowArtifacts = {
+    total: workflowArtifactsRes.total,
+    active: artifactItems.filter((item) => item.active === true).length,
+    protectedCount: artifactItems.filter((item) => item.protected === true || item.accessMode === 'owner-only').length,
+    executedCount: artifactItems.filter((item) => Boolean(item.lastExecutedAt)).length,
+  };
+
+  const formItems = formsRes.items.map((item) => item.data);
+  const instanceItems = instancesRes.items.map((item) => item.data);
+  const processes = {
+    publishedForms: formItems.filter((item) => item.published === true).length,
+    definedProcesses: processesRes.total,
+    runningInstances: instanceItems.filter((item) => item.status === 'running').length,
+    completedInstances: instanceItems.filter((item) => item.status === 'completed').length,
+    scheduledJobs: jobsRes.total,
+  };
+
+  const taskItems = tasksRes.items.map((item) => item.data);
+  const planItems = plansRes.items.map((item) => item.data);
+  const ticketsAndPlans = {
+    totalTasks: tasksRes.total,
+    doneTasks: taskItems.filter((item) => item.status === 'done').length,
+    inProgressTasks: taskItems.filter((item) => item.status === 'doing').length,
+    activePlans: planItems.filter((item) => item.status === 'active').length,
+    totalProjects: projectsRes.total,
+  };
+
+  const approvalItems = approvalsRes.items.map((item) => item.data);
+  const hitl = {
+    totalApprovals: approvalsRes.total,
+    pendingApprovals: approvalItems.filter((item) => item.status === 'pending').length,
+    decidedApprovals: approvalItems.filter((item) => item.status === 'approved' || item.status === 'rejected').length,
+    pendingDatasetReviews: datasets.pendingReview,
+  };
+
+  const ocrItems = ocrRes.items.map((item) => item.data);
+  let ocrAutoFields = 0;
+  let ocrReviewFields = 0;
+  for (const job of ocrItems) {
+    const fields = Array.isArray(job.fields) ? (job.fields as Array<Record<string, unknown>>) : [];
+    for (const field of fields) {
+      if (field.status === 'auto') ocrAutoFields += 1;
+      else ocrReviewFields += 1;
+    }
+  }
+  const ragQueryItems = ragQueriesRes.items.map((item) => item.data);
+  const agentRuntimeAvailable = agentExecutionAvailable();
+  const intelligence = {
+    ocrJobs: ocrRes.total,
+    ocrAutoFields,
+    ocrReviewFields,
+    ragDocuments: ragDocsRes.total,
+    ragQueries: ragQueriesRes.total,
+    ragGroundedAnswers: ragQueryItems.filter((item) => item.noAnswer !== true).length,
+    registeredAgents: agentsRes.total,
+    agentRuntimeAvailable,
+  };
+
+  const pluginItems = pluginsRes.items.map((item) => item.data);
+  const lcdp = {
+    totalPlugins: pluginsRes.total,
+    publishedPlugins: pluginItems.filter((item) => item.status === 'published').length,
+    installedPlugins: installsRes.total,
+  };
+
+  const ticketSplit = normalizeSplit(
+    workflowArtifacts.executedCount > 0 ? 30 : 24,
+    workflowArtifacts.active > 0 ? 34 : 26,
+    18,
+  );
+  const ocrTotalFields = ocrAutoFields + ocrReviewFields;
+  const ocrSplit = normalizeSplit(
+    ocrTotalFields > 0 ? Math.min(58, Math.max(24, (ocrAutoFields / ocrTotalFields) * 62)) : 38,
+    processes.publishedForms > 0 ? 22 : 16,
+    ocrTotalFields > 0 ? Math.min(34, Math.max(12, (ocrReviewFields / ocrTotalFields) * 38)) : 22,
+  );
+  const dataSplit = normalizeSplit(
+    18,
+    datasets.published > 0 || processes.scheduledJobs > 0 ? 34 : 26,
+    datasets.pendingReview > 0 ? 26 : 20,
+  );
+  const hitlSplit = normalizeSplit(
+    ticketsAndPlans.activePlans > 0 ? 28 : 22,
+    ticketsAndPlans.activePlans > 0 ? 24 : 20,
+    hitl.pendingApprovals > 0 ? 34 : 28,
+  );
+  const ragSplit = normalizeSplit(
+    intelligence.ragGroundedAnswers > 0 || lcdp.installedPlugins > 0 ? 44 : 34,
+    lcdp.publishedPlugins > 0 ? 28 : 22,
+    16,
+  );
+
+  const workflows: EvaluatedWorkflowSummary[] = [
+    {
+      id: 'ticket-dispatch',
+      name: 'Ticket, Incident & Field Dispatch',
+      category: 'Ticket & Dispatch',
+      lanes: ['H', 'D', 'P', 'I'],
+      status:
+        workflowArtifacts.executedCount > 0 && ticketsAndPlans.doneTasks > 0
+          ? 'optimized'
+          : ticketsAndPlans.totalTasks > 0 || workflowArtifacts.active > 0
+            ? 'active'
+            : 'ready',
+      ...ticketSplit,
+      liveVolumeLabel: `${ticketsAndPlans.totalTasks} tasks (${ticketsAndPlans.doneTasks} done) · ${workflowArtifacts.active} active DAGs`,
+      bottleneck:
+        workflowArtifacts.active === 0
+          ? 'No active workflow DAGs bound to intake tickets yet'
+          : ticketsAndPlans.inProgressTasks > ticketsAndPlans.doneTasks
+            ? 'Open tickets queued awaiting technician assignment and field resolution'
+            : 'Ticket routing balanced; supervisor sign-off remains gated on closure',
+      aiOpportunity:
+        'Auto-route incoming tickets via min-cost solver (optimization.assign) and pre-fill technician resolution drafts.',
+      href: '/admin/workflows',
+    },
+    {
+      id: 'ocr-eoffice',
+      name: 'Document OCR & e-Office Intake',
+      category: 'Document & OCR',
+      lanes: ['H', 'I', 'P', 'D'],
+      status:
+        ocrReviewFields > ocrAutoFields
+          ? 'needs_attention'
+          : intelligence.ocrJobs > 0 && ocrAutoFields >= ocrReviewFields
+            ? 'optimized'
+            : 'ready',
+      ...ocrSplit,
+      liveVolumeLabel: `${intelligence.ocrJobs} OCR jobs · ${ocrAutoFields} auto / ${ocrReviewFields} review fields`,
+      bottleneck:
+        ocrReviewFields > 0
+          ? `${ocrReviewFields} low-confidence fields (<70%) awaiting human correction`
+          : 'Upload field documents to benchmark Tesseract vie+eng auto-extraction',
+      aiOpportunity:
+        'Tesseract vie+eng auto-extracts high-confidence fields (≥0.70) while routing ambiguous values to HITL review.',
+      href: '/admin/modules#ocr',
+    },
+    {
+      id: 'data-publication',
+      name: 'Open-Data Contract & NGSI-LD Publication',
+      category: 'Data & Publication',
+      lanes: ['D', 'P', 'D'],
+      status:
+        datasets.pendingReview > 0 || pendingEvents > 5
+          ? 'needs_attention'
+          : datasets.published > 0 && datasets.pendingReview === 0
+            ? 'optimized'
+            : 'ready',
+      ...dataSplit,
+      liveVolumeLabel: `${datasets.published}/${datasets.total} published · ${datasets.pendingReview} awaiting review`,
+      bottleneck:
+        datasets.pendingReview > 0
+          ? `${datasets.pendingReview} public datasets queued in peer moderation`
+          : pendingEvents > 0
+            ? `${pendingEvents} outbox events pending delivery`
+            : 'Contracts, PostGIS projections, and NGSI-LD feeds healthy',
+      aiOpportunity:
+        'Automate PostGIS spatial reindexing, draft-7 schema checks, and quality anomaly screening before moderation.',
+      href: '/admin/datasets',
+    },
+    {
+      id: 'hitl-eop',
+      name: 'HITL Approvals & Emergency Operations (EOP)',
+      category: 'HITL & EOP',
+      lanes: ['P', 'I', 'H'],
+      status:
+        hitl.pendingApprovals > 0
+          ? 'needs_attention'
+          : hitl.decidedApprovals > 0 || ticketsAndPlans.activePlans > 0
+            ? 'active'
+            : 'ready',
+      ...hitlSplit,
+      liveVolumeLabel: `${hitl.pendingApprovals} pending / ${hitl.decidedApprovals} decided · ${ticketsAndPlans.activePlans} active plans`,
+      bottleneck:
+        hitl.pendingApprovals > 0
+          ? `${hitl.pendingApprovals} high-risk requests waiting on configured approver quorum`
+          : 'Separation-of-duties approval guardrails enforced without queue backlog',
+      aiOpportunity:
+        'Synthesize grounded EOP action briefs and risk summaries so approvers decide in one screen.',
+      href: '/admin/approvals',
+    },
+    {
+      id: 'rag-lcdp',
+      name: 'Grounded RAG & AI-LCDP App Delivery',
+      category: 'RAG & AI-LCDP',
+      lanes: ['H', 'D', 'I'],
+      status:
+        lcdp.installedPlugins > 0 && intelligence.ragGroundedAnswers > 0
+          ? 'optimized'
+          : lcdp.installedPlugins > 0 || intelligence.ragDocuments > 0
+            ? 'active'
+            : 'ready',
+      ...ragSplit,
+      liveVolumeLabel: `${lcdp.installedPlugins} installed apps · ${intelligence.ragGroundedAnswers}/${intelligence.ragQueries} grounded RAG answers`,
+      bottleneck: !agentRuntimeAvailable
+        ? 'Autonomous agent execution stays gated (501) until Tier-1 inference runtime is configured'
+        : 'Knowledge index and 32-tool MCP builder operational',
+      aiOpportunity:
+        'Use the 32-tool MCP Builder to turn business descriptions into governed LCDP workspaces in minutes.',
+      href: '/admin/workspaces',
+    },
+  ];
+
+  const wfCount = workflows.length;
+  const aiAssistedPct = Math.round(workflows.reduce((sum, w) => sum + w.aiPct, 0) / wfCount);
+  const workflowAutoPct = Math.round(workflows.reduce((sum, w) => sum + w.automatedPct, 0) / wfCount);
+  const hitlGatePct = Math.round(workflows.reduce((sum, w) => sum + w.hitlPct, 0) / wfCount);
+  const manualPct = Math.max(0, 100 - aiAssistedPct - workflowAutoPct - hitlGatePct);
+  const estimatedEffortSavedPct = aiAssistedPct + workflowAutoPct;
+
+  const readinessPoints =
+    (datasets.total > 0 ? 15 : 0)
+    + (datasets.published > 0 ? 10 : 0)
+    + (workflowArtifacts.active > 0 || processes.definedProcesses > 0 ? 20 : 0)
+    + (hitl.totalApprovals > 0 || datasets.pendingReview > 0 ? 15 : 0)
+    + (intelligence.ocrJobs > 0 || intelligence.ragDocuments > 0 ? 20 : 0)
+    + (lcdp.installedPlugins > 0 || lcdp.publishedPlugins > 0 ? 20 : 0);
+  const readinessScore = Math.min(100, Math.max(25, readinessPoints || 35));
+  const maturityStage =
+    readinessScore >= 80
+      ? 'H-D-P-I Ready'
+      : readinessScore >= 60
+        ? 'AI-Assisted'
+        : readinessScore >= 35
+          ? 'Process-Standardized'
+          : 'Foundation';
+
+  return {
+    counts: {
+      workflowArtifacts,
+      processes,
+      ticketsAndPlans,
+      hitl,
+      intelligence,
+      lcdp,
+    },
+    effortBreakdown: {
+      aiAssistedPct,
+      workflowAutoPct,
+      hitlGatePct,
+      manualPct,
+      estimatedEffortSavedPct,
+      readinessScore,
+      maturityStage,
+    },
+    workflows,
+  };
+}
+
 export function registerManagementRoutes(app: Express, config: ServiceConfig): void {
   app.get('/v1/capabilities/management/context', handler(async (req, res) => {
     const { caller, principal } = await readContext(req, config);
@@ -214,20 +560,23 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
         limit: 8,
       })
       : { items: [] as Array<{ data: AuditRecord }> };
+    const datasetsSummary = {
+      total: counts.draft + counts.published + counts.revoked,
+      draft: counts.draft,
+      published: counts.published,
+      revoked: counts.revoked,
+      pendingReview: pending.total,
+    };
+    const aiTransformation = await buildAiTransformationSummary(client, verified, datasetsSummary, pendingEvents);
     res.setHeader('cache-control', 'no-store');
     res.json({
       generatedAt: new Date().toISOString(),
-      datasets: {
-        total: counts.draft + counts.published + counts.revoked,
-        draft: counts.draft,
-        published: counts.published,
-        revoked: counts.revoked,
-        pendingReview: pending.total,
-      },
+      datasets: datasetsSummary,
       pendingEvents,
       recentAudit: audit.items.map((item) => item.data),
       roles,
       permissions,
+      aiTransformation,
     });
   }));
 

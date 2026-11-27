@@ -47,6 +47,7 @@ import { WorkspaceModules, WorkspaceNavigation } from "./WorkspaceNavigation";
 import { MapWidget } from "./MapWidget";
 import { RecordTable } from "./RecordTable";
 import { RecordSelection } from "./RecordSelection";
+import { formatFieldLabel } from "../../lib/lcdpFormat";
 import { cn } from "../../lib/utils";
 
 export interface SafeWidgetProps {
@@ -508,7 +509,7 @@ function ActionResult({ result }: { result: any }) {
             <tr>
               {columns.map((column) => (
                 <th key={column} className="bg-dx-subtle p-3">
-                  {column}
+                  {formatFieldLabel(column)}
                 </th>
               ))}
             </tr>

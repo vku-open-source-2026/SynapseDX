@@ -56,9 +56,12 @@ export type ConsoleView =
   | 'audit'
   | 'settings';
 
+export type NavGroup = 'control' | 'H' | 'D' | 'P' | 'I' | 'studio';
+
 export interface NavItem {
   view: ConsoleView;
   label: string;
+  group?: NavGroup;
   /** lucide-react icon name as rendered by the sidebar. */
   icon:
     | 'dashboard'
@@ -84,31 +87,57 @@ export interface NavItem {
  */
 export function navigationFor(context: ManagementContext | null): NavItem[] {
   const items: NavItem[] = [
-    { view: 'overview', label: 'Overview', icon: 'dashboard' },
-    { view: 'datasets', label: 'Datasets', icon: 'datasets' },
+    { view: 'overview', label: 'Overview', group: 'control', icon: 'dashboard' },
+    { view: 'datasets', label: 'Datasets', group: 'D', icon: 'datasets' },
   ];
   if (context && (hasRole(context, 'manager') || hasRole(context, 'admin') || hasRole(context, 'operator') || can(context, 'datasets:read'))) {
-    items.push({ view: 'warehouse', label: 'Warehouse', icon: 'warehouse' });
+    items.push({ view: 'warehouse', label: 'Warehouse', group: 'D', icon: 'warehouse' });
   }
-  if (can(context, 'records:read')) items.push({ view: 'records', label: 'Records', icon: 'records' });
+  if (can(context, 'records:read')) items.push({ view: 'records', label: 'Records', group: 'D', icon: 'records' });
   if (can(context, 'records:read') || can(context, 'datasets:read')) {
-    items.push({ view: 'modules', label: 'Modules', icon: 'modules' });
+    items.push({ view: 'modules', label: 'Modules', group: 'control', icon: 'modules' });
   }
-  if (can(context, 'moderation:read')) items.push({ view: 'moderation', label: 'Moderation', icon: 'moderation' });
-  if (can(context, 'approvals:read')) items.push({ view: 'approvals', label: 'Approvals', icon: 'approvals' });
-  if (can(context, 'users:read')) items.push({ view: 'team', label: 'Team', icon: 'team' });
-  if (can(context, 'events:read')) items.push({ view: 'events', label: 'Events', icon: 'events' });
+  if (can(context, 'moderation:read')) items.push({ view: 'moderation', label: 'Moderation', group: 'D', icon: 'moderation' });
+  if (can(context, 'approvals:read')) items.push({ view: 'approvals', label: 'Approvals', group: 'P', icon: 'approvals' });
+  if (can(context, 'users:read')) items.push({ view: 'team', label: 'Team', group: 'H', icon: 'team' });
+  if (can(context, 'events:read')) items.push({ view: 'events', label: 'Events', group: 'D', icon: 'events' });
   if (hasRole(context, 'admin') || can(context, 'workspaces:write') || can(context, 'workspaces:manage') || can(context, 'settings:write')) {
-    items.push({ view: 'workspaces', label: 'Workspace builder', icon: 'workspaces' });
+    items.push({ view: 'workspaces', label: 'Workspace builder', group: 'studio', icon: 'workspaces' });
   }
   if (hasRole(context, 'admin') || can(context, 'workflows:write') || can(context, 'workflows:manage') || can(context, 'settings:write')) {
-    items.push({ view: 'workflows', label: 'Workflows', icon: 'workflows', href: '/admin/workflows' });
+    items.push({ view: 'workflows', label: 'Workflows', group: 'P', icon: 'workflows', href: '/admin/workflows' });
   }
-  if (can(context, 'audit:read')) items.push({ view: 'audit', label: 'Audit & usage', icon: 'audit' });
+  if (can(context, 'audit:read')) items.push({ view: 'audit', label: 'Audit & usage', group: 'D', icon: 'audit' });
   if (can(context, 'settings:read') || can(context, 'settings:write')) {
-    items.push({ view: 'settings', label: 'Settings', icon: 'settings' });
+    items.push({ view: 'settings', label: 'Settings', group: 'studio', icon: 'settings' });
   }
   return items;
+}
+
+const GROUP_ORDER: NavGroup[] = ['control', 'H', 'D', 'P', 'I', 'studio'];
+const GROUP_VIEW_ORDER: Partial<Record<NavGroup, ConsoleView[]>> = {
+  control: ['overview', 'modules'],
+  H: ['team'],
+  D: ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],
+  P: ['approvals', 'workflows'],
+  studio: ['workspaces', 'settings'],
+};
+
+export function groupedNavigationFor(
+  context: ManagementContext | null,
+): Array<{ group: NavGroup; items: NavItem[] }> {
+  const flat = navigationFor(context);
+  return GROUP_ORDER.flatMap((group) => {
+    const order = GROUP_VIEW_ORDER[group] ?? [];
+    const items = flat
+      .filter((item) => (item.group ?? 'control') === group)
+      .sort((a, b) => {
+        const ia = order.indexOf(a.view);
+        const ib = order.indexOf(b.view);
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      });
+    return items.length ? [{ group, items }] : [];
+  });
 }
 
 export function canOpenView(context: ManagementContext | null, view: ConsoleView): boolean {

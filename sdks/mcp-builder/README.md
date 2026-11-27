@@ -59,23 +59,34 @@ paste a token — never commit the real file):
 Claude Code / Cursor accept the same shape as an MCP stdio server
 (`synapsedx-mcp-builder -- SYNAPSEDX_TOKEN=…`).
 
-## Tools (20)
+## Tools (32)
 
-`builder_guide`, `builder_catalog`, `builder_list_plugins`,
+Core & discovery (3): `builder_guide`, `builder_catalog`, `builder_access`.
+
+Plugin authoring & lifecycle (19): `builder_list_plugins`,
 `builder_get_plugin`, `builder_create_plugin`, `builder_update_plugin`,
 `builder_publish`, `builder_unpublish`, `builder_delete`, `builder_duplicate`,
 `builder_revisions`, `builder_restore`, `builder_install`, `builder_uninstall`,
 `builder_installed`, `builder_export`, `builder_build`, `builder_import`,
-`builder_preview_data`, `builder_workflow_artifacts`.
+`builder_import_bulk`, `builder_provision`, `builder_preview_data`.
+
+Member role management (2): `builder_list_members`,
+`builder_set_member_roles`.
+
+Workflow artifacts & readiness (8): `builder_workflow_artifacts`,
+`builder_workflow_readiness`, `builder_get_workflow_artifact`,
+`builder_import_workflow_artifact`, `builder_update_workflow_artifact`,
+`builder_reconcile_workflow_artifact`, `builder_export_workflow_artifact`,
+`builder_workflow_artifact_versions`.
 
 Deliberately out of scope (console/operator-owned): runtime token minting
-(secrets must never pass through an AI transcript), member management,
-form execution, workflow artifact authoring, dataset provisioning.
+(secrets must never pass through an AI transcript) and direct form/business
+record mutations (human-driven in /workspace).
 
 See `SYSTEM_PROMPT.md` for the business-to-plugin playbook the agent follows.
 
 ## Tests
 
 ```bash
-npm test   # tsc + node --test (13 tests, no network)
+npm test   # tsc + node --test (25 tests, no network)
 ```

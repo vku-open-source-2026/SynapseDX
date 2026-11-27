@@ -157,6 +157,23 @@ export function WorkspacesPage() {
               ))}
             </select>
           </label>
+          <a
+            href="/admin/workflows"
+            className={
+              catalog?.workflowExecution?.ready &&
+              catalog?.workflowOrgReadiness?.ready
+                ? "hidden xl:inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                : "hidden xl:inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300"
+            }
+            title="Inspect workflow execution readiness and protected workflow artifacts"
+          >
+            {catalog
+              ? catalog.workflowExecution?.ready &&
+                catalog.workflowOrgReadiness?.ready
+                ? "Workflows Ready"
+                : "Workflow Gate Closed"
+              : "Workflows"}
+          </a>
           <Button
             variant="ghost"
             aria-label="Refresh Studio"

@@ -188,9 +188,13 @@ by the public capabilities API:
 - public catalog landing for anonymous visitors, and sign in with the Tier-1
   IAM account (email/password); the session lives in `localStorage` and is
   revoked through the identity capability;
-- overview metrics, dataset create/edit/publish/revoke/delete, record CRUD and
-  bulk import, review queue, approvals (HITL), 10 business modules, team
-  account/roles, event feed, audit/usage and session settings under `/admin`;
+- overview metrics with end-to-end **H → D → P → I** UX flow navigation and
+  **AI Transformation & Workflow Effort Evaluation** (ticket/dispatch, OCR,
+  data publication, HITL EOP, and RAG/LCDP), dataset create/edit/publish/revoke/delete,
+  record CRUD and bulk import, review queue, approvals (HITL), 11 business modules
+  (`H: inbox, workspace, tasks` · `D: reports, quality` · `P: forms, projects, people` ·
+  `I: assistant, agents, ocr`), team account/roles, event feed, audit/usage and
+  session settings under `/admin`;
 - roles are derived server-side: `admin`, `operator`, `moderator`, `manager`
   and `viewer`; the browser cannot choose a role;
 - the production image serves the static build through nginx with the
@@ -204,9 +208,13 @@ decision, while publication remains a separate operator action. See
 ## DX-OS 2026
 
 The OLP 2026 exam asks for a three-tier DX-OS: headless Tier-1 platform,
-reusable H-P-D-I capabilities in Tier 2, and domain apps in Tier 3. The tier
-boundary, feature allocation matrix, HITL contract and OLP evidence checklist
-are documented in
+reusable **H-D-P-I** capabilities (`Human -> Data -> Process -> Intelligence`) in
+Tier 2, and domain apps in Tier 3. Ordering Data (`[D]`) directly after Human
+(`[H]`) establishes a verified Single Source of Truth (NGSI-LD datasets, PostGIS
+records, OLAP warehouse, moderation, cold audit) before Process (`[P]`, forms,
+workflows, projects, people/KPIs, HITL approvals) and bounded Intelligence (`[I]`,
+RAG assistant, governed AI agents, OCR queue). The tier boundary, feature
+allocation matrix, HITL contract and OLP evidence checklist are documented in
 [`docs/DX_OS_TIER_MODEL_2026-11-04.md`](docs/DX_OS_TIER_MODEL_2026-11-04.md).
 
 ## Commands

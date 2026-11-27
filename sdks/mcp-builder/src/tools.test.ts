@@ -35,6 +35,28 @@ class FakeClient extends DxClient {
   override listRevisions(id: string) { return this.rec("listRevisions", [id]) as Promise<unknown>; }
   override restoreRevision(id: string, v: number) { return this.rec("restoreRevision", [id, v]) as Promise<unknown>; }
   override previewWidgetData(id: string, w: string, q?: Record<string, unknown>) { return this.rec("previewWidgetData", [id, w, q]) as Promise<unknown>; }
+  override access() { return this.rec("access", []) as Promise<unknown>; }
+  override importPluginsBulk(bundles: unknown[]) { return this.rec("importPluginsBulk", [bundles]) as Promise<unknown>; }
+  override provisionPlugin(id: string) { return this.rec("provisionPlugin", [id]) as Promise<unknown>; }
+  override listMembers() { return this.rec("listMembers", []) as Promise<unknown>; }
+  override setMemberRoles(subject: string, productRoles: Record<string, string[]>) {
+    return this.rec("setMemberRoles", [subject, productRoles]) as Promise<unknown>;
+  }
+  override workflowReadiness() { return this.rec("workflowReadiness", []) as Promise<unknown>; }
+  override getWorkflowArtifact(id: string) { return this.rec("getWorkflowArtifact", [id]) as Promise<unknown>; }
+  override importWorkflowArtifact(input: Record<string, unknown>) {
+    return this.rec("importWorkflowArtifact", [input]) as Promise<unknown>;
+  }
+  override updateWorkflowArtifact(id: string, input: Record<string, unknown>) {
+    return this.rec("updateWorkflowArtifact", [id, input]) as Promise<unknown>;
+  }
+  override reconcileWorkflowArtifact(id: string, version?: number) {
+    return this.rec("reconcileWorkflowArtifact", [id, version]) as Promise<unknown>;
+  }
+  override exportWorkflowArtifact(id: string) { return this.rec("exportWorkflowArtifact", [id]) as Promise<unknown>; }
+  override listWorkflowArtifactVersions(id: string) {
+    return this.rec("listWorkflowArtifactVersions", [id]) as Promise<unknown>;
+  }
 }
 
 describe("dispatch wiring", () => {
@@ -42,20 +64,32 @@ describe("dispatch wiring", () => {
     const c = new FakeClient();
     await dispatch(c, "builder_guide", {});
     await dispatch(c, "builder_catalog", {});
+    await dispatch(c, "builder_access", {});
     await dispatch(c, "builder_list_plugins", { product: "sos" });
     await dispatch(c, "builder_get_plugin", { id: "p1" });
     await dispatch(c, "builder_installed", {});
+    await dispatch(c, "builder_list_members", {});
     await dispatch(c, "builder_workflow_artifacts", {});
+    await dispatch(c, "builder_workflow_readiness", {});
+    await dispatch(c, "builder_get_workflow_artifact", { id: "wf-1" });
+    await dispatch(c, "builder_export_workflow_artifact", { id: "wf-1" });
+    await dispatch(c, "builder_workflow_artifact_versions", { id: "wf-1" });
     const names = c.calls.map((call) => call.method);
     // builder_guide answers locally, no client call.
     assert.deepEqual(names, [
       "catalog",
+      "access",
       "listPlugins",
       "getPlugin",
       "installed",
+      "listMembers",
       "workflowArtifacts",
+      "workflowReadiness",
+      "getWorkflowArtifact",
+      "exportWorkflowArtifact",
+      "listWorkflowArtifactVersions",
     ]);
-    assert.deepEqual(c.calls[1], { method: "listPlugins", args: ["sos"] });
+    assert.deepEqual(c.calls[2], { method: "listPlugins", args: ["sos"] });
   });
 
   it("passes write payloads through", async () => {
@@ -75,7 +109,31 @@ describe("dispatch wiring", () => {
     await dispatch(c, "builder_duplicate", { id: "p1", name: "Copy" });
     await dispatch(c, "builder_revisions", { id: "p1" });
     await dispatch(c, "builder_restore", { id: "p1", version: 1 });
-    await dispatch(c, "builder_preview_data", { id: "p1", widgetId: "w1", limit: 10 });
+    await dispatch(c, "builder_preview_data", {
+      id: "p1",
+      widgetId: "w1",
+      limit: 10,
+      offset: 20,
+      status: "open",
+      sortBy: "updatedAt",
+      sortDirection: "asc",
+      action: "act-q",
+    });
+    await dispatch(c, "builder_import_bulk", { bundles: [{ format: "synapsedx-plugin" }] });
+    await dispatch(c, "builder_provision", { id: "p1" });
+    await dispatch(c, "builder_set_member_roles", {
+      subject: "user-1",
+      productRoles: { city: ["technician"] },
+    });
+    await dispatch(c, "builder_import_workflow_artifact", {
+      bundle: { format: "synapsedx-workflow-artifact" },
+    });
+    await dispatch(c, "builder_update_workflow_artifact", {
+      id: "wf-1",
+      version: 2,
+      activate: true,
+    });
+    await dispatch(c, "builder_reconcile_workflow_artifact", { id: "wf-1", version: 3 });
     assert.deepEqual(c.calls[0], {
       method: "createPlugin",
       args: [{ product: "city", name: "N", audience: "member", roles: ["admin"], widgets: [] }],
@@ -90,7 +148,16 @@ describe("dispatch wiring", () => {
     assert.deepEqual(c.calls[10], { method: "duplicatePlugin", args: ["p1", { name: "Copy" }] });
     assert.deepEqual(c.calls[11], { method: "listRevisions", args: ["p1"] });
     assert.deepEqual(c.calls[12], { method: "restoreRevision", args: ["p1", 1] });
-    assert.deepEqual(c.calls[13], { method: "previewWidgetData", args: ["p1", "w1", { limit: 10 }] });
+    assert.deepEqual(c.calls[13], {
+      method: "previewWidgetData",
+      args: ["p1", "w1", { limit: 10, offset: 20, status: "open", sortBy: "updatedAt", sortDirection: "asc", action: "act-q" }],
+    });
+    assert.deepEqual(c.calls[14], { method: "importPluginsBulk", args: [[{ format: "synapsedx-plugin" }]] });
+    assert.deepEqual(c.calls[15], { method: "provisionPlugin", args: ["p1"] });
+    assert.deepEqual(c.calls[16], { method: "setMemberRoles", args: ["user-1", { city: ["technician"] }] });
+    assert.deepEqual(c.calls[17], { method: "importWorkflowArtifact", args: [{ format: "synapsedx-workflow-artifact" }] });
+    assert.deepEqual(c.calls[18], { method: "updateWorkflowArtifact", args: ["wf-1", { version: 2, activate: true }] });
+    assert.deepEqual(c.calls[19], { method: "reconcileWorkflowArtifact", args: ["wf-1", 3] });
   });
 
   it("rejects bad arguments before any network", async () => {
@@ -108,6 +175,12 @@ describe("dispatch wiring", () => {
     await assert.rejects(dispatch(c, "builder_duplicate", {}), /id/);
     await assert.rejects(dispatch(c, "builder_restore", { id: "p1" }), /version/);
     await assert.rejects(dispatch(c, "builder_preview_data", { id: "p1" }), /widgetId/);
+    await assert.rejects(dispatch(c, "builder_import_bulk", { bundles: [] }), /non-empty array/);
+    await assert.rejects(dispatch(c, "builder_provision", {}), /id/);
+    await assert.rejects(dispatch(c, "builder_set_member_roles", { subject: "u1" }), /productRoles/);
+    await assert.rejects(dispatch(c, "builder_import_workflow_artifact", {}), /bundle/);
+    await assert.rejects(dispatch(c, "builder_update_workflow_artifact", {}), /id/);
+    await assert.rejects(dispatch(c, "builder_reconcile_workflow_artifact", {}), /id/);
     await assert.rejects(dispatch(c, "builder_nonexistent", {}), /Unknown tool/);
     assert.equal(c.calls.length, 0);
   });

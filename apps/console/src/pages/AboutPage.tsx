@@ -28,9 +28,14 @@ import { useI18n } from '../lib/i18n-context';
 import { IMAGES, REPO, SDK, SELF_HOST, SITES } from '../lib/site';
 import { cn } from '../lib/utils';
 
-// Same order as `about.hpdi` in src/locales; the mono line names the console lanes behind each group.
-const HPDI_ICONS: LucideIcon[] = [Users, Workflow, Database, BrainCircuit];
-const HPDI_PROOF = ['inbox · workspace · people · approvals', 'projects · forms · moderation', 'datasets · records · events · quality', 'ocr · assistant · agents'];
+// Same order as `about.hpdi` in src/locales; the mono line names the console lanes behind each group (H-D-P-I).
+const HPDI_ICONS: LucideIcon[] = [Users, Database, Workflow, BrainCircuit];
+const HPDI_PROOF = [
+  'inbox · workspace · tasks · team',
+  'datasets · records · warehouse · quality · moderation · events',
+  'forms · approvals · workflows · projects · people & KPIs',
+  'assistant (RAG) · agents · ocr',
+];
 
 // Each link shows the host it opens, so readers know where they are going.
 const LINKS: Array<{ key: 'repo' | 'api' | 'selfHost' | 'sdk' | 'images' | 'license'; icon: LucideIcon; host: string; href: string }> = [
@@ -168,7 +173,7 @@ export function AboutPage() {
           </div>
         </section>
 
-        {/* H-P-D-I: same card family as the Home features, plus the console lanes behind each group. */}
+        {/* H-D-P-I: same card family as the Home features, plus the console lanes behind each group. */}
         <section className="mt-20">
           <h2 className={H2}>{a.hpdiTitle}</h2>
           <p className="mt-2 max-w-2xl text-dx-muted">{a.hpdiLead}</p>

@@ -63,7 +63,7 @@ export const TOOLS: ToolDef[] = [
         slug: { type: "string", minLength: 2, maxLength: 64 },
         audience: { type: "string", enum: ["admin", "member"] },
         roles: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 },
-        widgets: { type: "array", maxItems: 60 },
+        widgets: { type: "array", maxItems: 192 },
       },
       required: ["product", "name", "audience", "roles", "widgets"],
       additionalProperties: false,
@@ -82,7 +82,7 @@ export const TOOLS: ToolDef[] = [
         slug: { type: "string" },
         audience: { type: "string", enum: ["admin", "member"] },
         roles: { type: "array", items: { type: "string" } },
-        widgets: { type: "array", maxItems: 60 },
+        widgets: { type: "array", maxItems: 192 },
       },
       required: ["id", "version"],
       additionalProperties: false,
@@ -231,38 +231,194 @@ export const TOOLS: ToolDef[] = [
         id: { type: "string" },
         widgetId: { type: "string" },
         limit: { type: "number" },
+        offset: { type: "number" },
         search: { type: "string" },
+        status: { type: "string" },
+        sortBy: { type: "string" },
+        sortDirection: { type: "string", enum: ["asc", "desc"] },
+        action: { type: "string" },
       },
       required: ["id", "widgetId"],
       additionalProperties: false,
     },
   },
+  {
+    name: "builder_access",
+    description:
+      "Read the caller's accessible workspace products, per-product roles, modules, and organization-admin status.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "builder_import_bulk",
+    description:
+      "Import up to 30 portable plugin bundles as drafts in one call (per-item outcomes; never auto-installs).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bundles: {
+          type: "array",
+          minItems: 1,
+          maxItems: 30,
+          items: { type: "object" },
+        },
+      },
+      required: ["bundles"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_provision",
+    description:
+      "Inspect dataset/resource readiness for a plugin draft or snapshot before publishing.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_list_members",
+    description: "List organization workspace members and their per-product roles.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "builder_set_member_roles",
+    description:
+      "Assign or update per-product roles (e.g. city/sos roles) for one member subject.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subject: { type: "string" },
+        productRoles: {
+          type: "object",
+          additionalProperties: { type: "array", items: { type: "string" } },
+        },
+      },
+      required: ["subject", "productRoles"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_workflow_readiness",
+    description:
+      "Check Tier-1 workflow SDK readiness, technical org identity, and credential-destination protection gates.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "builder_get_workflow_artifact",
+    description:
+      "Read one workflow artifact (scrubbed graph, version, protection status, and checksum).",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_import_workflow_artifact",
+    description:
+      "Import a portable workflow bundle or clone a Tier-1 workflow into a protected same-organization workflow artifact.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bundle: { type: "object" },
+        workflowId: { type: "string" },
+        clone: { type: "boolean" },
+        name: { type: "string" },
+        description: { type: "string" },
+        slug: { type: "string" },
+        definition: { type: "object" },
+        activate: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_update_workflow_artifact",
+    description:
+      "Update a protected workflow artifact's name, description, graph definition, or activation state.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        version: { type: "number" },
+        name: { type: "string" },
+        description: { type: "string" },
+        definition: { type: "object" },
+        settings: { type: "object" },
+        activate: { type: "boolean" },
+        force: { type: "boolean" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_reconcile_workflow_artifact",
+    description:
+      "Reconcile a drifted or incomplete workflow artifact snapshot from its live Tier-1 workflow.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        version: { type: "number" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_export_workflow_artifact",
+    description:
+      "Export a portable, credential-scrubbed workflow artifact bundle with portable checksum.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "builder_workflow_artifact_versions",
+    description: "List stored immutable revisions of a workflow artifact.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
-const GUIDE = `SynapseDX LCDP builder — business description to running app.
+const GUIDE = `SynapseDX LCDP builder — business description to running app (32 MCP tools).
 
 1. Understand the business (who, what page, which data, which actions).
    Ask for product (city = city operations, sos = emergency operations),
    audience (admin/member) and roles before creating anything.
-2. builder_catalog — learn valid roles, catalog resources (keys only),
-   widget types, limits and whether form execution is ready.
+2. builder_access & builder_catalog — verify org-admin access, valid roles,
+   catalog resources (keys only), widget types, limits (up to 64 visual widgets
+   + 128 Studio action widgets = 192 entries), and workflow execution gates.
 3. Draft widgets as declarative JSON:
-   - text/metric/table/chart/list/map/kanban/timeline read through the
-     catalog resource key. Columns are explicit field names. Never invent
-     dataset ids, product URLs or SQL.
-   - form declares typed fields + action (create/update/delete/execute)
-     and stays read-only until bound to a protected same-organization
-     workflow artifact (see builder_workflow_artifacts). Only declared
-     fields are submitted; the server pins revision/checksum at publish.
-4. builder_create_plugin, then builder_get_plugin to iterate,
-   builder_update_plugin (current version required), builder_publish,
-   builder_install (narrow roles if needed), builder_installed to verify
-   the member view.
+   - text/metric/table/chart/list/map/kanban/timeline read through explicit
+     query action widgets (action kind: query, mutation, openForm, board, export,
+     navigate) bound to catalog resource keys. Never invent dataset ids, URLs or SQL.
+   - form declares typed fields + action (create/update/delete/execute) and stays
+     read-only until bound to a protected same-organization workflow artifact
+     (inspect with builder_workflow_readiness / builder_workflow_artifacts, or
+     author via builder_import_workflow_artifact / builder_update_workflow_artifact).
+4. Lifecycle: builder_create_plugin (or builder_import_bulk for <=30 bundles),
+   builder_get_plugin + builder_update_plugin (current version required),
+   builder_preview_data (supports offset/status/sort/action) to test reads,
+   builder_provision to verify backing datasets, then builder_publish,
+   builder_install (plus builder_list_members / builder_set_member_roles),
+   and builder_installed to verify the member view.
 5. builder_build returns the immutable Tier-3 repository artifact
    (tracked plugins/**/*.plugin.json + checksum) for City/SOS sync.
 6. Never report success without a 2xx response. A refused publish/build
    names the exact gate (unbound form, artifact drift, provenance):
-   fix the draft and retry. Never widen roles or bypass gates client-side.`;
+   fix the draft and retry (or reconcile via builder_reconcile_workflow_artifact).`;
 
 function argError(message: string): Error {
   const error = new Error(message);
@@ -380,9 +536,83 @@ export async function dispatch(
       const widgetId = requireString(args, "widgetId");
       return client.previewWidgetData(id, widgetId, {
         ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+        ...(typeof args.offset === "number" ? { offset: args.offset } : {}),
         ...(typeof args.search === "string" ? { search: args.search } : {}),
+        ...(typeof args.status === "string" ? { status: args.status } : {}),
+        ...(typeof args.sortBy === "string" ? { sortBy: args.sortBy } : {}),
+        ...(typeof args.sortDirection === "string"
+          ? { sortDirection: args.sortDirection }
+          : {}),
+        ...(typeof args.action === "string" ? { action: args.action } : {}),
       });
     }
+    case "builder_access":
+      return client.access();
+    case "builder_import_bulk": {
+      if (!Array.isArray(args.bundles) || args.bundles.length === 0) {
+        throw argError('"bundles" must be a non-empty array');
+      }
+      if (args.bundles.length > 30) {
+        throw argError('"bundles" accepts at most 30 items per call');
+      }
+      return client.importPluginsBulk(args.bundles);
+    }
+    case "builder_provision":
+      return client.provisionPlugin(requireString(args, "id"));
+    case "builder_list_members":
+      return client.listMembers();
+    case "builder_set_member_roles": {
+      const subject = requireString(args, "subject");
+      if (
+        !args.productRoles ||
+        typeof args.productRoles !== "object" ||
+        Array.isArray(args.productRoles)
+      ) {
+        throw argError('"productRoles" must be an object');
+      }
+      return client.setMemberRoles(
+        subject,
+        args.productRoles as Record<string, string[]>,
+      );
+    }
+    case "builder_workflow_readiness":
+      return client.workflowReadiness();
+    case "builder_get_workflow_artifact":
+      return client.getWorkflowArtifact(requireString(args, "id"));
+    case "builder_import_workflow_artifact": {
+      if (args.bundle !== undefined) {
+        if (
+          !args.bundle ||
+          typeof args.bundle !== "object" ||
+          Array.isArray(args.bundle)
+        ) {
+          throw argError('"bundle" must be a workflow bundle object');
+        }
+        return client.importWorkflowArtifact(args.bundle as Record<string, unknown>);
+      }
+      if (!args.workflowId && !args.definition) {
+        throw argError(
+          'provide "bundle", "workflowId", or "definition" to import a workflow artifact',
+        );
+      }
+      return client.importWorkflowArtifact(args);
+    }
+    case "builder_update_workflow_artifact": {
+      const id = requireString(args, "id");
+      const { id: _id, ...input } = args;
+      return client.updateWorkflowArtifact(id, input);
+    }
+    case "builder_reconcile_workflow_artifact": {
+      const id = requireString(args, "id");
+      return client.reconcileWorkflowArtifact(
+        id,
+        typeof args.version === "number" ? args.version : undefined,
+      );
+    }
+    case "builder_export_workflow_artifact":
+      return client.exportWorkflowArtifact(requireString(args, "id"));
+    case "builder_workflow_artifact_versions":
+      return client.listWorkflowArtifactVersions(requireString(args, "id"));
     default: {
       const error = new Error(`Unknown tool '${name}'`);
       (error as { code?: string }).code = "method_not_found";

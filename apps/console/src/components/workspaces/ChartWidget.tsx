@@ -4,6 +4,7 @@ import {
   type RuntimeWidget,
   type WidgetData,
 } from "../../lib/workspaces";
+import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
 export function chartSeries(widget: RuntimeWidget, data?: WidgetData) {
   const columns = widget.columns || data?.columns || [],
     label = columns[0] || "name",
@@ -264,8 +265,8 @@ export function ChartWidget({
       </svg>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-dx-muted">
         {(type === "pie" || type === "donut"
-          ? points.map((p) => p.label)
-          : series
+          ? points.map((p) => formatEnumLabel(p.label))
+          : series.map((s) => formatFieldLabel(s))
         ).map((label, i) => (
           <span key={`${label}-${i}`} className="flex items-center gap-1.5">
             <span
@@ -277,8 +278,9 @@ export function ChartWidget({
         ))}
       </div>
       <p className="text-[10px] text-dx-muted">
-        {widget.aggregation || "none"} · {data?.rows.length || points.length}{" "}
-        loaded records · up to 50 categories
+        {formatEnumLabel(widget.aggregation || "raw")} ·{" "}
+        {data?.rows.length || points.length} loaded records · up to 50
+        categories
       </p>
       <details className="text-xs text-dx-muted">
         <summary className="cursor-pointer">View chart data</summary>
@@ -288,7 +290,7 @@ export function ChartWidget({
               <tr>
                 <th>Category</th>
                 {series.map((s) => (
-                  <th key={s}>{s}</th>
+                  <th key={s}>{formatFieldLabel(s)}</th>
                 ))}
               </tr>
             </thead>

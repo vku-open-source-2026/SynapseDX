@@ -14,6 +14,7 @@ type PageKey = keyof Messages['shell']['pages'];
 
 const PAGE_PREFIX: Array<{ prefix: string; key: PageKey }> = [
   { prefix: '/admin/datasets', key: 'datasets' },
+  { prefix: '/admin/warehouse', key: 'warehouse' },
   { prefix: '/admin/records', key: 'records' },
   { prefix: '/admin/moderation', key: 'moderation' },
   { prefix: '/admin/approvals', key: 'approvals' },

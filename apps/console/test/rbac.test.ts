@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   can,
   canOpenView,
+  groupedNavigationFor,
   navigationFor,
   primaryRole,
   roleLabel,
@@ -53,5 +54,21 @@ describe('rbac helpers', () => {
     expect(primaryRole(null)).toBeNull();
     expect(roleLabel(admin)).toBe('Administrator');
     expect(roleLabel(null)).toBe('Public');
+  });
+
+  it('groupedNavigationFor orders lanes in H-D-P-I sequence without changing navigationFor', () => {
+    const groups = groupedNavigationFor(admin);
+    expect(groups.map((section) => section.group)).toEqual(['control', 'H', 'D', 'P', 'studio']);
+    expect(groups.map((section) => section.items.map((item) => item.view))).toEqual([
+      ['overview', 'modules'],
+      ['team'],
+      ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],
+      ['approvals', 'workflows'],
+      ['workspaces', 'settings'],
+    ]);
+    expect(navigationFor(admin).find((item) => item.view === 'team')?.group).toBe('H');
+    expect(navigationFor(admin).find((item) => item.view === 'datasets')?.group).toBe('D');
+    expect(navigationFor(admin).find((item) => item.view === 'approvals')?.group).toBe('P');
+    expect(navigationFor(admin).find((item) => item.view === 'workspaces')?.group).toBe('studio');
   });
 });

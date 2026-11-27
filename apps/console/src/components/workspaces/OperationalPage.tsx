@@ -31,17 +31,20 @@ import { RuntimeWidgetCard } from "./RuntimeWidgetCard";
 import { RecordSelection, type SelectedRecord } from "./RecordSelection";
 import { WorkspaceModules } from "./WorkspaceNavigation";
 import { fieldLabel } from "./RecordTable";
+import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
 
 export function OperationalPage({
   plugin,
   cacheScope,
   modules,
   section,
+  onSelectSection,
 }: {
   plugin: InstalledPlugin;
   cacheScope: string;
   modules: string[];
   section?: string;
+  onSelectSection?: (section: string) => void;
 }) {
   const [selected, setSelected] = useState<SelectedRecord | null>(null),
     [details, setDetails] = useState(false),
@@ -87,8 +90,23 @@ export function OperationalPage({
   );
   const active =
     section || plugin.widgets.find((widget) => widget.section)?.section;
+  const sections = useMemo(
+    () => [
+      ...new Set(
+        plugin.widgets
+          .map((widget) => widget.section)
+          .filter((value): value is string => Boolean(value)),
+      ),
+    ],
+    [plugin.widgets],
+  );
   const visible = plugin.widgets.filter(
     (widget) => !widget.section || widget.section === active,
+  );
+  const hasInlineSectionNav = visible.some(
+    (widget) =>
+      (widget.type === "tabs" || widget.type === "navigation") &&
+      widget.links?.some((link) => link.target.startsWith("section:")),
   );
   useEffect(() => {
     setSelected(null);
@@ -183,15 +201,46 @@ export function OperationalPage({
               {forms.length ? (
                 <button
                   type="button"
+                  aria-label="Actions"
                   onClick={() => setActionsOpen(true)}
-                  className="flex items-center gap-2 rounded-lg border border-dx-line bg-dx-surface px-3.5 py-2 text-xs font-medium"
+                  className="flex items-center gap-2 rounded-lg border border-dx-line bg-dx-surface px-3.5 py-2 text-xs font-medium hover:bg-dx-subtle"
                 >
                   <SlidersHorizontal size={14} />
                   Actions
+                  <span className="rounded-full bg-dx-subtle px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-dx-muted">
+                    {forms.length}
+                  </span>
                 </button>
               ) : null}
             </div>
           </div>
+          {sections.length > 1 && onSelectSection && !hasInlineSectionNav ? (
+            <div
+              role="tablist"
+              aria-label="Workspace sections"
+              className="flex flex-wrap gap-1.5 rounded-xl border border-dx-line bg-dx-surface p-1.5"
+            >
+              {sections.map((sectionId) => {
+                const isActive = sectionId === active;
+                return (
+                  <button
+                    key={sectionId}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => onSelectSection(sectionId)}
+                    className={
+                      isActive
+                        ? "rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
+                        : "rounded-lg px-3 py-1.5 text-xs font-medium text-dx-muted hover:bg-dx-subtle"
+                    }
+                  >
+                    {formatFieldLabel(sectionId)}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           <div className="grid grid-cols-12 gap-5">
             {content.map((widget) => (
               <div
@@ -230,6 +279,7 @@ export function OperationalPage({
                       {widget.title}
                     </span>
                     <span className="mt-1 block text-xs text-dx-muted">
+                      {formatEnumLabel(widget.action || "execute")} ·{" "}
                       {fieldLabel(widget.resource || "Action")}
                     </span>
                   </span>

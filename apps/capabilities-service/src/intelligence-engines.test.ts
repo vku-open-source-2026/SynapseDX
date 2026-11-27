@@ -63,7 +63,7 @@ test('TSV parsing groups words into lines with bbox and confidence', () => {
   assert.equal(pages[0].text, 'Họ tên: Nguyễn An\nSố tiền: 1.2OO');
 });
 
-test('OCR jobs read the stored image and run the engine; low-confidence lines queue for review', async () => {
+test('OCR jobs read the stored image and run the engine; low-confidence lines queue for review', { skip: process.platform === 'win32' ? 'POSIX shebang stand-in requires Unix execve' : false }, async () => {
   const bin = fakeTesseract([
     word(1, 1, 10, 96, 'Họ'), word(1, 2, 80, 94, 'tên:'), word(1, 3, 150, 90, 'Nguyễn'), word(1, 4, 220, 92, 'An'),
     word(2, 1, 10, 40, 'Số'), word(2, 2, 80, 30, 'tiền:'), word(2, 3, 150, 20, '1.2OO'),

@@ -9,17 +9,18 @@ import {
 } from "../../lib/workspaces";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
+import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
 import { EmptyState, Skeleton } from "../ui";
 
 export function fieldLabel(name: string) {
-  return name.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+  return formatFieldLabel(name);
 }
 function statusTone(value: unknown) {
   return /active|available|complete|resolved|approved|operational/.test(
-    String(value),
+    String(value).toLowerCase(),
   )
     ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-    : /critical|high|reject|overdue|failed/.test(String(value))
+    : /critical|high|reject|overdue|failed/.test(String(value).toLowerCase())
       ? "bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
       : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
 }
@@ -140,14 +141,14 @@ export function RecordTable({
                     className="max-w-[19rem] truncate px-4 py-3.5"
                     title={safeCellText(row[column])}
                   >
-                    {/status|severity|priority/.test(column) ? (
+                    {/status|severity|priority|stage|phase|tier|risk/.test(column) ? (
                       <span
                         className={
                           "rounded-md px-2 py-1 text-[10px] font-semibold " +
                           statusTone(row[column])
                         }
                       >
-                        {safeCellText(row[column])}
+                        {formatEnumLabel(row[column])}
                       </span>
                     ) : i === 0 ? (
                       <button

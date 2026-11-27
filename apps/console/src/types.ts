@@ -65,6 +65,83 @@ export interface TeamDto {
   policies?: Array<{ id: string; name?: string }>;
 }
 
+export interface EvaluatedWorkflowDto {
+  id: string;
+  name: string;
+  category: string;
+  lanes: Array<'H' | 'D' | 'P' | 'I'>;
+  status: 'optimized' | 'active' | 'ready' | 'needs_attention';
+  manualPct: number;
+  automatedPct: number;
+  hitlPct: number;
+  aiPct: number;
+  effortSavedPct: number;
+  liveVolumeLabel: string;
+  bottleneck: string;
+  aiOpportunity: string;
+  href: string;
+}
+
+export interface AiTransformationCountsDto {
+  workflowArtifacts: {
+    total: number;
+    active: number;
+    protectedCount: number;
+    executedCount: number;
+  };
+  processes: {
+    publishedForms: number;
+    definedProcesses: number;
+    runningInstances: number;
+    completedInstances: number;
+    scheduledJobs: number;
+  };
+  ticketsAndPlans: {
+    totalTasks: number;
+    doneTasks: number;
+    inProgressTasks: number;
+    activePlans: number;
+    totalProjects: number;
+  };
+  hitl: {
+    totalApprovals: number;
+    pendingApprovals: number;
+    decidedApprovals: number;
+    pendingDatasetReviews: number;
+  };
+  intelligence: {
+    ocrJobs: number;
+    ocrAutoFields: number;
+    ocrReviewFields: number;
+    ragDocuments: number;
+    ragQueries: number;
+    ragGroundedAnswers: number;
+    registeredAgents: number;
+    agentRuntimeAvailable: boolean;
+  };
+  lcdp: {
+    totalPlugins: number;
+    publishedPlugins: number;
+    installedPlugins: number;
+  };
+}
+
+export interface EffortBreakdownDto {
+  aiAssistedPct: number;
+  workflowAutoPct: number;
+  hitlGatePct: number;
+  manualPct: number;
+  estimatedEffortSavedPct: number;
+  readinessScore: number;
+  maturityStage: string;
+}
+
+export interface AiTransformationSummaryDto {
+  counts: AiTransformationCountsDto;
+  effortBreakdown: EffortBreakdownDto;
+  workflows: EvaluatedWorkflowDto[];
+}
+
 export interface ManagementSummaryDto {
   generatedAt?: string;
   datasets: { total: number; draft: number; published: number; revoked: number; pendingReview: number };
@@ -72,6 +149,7 @@ export interface ManagementSummaryDto {
   recentAudit: AuditEntryDto[];
   roles: string[];
   permissions: string[];
+  aiTransformation?: AiTransformationSummaryDto;
 }
 
 export interface LoginResponse {

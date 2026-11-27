@@ -55,6 +55,7 @@ import { MODULE_CATALOG } from "../../../components/workspaces/CapabilityModule"
 import { commonTemplateForSection } from "../../../lib/commonTemplate";
 import { SafeWidget } from "../../../components/workspaces/SafeWidget";
 import { toast } from "../../../stores/toastStore";
+import { formatEnumLabel } from "../../../lib/lcdpFormat";
 import { relativeTime } from "../../../lib/format";
 import {
   CAPABILITY_MODULES,
@@ -598,7 +599,9 @@ function WidgetEditor({
               }
             >
               {["bar", "line", "area", "pie", "donut"].map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>
+                  {formatEnumLabel(t)}
+                </option>
               ))}
             </select>
           </Field>
@@ -616,7 +619,9 @@ function WidgetEditor({
               }
             >
               {["none", "count", "sum", "average"].map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>
+                  {formatEnumLabel(t)}
+                </option>
               ))}
             </select>
           </Field>

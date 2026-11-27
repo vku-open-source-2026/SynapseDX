@@ -32,8 +32,10 @@ for (const source of sources) {
     const plugin = installed.find(item => item.slug === source.plugin.slug), reads = new Set(), errors = [], writes = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.addInitScript(() => {
-      localStorage.setItem("synapsedx.console.session.v1", JSON.stringify({ accessToken: "fixture", refreshToken: "fixture-refresh", obtainedAt: "2026-11-15" }));
-      localStorage.setItem("synapsedx.lang", "en");
+      try {
+        localStorage.setItem("synapsedx.console.session.v1", JSON.stringify({ accessToken: "fixture", refreshToken: "fixture-refresh", obtainedAt: "2026-11-15" }));
+        localStorage.setItem("synapsedx.lang", "en");
+      } catch {}
     });
     await page.route("**/v1/capabilities/**", async route => {
       const request = route.request(), url = new URL(request.url()), path = url.pathname;
@@ -41,8 +43,8 @@ for (const source of sources) {
       if (path.endsWith("/management/context")) json = { user: { id: "fixture-admin", email: "fixture@example.com" }, isOrganizationAdmin: true, roles: ["admin"], permissions: ["summary:read", "datasets:read"], tenant: "fixture-org" };
       else if (path.endsWith("/workspaces/access")) json = { products: ["city", "sos"], productRoles: { city: ["admin", "manager", "technician", "volunteer"], sos: ["admin", "manager", "operator", "responder", "volunteer"] }, modules: ["tasks", "projects", "workspace", "inbox", "forms", "reports", "ocr", "assistant"], isOrganizationAdmin: true };
       else if (path.endsWith("/workspaces/catalog")) json = {
-        products: ["dx", "city", "sos"].map(product => ({ product, roles: product === "city" ? ["admin", "manager", "technician", "volunteer"] : ["admin", "manager", "operator", "responder", "volunteer"], resources: [...new Set(installed.filter(p => p.product === product).flatMap(p => p.widgets.map(w => w.resource).filter(Boolean)))].map(key => ({ key })), widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "divider", "form", "action"] })),
-        widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "divider", "form", "action"], mutation: { formExecution: true, formRequiresWorkflowArtifact: true }, limits: {},
+        products: ["dx", "city", "sos"].map(product => ({ product, roles: product === "city" ? ["admin", "manager", "technician", "volunteer"] : ["admin", "manager", "operator", "responder", "volunteer"], resources: [...new Set(installed.filter(p => p.product === product).flatMap(p => p.widgets.map(w => w.resource).filter(Boolean)))].map(key => ({ key })), widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "chart", "markdown", "code", "divider", "form", "action"] })),
+        widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "chart", "markdown", "code", "divider", "form", "action"], mutation: { formExecution: true, formRequiresWorkflowArtifact: true }, limits: {},
       };
       else if (path.endsWith("/workspaces/installed")) json = { items: installed, total: installed.length };
       else if (path.endsWith("/workspaces/plugins")) json = { items: installed.filter(p => p.product === url.searchParams.get("product")).map(p => ({ ...p, widgets: p.widgets.map(toWriteWidget) })) };
@@ -60,10 +62,16 @@ for (const source of sources) {
       else if (/\/widgets\/[^/]+\/data$/.test(path)) {
         const pageId = path.split("/installed/")[1].split("/")[0], id = path.split("/widgets/")[1].split("/")[0];
         const page = installed.find(p => p.id === pageId), widget = page.widgets.find(w => w.id === id);
-        expect(url.searchParams.get("action")).toBe(widget.onLoad);
-        const operation = page.widgets.find(w => w.id === widget.onLoad).operation;
-        expect(operation.source).toBe(widget.resource);
-        reads.add(id);
+        const action = url.searchParams.get("action");
+        if (action?.startsWith("code:")) {
+          const caller = page.widgets.find(w => w.type === "code" && w.id === action.slice(5));
+          expect(caller?.code?.inputs).toContain(id);
+        } else {
+          expect(action).toBe(widget.onLoad);
+          const operation = page.widgets.find(w => w.id === widget.onLoad).operation;
+          expect(operation.source).toBe(widget.resource);
+          reads.add(id);
+        }
         json = widget.type === "metric" ? { type: "metric", count: 0 } : { type: widget.type, columns: widget.columns, items: [], total: 0, limit: 50, offset: 0 };
       }
       return route.fulfill({ json });

@@ -64,9 +64,10 @@ export function McpConnectCard() {
         </span>
       </button>
       <p className="mt-1 text-xs leading-5 text-dx-muted">
-        Mô tả nghiệp vụ → AI dựng bản thảo plugin → bạn duyệt, publish, install
-        và build. Describe the business, let the AI draft, keep every Tier-2
-        gate.
+        Mô tả nghiệp vụ → AI dựng bản thảo plugin (32 MCP tools: pages, bulk
+        import, dataset provisioning, member roles &amp; workflow artifacts; tối
+        đa 192 widgets/actions) → bạn duyệt, publish, install và build. Describe
+        the business, let the AI draft, keep every Tier-2 gate.
       </p>
       {open ? (
         <div className="mt-3 space-y-3">

@@ -264,6 +264,19 @@ test('summary reports status and review counts for the caller tenant', async () 
     assert.ok(Array.isArray(summary.body.recentAudit));
     assert.ok(summary.body.recentAudit.some((item: any) => item.action === 'dataset.review.submit'));
     assert.equal(summary.body.datasets.published, 0);
+
+    const ai = summary.body.aiTransformation;
+    assert.ok(ai, 'aiTransformation telemetry should be included in summary');
+    assert.equal(ai.counts.intelligence.agentRuntimeAvailable, false);
+    assert.equal(ai.counts.hitl.pendingDatasetReviews, 1);
+    const eb = ai.effortBreakdown;
+    assert.equal(eb.aiAssistedPct + eb.workflowAutoPct + eb.hitlGatePct + eb.manualPct, 100);
+    assert.equal(eb.estimatedEffortSavedPct, eb.aiAssistedPct + eb.workflowAutoPct);
+    assert.equal(ai.workflows.length, 5);
+    for (const wf of ai.workflows) {
+      assert.equal(wf.aiPct + wf.automatedPct + wf.hitlPct + wf.manualPct, 100);
+      assert.equal(wf.effortSavedPct, wf.aiPct + wf.automatedPct);
+    }
   } finally {
     await harness.close();
   }

@@ -24,10 +24,19 @@ import {
   LayoutTemplate,
   Workflow,
   Briefcase,
+  BrainCircuit,
+  Sparkles,
+  ScanText,
 } from "lucide-react";
 import { useAuthStore } from "../stores/authStore";
 import { cn } from "../lib/utils";
-import { navigationFor, primaryRole, type NavItem } from "../lib/rbac";
+import {
+  canOpenView,
+  groupedNavigationFor,
+  primaryRole,
+  type NavGroup,
+  type NavItem,
+} from "../lib/rbac";
 import { useI18n } from "../lib/i18n-context";
 import { BrandMark } from "./BrandMark";
 
@@ -104,7 +113,44 @@ export function Sidebar() {
     collapsed && "lg:justify-center lg:px-0",
   );
   const { context, session, logout } = useAuthStore();
-  const items = navigationFor(context);
+  const sections = groupedNavigationFor(context);
+  const showIntelligenceShortcuts = canOpenView(context, "modules");
+  const intelligenceItems = [
+    {
+      href: "/admin/modules#assistant",
+      hash: "#assistant",
+      label: "RAG Assistant",
+      icon: BrainCircuit,
+    },
+    {
+      href: "/admin/modules#agents",
+      hash: "#agents",
+      label: "AI Agents",
+      icon: Sparkles,
+    },
+    {
+      href: "/admin/modules#ocr",
+      hash: "#ocr",
+      label: "OCR Queue",
+      icon: ScanText,
+    },
+  ];
+  const orderedSections: Array<
+    | { kind: "nav"; group: NavGroup; items: NavItem[] }
+    | { kind: "intelligence"; group: "I" }
+  > = [];
+  for (const section of sections) {
+    if (section.group === "studio" && showIntelligenceShortcuts) {
+      orderedSections.push({ kind: "intelligence", group: "I" });
+    }
+    orderedSections.push({ kind: "nav", group: section.group, items: section.items });
+  }
+  if (
+    showIntelligenceShortcuts &&
+    !sections.some((section) => section.group === "studio")
+  ) {
+    orderedSections.push({ kind: "intelligence", group: "I" });
+  }
   const role = primaryRole(context);
   const roleText = role
     ? ((m.shell.roles as Record<string, string>)[role] ?? role)
@@ -114,6 +160,18 @@ export function Sidebar() {
     await logout();
     void navigate({ to: "/login" });
   };
+
+  const renderGroupHeading = (group: NavGroup, index: number) => (
+    <p
+      className={cn(
+        "px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/90",
+        index > 0 ? "mt-3 pt-2 border-t border-slate-800/80 dark:border-[#1a2638]" : "pt-0.5",
+        collapsed && "lg:sr-only",
+      )}
+    >
+      {m.shell.navGroups[group]}
+    </p>
+  );
 
   return (
     <>
@@ -179,57 +237,90 @@ export function Sidebar() {
           aria-label={m.shell.sections}
           className="flex-1 space-y-0.5 overflow-y-auto px-3 py-3 scrollbar-thin"
         >
-          {items.map((item) => {
-            const Icon = ICONS[item.icon];
-            const to = item.href ?? PATH_PREFIX[item.view];
-            const active =
-              item.view === "overview"
-                ? location.pathname === "/admin" ||
-                  location.pathname === "/admin/"
-                : location.pathname.startsWith(to);
-            const content = (
-              <>
-                <Icon size={17} className="shrink-0" />
-                <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
-                  {m.shell.nav[item.view] ?? item.label}
-                </span>
-              </>
-            );
-            const className = cn(
-              "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-              collapsed && "lg:justify-center lg:px-0",
-              active
-                ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
-                : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
-            );
-            return item.href ? (
-              <a
-                key={item.view}
-                href={item.href}
-                onClick={() => setIsMobileOpen(false)}
-                title={m.shell.nav[item.view] ?? item.label}
-                aria-label={m.shell.nav[item.view] ?? item.label}
-                data-nav={item.view}
-                aria-current={active ? "page" : undefined}
-                className={className}
-              >
-                {content}
-              </a>
-            ) : (
-              <Link
-                key={item.view}
-                to={to}
-                onClick={() => setIsMobileOpen(false)}
-                title={m.shell.nav[item.view] ?? item.label}
-                aria-label={m.shell.nav[item.view] ?? item.label}
-                data-nav={item.view}
-                aria-current={active ? "page" : undefined}
-                className={className}
-              >
-                {content}
-              </Link>
-            );
-          })}
+          {orderedSections.map((section, sectionIndex) => (
+            <div key={section.group} className="space-y-0.5">
+              {renderGroupHeading(section.group, sectionIndex)}
+              {section.kind === "intelligence"
+                ? intelligenceItems.map((shortcut) => {
+                    const Icon = shortcut.icon;
+                    const active =
+                      location.pathname === "/admin/modules" &&
+                      location.hash === shortcut.hash;
+                    return (
+                      <a
+                        key={shortcut.href}
+                        href={shortcut.href}
+                        onClick={() => setIsMobileOpen(false)}
+                        title={shortcut.label}
+                        aria-label={shortcut.label}
+                        className={cn(
+                          "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                          collapsed && "lg:justify-center lg:px-0",
+                          active
+                            ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
+                            : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                        )}
+                      >
+                        <Icon size={16} className="shrink-0" />
+                        <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
+                          {shortcut.label}
+                        </span>
+                      </a>
+                    );
+                  })
+                : section.items.map((item) => {
+                    const Icon = ICONS[item.icon];
+                    const to = item.href ?? PATH_PREFIX[item.view];
+                    const active =
+                      item.view === "overview"
+                        ? location.pathname === "/admin" ||
+                          location.pathname === "/admin/"
+                        : location.pathname.startsWith(to);
+                    const content = (
+                      <>
+                        <Icon size={17} className="shrink-0" />
+                        <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
+                          {m.shell.nav[item.view] ?? item.label}
+                        </span>
+                      </>
+                    );
+                    const className = cn(
+                      "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                      collapsed && "lg:justify-center lg:px-0",
+                      active
+                        ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
+                        : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                    );
+                    return item.href ? (
+                      <a
+                        key={item.view}
+                        href={item.href}
+                        onClick={() => setIsMobileOpen(false)}
+                        title={m.shell.nav[item.view] ?? item.label}
+                        aria-label={m.shell.nav[item.view] ?? item.label}
+                        data-nav={item.view}
+                        aria-current={active ? "page" : undefined}
+                        className={className}
+                      >
+                        {content}
+                      </a>
+                    ) : (
+                      <Link
+                        key={item.view}
+                        to={to}
+                        onClick={() => setIsMobileOpen(false)}
+                        title={m.shell.nav[item.view] ?? item.label}
+                        aria-label={m.shell.nav[item.view] ?? item.label}
+                        data-nav={item.view}
+                        aria-current={active ? "page" : undefined}
+                        className={className}
+                      >
+                        {content}
+                      </Link>
+                    );
+                  })}
+            </div>
+          ))}
           <div className="mt-3 border-t border-slate-800 pt-3 dark:border-[#1a2638]">
             <a
               href="/workspace"

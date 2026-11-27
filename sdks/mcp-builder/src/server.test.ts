@@ -58,11 +58,27 @@ describe("mcp server protocol", () => {
       "builder_build",
       "builder_import",
       "builder_workflow_artifacts",
+      "builder_access",
+      "builder_import_bulk",
+      "builder_provision",
+      "builder_list_members",
+      "builder_set_member_roles",
+      "builder_workflow_readiness",
+      "builder_get_workflow_artifact",
+      "builder_import_workflow_artifact",
+      "builder_update_workflow_artifact",
+      "builder_reconcile_workflow_artifact",
+      "builder_export_workflow_artifact",
+      "builder_workflow_artifact_versions",
     ]) {
       assert.ok(names.includes(expected), `missing tool ${expected}`);
     }
     assert.equal(names.length, TOOLS.length);
-    assert.equal(names.length, 20);
+    assert.equal(names.length, 32);
+    const createTool = reply.result.tools.find((tool: any) => tool.name === "builder_create_plugin");
+    const updateTool = reply.result.tools.find((tool: any) => tool.name === "builder_update_plugin");
+    assert.equal(createTool.inputSchema.properties.widgets.maxItems, 192);
+    assert.equal(updateTool.inputSchema.properties.widgets.maxItems, 192);
   });
 
   it("answers builder_guide without network", async () => {

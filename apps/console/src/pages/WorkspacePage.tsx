@@ -30,6 +30,7 @@ import {
 import { Card, EmptyState, Skeleton } from "../components/ui";
 import { useAuthStore } from "../stores/authStore";
 import { fetchInstalled, fetchWorkspaceAccess } from "../lib/workspacesApi";
+import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
 
 const APPS = {
@@ -275,7 +276,7 @@ export function WorkspacePage() {
               >
                 <FileText size={14} />
                 <span className="truncate">
-                  {item.name.replace(/^City |^Emergency /, "")}
+                  {formatWorkspaceNavLabel(item.name)}
                 </span>
               </button>
             ))}
@@ -353,7 +354,9 @@ export function WorkspacePage() {
                   "Your account"}
               </p>
               <p className="mt-0.5 text-[9px] text-dx-muted">
-                {(access.data?.productRoles[app] || []).join(" · ")}
+                {(access.data?.productRoles[app] || [])
+                  .map(formatEnumLabel)
+                  .join(" · ")}
               </p>
             </div>
             <button
@@ -472,6 +475,9 @@ export function WorkspacePage() {
                 cacheScope={scope}
                 modules={modules.map((module) => module.id)}
                 section={search.section || search.module}
+                onSelectSection={(nextSection) =>
+                  go(app, page.slug, nextSection)
+                }
               />
             </WorkspaceNavigation.Provider>
           ) : (
