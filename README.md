@@ -40,17 +40,9 @@ Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4). Recorded 2026-11-
 
 ## Architecture & H-D-P-I Modules
 
-```text
-Tier 3 Products (SynapseCity, SynapseCitySOS)
-   │  @synapsedx/capabilities (HTTPS / SSE)
-   ▼
-SynapseDX Gateway (:8082 host -> :8080 container, Rust/Axum)
-   ├──► capabilities-service (:8082 internal, Node.js/TypeScript)
-   └──► console (React + TanStack Router + Tailwind control plane & workspace)
-   │  @synapseone/sdk
-   ▼
-SynapseOne Tier-1 PaaS (IAM, Base, LDS, Queue, Stream, Warehouse, OCS, Inference)
-```
+<p align="center">
+  <img src="docs/screenshots/architecture-light.png" width="100%" alt="SynapseDX Tier-2 H-D-P-I Capability Architecture">
+</p>
 
 | Pillar | Capabilities |
 | :--- | :--- |
