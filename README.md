@@ -31,6 +31,13 @@
 | :---: | :---: |
 | ![SynapseDX Catalog](docs/screenshots/catalog-light.png) | ![SynapseDX Docs](docs/screenshots/docs-light.png) |
 
+### Demo
+
+![SynapseDX dataset lifecycle flow](docs/demos/synapsedx.gif)
+
+Short screen recording with real clicks (English captions): filter datasets → create a `demo-*` draft dataset → publish it (NGSI-LD projection) → add a record → edit it (version bump) → delete record and dataset, leaving no residue.
+Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4). Recorded 2026-11-30 against the live demo.
+
 ## Architecture & H-D-P-I Modules
 
 ```text
@@ -65,25 +72,51 @@ curl -s "https://synapsedx.sbs/v1/capabilities/datasets"
 
 ### 2. Self-Host with Docker Compose (Recommended)
 
-Requires **Docker Engine 24+** and **Docker Compose v2.24+**. Point SynapseDX at the public demo (`https://api.synapseone.space`) or your own SynapseOne gateway:
+Requires **Docker Engine 24+** and **Docker Compose v2.24+**. Because **SynapseDX** (Tier 2) delegates all persistence, IAM, queues, object storage, and workflow execution to **SynapseOne** (Tier 1), you must provide a **SynapseOne API Key** (`SYNAPSEONE_API_KEY`) and configure `SYNAPSEONE_BASE_URL` in `.env`:
 
-```bash
-git clone https://github.com/vku-open-source-2026/SynapseDX.git
-cd SynapseDX
-cp .env.example .env                 # set SYNAPSEONE_BASE_URL and SYNAPSEONE_API_KEY
-export SYNAPSEDX_VERSION=v0.9.15     # or latest
+1. **Obtain a SynapseOne API Key:**
+   - **Using the public Tier-1 cloud:** Sign in or register at [`cloud.synapseone.space`](https://cloud.synapseone.space), open **Keys**, and create an organization-scoped API key (`synapseone_...`).
+   - **Using a self-hosted SynapseOne instance:** Open your local Admin Console (e.g., `http://localhost:3000`) and create an API key under **Keys**.
 
-docker compose pull
-docker compose up -d --no-build
-curl http://127.0.0.1:8082/health
-```
+2. **Configure `.env` (`SYNAPSEONE_API_KEY` & `SYNAPSEONE_BASE_URL`):**
+
+   ```bash
+   git clone https://github.com/vku-open-source-2026/SynapseDX.git
+   cd SynapseDX
+   cp .env.example .env
+   ```
+
+   Edit `.env` for your Tier-1 target:
+
+   ```dotenv
+   # Required: Tier-1 service API key & organization slug
+   SYNAPSEONE_API_KEY=synapseone_<your_tier1_api_key>
+   SYNAPSEDX_AUTH_ORG_SLUG=<your_org_slug>
+
+   # Case A — Default (connect to the public SynapseOne cloud):
+   SYNAPSEONE_BASE_URL=https://api.synapseone.space
+
+   # Case B — Self-hosted SynapseOne (override the base URL):
+   # Point to your self-hosted Tier-1 HTTPS gateway (or http://host.docker.internal:8080
+   # with ALLOW_LOCAL_DEPENDENCIES=true for local development on the same Docker host)
+   # SYNAPSEONE_BASE_URL=https://api.your-synapseone-domain.example
+   ```
+
+3. **Start the stack:**
+
+   ```bash
+   export SYNAPSEDX_VERSION=v0.9.15     # or latest
+   docker compose pull
+   docker compose up -d --no-build
+   curl http://127.0.0.1:8082/health
+   ```
 
 ### 3. Build from Source
 
 Requires **Node.js 20+**, **Rust 1.82+** (for local gateway builds), and **Docker Compose v2.24+**:
 
 ```bash
-cp .env.example .env
+cp .env.example .env                 # set SYNAPSEONE_API_KEY (and SYNAPSEONE_BASE_URL if self-hosting Tier 1)
 npm ci
 npm run build
 npm test
