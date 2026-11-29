@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
+import { describe, expect, it } from "vitest";
+import {
+  getFilterTabsForResource,
+  isReviewFormWidget,
+  matchesFilterTab,
+  resolveTicketFlow,
+} from "../src/components/workspaces/TicketWorkflowTracker";
+
+describe("TicketWorkflowTracker", () => {
+  it("classifies newly reported unverified incidents at stage 1/6 with AI triage", () => {
+    const flow = resolveTicketFlow("incidents", {
+      id: "inc-1",
+      status: "reported",
+      ai_verification_status: "suggested_reject",
+      ai_suggested_action: "reject",
+      ai_confidence_score: 0.91,
+      ai_verification_reason: "Spam links",
+      reported_at: "2026-11-29T01:00:00Z",
+    });
+    expect(flow.supported).toBe(true);
+    expect(flow.isUnverified).toBe(true);
+    expect(flow.isRejected).toBe(false);
+    expect(flow.currentIndex).toBe(0);
+    expect(flow.currentStep?.key).toBe("unverified");
+    expect(flow.aiTriage?.suggestedAction).toBe("reject");
+    expect(flow.recommendedFormKeywords[0]).toBe("reject");
+  });
+
+  it("advances verified/acknowledged incidents to stage 2/6 and rejected to terminal branch", () => {
+    const ack = resolveTicketFlow("incidents", {
+      id: "inc-2",
+      status: "reported",
+      ai_verification_status: "verified",
+    });
+    expect(ack.isUnverified).toBe(false);
+    expect(ack.currentIndex).toBe(1);
+    expect(ack.currentStep?.key).toBe("acknowledged");
+
+    const rejected = resolveTicketFlow("incidents", {
+      id: "inc-3",
+      status: "rejected",
+      resolution_type: "not_an_issue",
+    });
+    expect(rejected.isRejected).toBe(true);
+    expect(rejected.isTerminal).toBe(true);
+  });
+
+  it("supports maintenance, commonTasks, and commonApprovals stage resolution", () => {
+    const maint = resolveTicketFlow("maintenance", {
+      id: "m-1",
+      status: "in_progress",
+      assigned_to: "tech-1",
+    });
+    expect(maint.currentStep?.key).toBe("in_progress");
+    expect(maint.currentIndex).toBe(2);
+
+    const task = resolveTicketFlow("commonTasks", {
+      id: "t-1",
+      status: "doing",
+    });
+    expect(task.totalSteps).toBe(3);
+    expect(task.currentIndex).toBe(1);
+
+    const approval = resolveTicketFlow("commonApprovals", {
+      id: "a-1",
+      status: "pending",
+    });
+    expect(approval.totalSteps).toBe(4);
+    expect(approval.currentStep?.key).toBe("pending");
+  });
+
+  it("filters incident rows accurately across unverified and AI suggestion lanes", () => {
+    const tabs = getFilterTabsForResource("incidents");
+    expect(tabs.some((tab) => tab.key === "unverified")).toBe(true);
+    expect(tabs.some((tab) => tab.key === "ai_reject")).toBe(true);
+
+    const spamCandidate = {
+      id: "inc-spam",
+      status: "reported",
+      ai_verification_status: "suggested_reject",
+      ai_suggested_action: "reject",
+    };
+    expect(matchesFilterTab("incidents", spamCandidate, "unverified")).toBe(true);
+    expect(matchesFilterTab("incidents", spamCandidate, "ai_reject")).toBe(true);
+    expect(matchesFilterTab("incidents", spamCandidate, "ai_approve")).toBe(false);
+  });
+
+  it("identifies review/decision form widgets for Decision Model pre-review", () => {
+    expect(
+      isReviewFormWidget({
+        id: "incident-verify",
+        title: "Verify a resolution",
+        workflowRef: { name: "city-incident-verify" },
+      }),
+    ).toBe(true);
+    expect(
+      isReviewFormWidget({
+        id: "budget-decision",
+        title: "Decide a budget",
+      }),
+    ).toBe(true);
+    expect(
+      isReviewFormWidget({
+        id: "incident-create",
+        title: "Report an incident",
+      }),
+    ).toBe(false);
+  });
+});

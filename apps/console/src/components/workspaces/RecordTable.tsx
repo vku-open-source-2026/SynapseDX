@@ -11,6 +11,13 @@ import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
 import { EmptyState, Skeleton } from "../ui";
+import {
+  TicketStagePill,
+  getFilterTabsForResource,
+  matchesFilterTab,
+  resolveTicketFlow,
+} from "./TicketWorkflowTracker";
+import { cn } from "../../lib/utils";
 
 export function fieldLabel(name: string) {
   return formatFieldLabel(name);
@@ -45,11 +52,21 @@ export function RecordTable({
   const [sort, setSort] = useState<{ field: string; asc: boolean } | null>(
     null,
   );
+  const [stageFilter, setStageFilter] = useState("all");
+  const filterTabs = useMemo(
+    () => getFilterTabsForResource(widget.resource),
+    [widget.resource],
+  );
   const columns = (widget.columns || data?.columns || []).filter(
     (column) => column !== "id",
   );
+  const rawRows = data?.rows || [];
   const rows = useMemo(() => {
-    const list = [...(data?.rows || [])];
+    const filtered =
+      filterTabs.length && stageFilter !== "all"
+        ? rawRows.filter((row) => matchesFilterTab(widget.resource, row, stageFilter))
+        : rawRows;
+    const list = [...filtered];
     if (sort)
       list.sort(
         (a, b) =>
@@ -60,7 +77,7 @@ export function RecordTable({
           ) * (sort.asc ? 1 : -1),
       );
     return list;
-  }, [data, sort]);
+  }, [rawRows, filterTabs.length, stageFilter, widget.resource, sort]);
 
   if (preview)
     return (
@@ -76,7 +93,7 @@ export function RecordTable({
         {error}
       </p>
     );
-  if (!rows.length)
+  if (!rawRows.length)
     return (
       <EmptyState
         title="No matching records"
@@ -85,8 +102,49 @@ export function RecordTable({
     );
   return (
     <div>
+      {filterTabs.length > 0 ? (
+        <div
+          role="tablist"
+          aria-label="Workflow stage filters"
+          className="mb-3 flex flex-wrap gap-1.5"
+        >
+          {filterTabs.map((tab) => {
+            const count =
+              tab.key === "all"
+                ? rawRows.length
+                : rawRows.filter((row) =>
+                    matchesFilterTab(widget.resource, row, tab.key),
+                  ).length;
+            const active = stageFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setStageFilter(tab.key)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                  active
+                    ? "border-teal-500 bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
+                    : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg",
+                )}
+              >
+                <span>{tab.label}</span>
+                <span className="rounded-full bg-dx-subtle px-1.5 py-0.5 font-mono text-[10px]">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       <div className="mb-3 flex items-center justify-between text-xs text-dx-muted">
-        <span>{data?.total.toLocaleString()} records</span>
+        <span>
+          {stageFilter === "all"
+            ? `${data?.total.toLocaleString()} records`
+            : `${rows.length} / ${rawRows.length} loaded`}
+        </span>
         <button
           type="button"
           className="flex items-center gap-1.5 rounded-lg border border-dx-line px-2.5 py-1.5 hover:bg-dx-subtle"
@@ -141,7 +199,12 @@ export function RecordTable({
                     className="max-w-[19rem] truncate px-4 py-3.5"
                     title={safeCellText(row[column])}
                   >
-                    {/status|severity|priority|stage|phase|tier|risk/.test(column) ? (
+                    {column === "status" &&
+                    resolveTicketFlow(widget.resource, row).supported ? (
+                      <TicketStagePill resource={widget.resource} row={row} />
+                    ) : /status|severity|priority|stage|phase|tier|risk|ai_verification_status|ai_suggested_action/.test(
+                        column,
+                      ) ? (
                       <span
                         className={
                           "rounded-md px-2 py-1 text-[10px] font-semibold " +
@@ -149,6 +212,11 @@ export function RecordTable({
                         }
                       >
                         {formatEnumLabel(row[column])}
+                      </span>
+                    ) : column === "ai_confidence_score" &&
+                      typeof row[column] === "number" ? (
+                      <span className="font-mono text-xs text-dx-fg">
+                        {Math.round(Number(row[column]) * 100)}%
                       </span>
                     ) : i === 0 ? (
                       <button

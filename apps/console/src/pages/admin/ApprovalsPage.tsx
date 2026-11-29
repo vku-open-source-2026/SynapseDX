@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CheckCircle2, XCircle, CheckSquare } from 'lucide-react';
 import { api } from '../../lib/api';
 import { can } from '../../lib/rbac';
-import { relativeTime, statusLabel, statusTone, parseJsonObject } from '../../lib/format';
+import { relativeTime, statusLabel, parseJsonObject } from '../../lib/format';
 import { useAuthStore } from '../../stores/authStore';
 import { useToastStore } from '../../stores/toastStore';
 import {
@@ -15,7 +15,6 @@ import {
   CardHeader,
   EmptyState,
   Field,
-  Pill,
   TableShell,
   Thead,
   Th,
@@ -24,6 +23,12 @@ import {
   inputClassName,
 } from '../../components/ui';
 import { Modal, ModalError } from '../../components/Modal';
+import {
+  DecisionPreReviewCard,
+  TicketStagePill,
+  TicketWorkflowStepper,
+  type DecisionRouteResult,
+} from '../../components/workspaces/TicketWorkflowTracker';
 import type { ApprovalDto } from '../../types';
 import { cn } from '../../lib/utils';
 
@@ -154,12 +159,14 @@ function DecisionModal({
 }) {
   const push = useToastStore((state) => state.push);
   const [note, setNote] = useState('');
+  const [aiSuggestion, setAiSuggestion] = useState<DecisionRouteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const rejecting = decision === 'reject';
 
   useEffect(() => {
     setNote('');
+    setAiSuggestion(null);
     setError(null);
   }, [approval, decision]);
 
@@ -193,6 +200,7 @@ function DecisionModal({
       open={Boolean(approval)}
       onClose={onClose}
       title={`${rejecting ? 'Reject' : 'Approve'} ${approval.title}`}
+      wide
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
@@ -202,17 +210,40 @@ function DecisionModal({
         </>
       }
     >
-      <p className="text-sm leading-6 text-slate-600">
-        {rejecting
-          ? 'The requester sees this note in the audit trail.'
-          : 'Approval is recorded with your principal and timestamp.'}
-      </p>
-      <div className="mt-3">
-        <Field label={rejecting ? 'Reason (required)' : 'Note'}>
-          <textarea className={inputClassName} rows={4} value={note} onChange={(event) => setNote(event.target.value)} autoFocus />
-        </Field>
+      <div className="space-y-4">
+        <TicketWorkflowStepper
+          resource="commonApprovals"
+          record={approval as unknown as Record<string, unknown>}
+          compact
+        />
+        <DecisionPreReviewCard
+          resource="commonApprovals"
+          record={approval as unknown as Record<string, unknown>}
+          autoEvaluate
+          onApplySuggestion={(choice, result) => {
+            setAiSuggestion(result);
+            setNote(
+              `[Decision Model: ${choice.toUpperCase()} · ${Math.round(result.confidence * 100)}%] Reviewed via ${result.model}.`,
+            );
+          }}
+        />
+        {aiSuggestion && aiSuggestion.bestChoice !== decision ? (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Lưu ý: Decision Model đang gợi ý <strong>{aiSuggestion.bestChoice === 'reject' ? 'Từ chối' : 'Phê duyệt'}</strong> ({Math.round(aiSuggestion.confidence * 100)}%), khác với lựa chọn hiện tại của bạn. Bạn vẫn có quyền quyết định cuối cùng.
+          </p>
+        ) : null}
+        <p className="text-sm leading-6 text-slate-600">
+          {rejecting
+            ? 'The requester sees this note in the audit trail.'
+            : 'Approval is recorded with your principal and timestamp.'}
+        </p>
+        <div>
+          <Field label={rejecting ? 'Reason (required)' : 'Note'}>
+            <textarea className={inputClassName} rows={4} value={note} onChange={(event) => setNote(event.target.value)} autoFocus />
+          </Field>
+        </div>
+        <ModalError message={error} />
       </div>
-      <div className="mt-3"><ModalError message={error} /></div>
     </Modal>
   );
 }
@@ -322,7 +353,12 @@ export function ApprovalsPage() {
                   </Td>
                   <Td className="font-mono text-xs">{approval.requester}</Td>
                   <Td className="font-mono text-xs">{approvals} / {approval.requiredApprovals}</Td>
-                  <Td><Pill tone={statusTone(approval.status)}>{statusLabel(approval.status)}</Pill></Td>
+                  <Td>
+                    <TicketStagePill
+                      resource="commonApprovals"
+                      row={approval as unknown as Record<string, unknown>}
+                    />
+                  </Td>
                   <Td className="font-mono text-xs text-slate-500">{relativeTime(approval.createdAt)}</Td>
                   <Td className="font-mono text-xs text-slate-500">{approval.dueAt ? relativeTime(approval.dueAt) : '—'}</Td>
                   <Td>

@@ -1113,6 +1113,33 @@ async function loadArtifactMap(
  * a preview can never diverge from production read semantics. Returns the JSON
  * payload; the caller sets transport headers.
  */
+const INCIDENT_WORKFLOW_META_FIELDS = [
+  "status",
+  "ai_verification_status",
+  "ai_suggested_action",
+  "ai_confidence_score",
+  "ai_verification_reason",
+  "ai_decision_model",
+  "ai_triaged_at",
+  "ai_verified_at",
+  "resolution_type",
+  "acknowledged_at",
+  "resolved_at",
+  "closed_at",
+] as const;
+
+function appendIncidentWorkflowMetadata(
+  row: Record<string, unknown>,
+  sourceData: Record<string, unknown> | undefined,
+): void {
+  if (!sourceData) return;
+  for (const field of INCIDENT_WORKFLOW_META_FIELDS) {
+    if (row[field] === undefined && sourceData[field] !== undefined) {
+      row[field] = sourceData[field];
+    }
+  }
+}
+
 async function widgetDataPayload(
   context: WorkspaceContext,
   config: ServiceConfig,
@@ -1268,6 +1295,9 @@ async function widgetDataPayload(
           for (const column of spatialColumns) {
             row[column] = column === "id" ? item.id : (item.data[column] ?? null);
           }
+          if (product === "city" && widget.resource === "incidents") {
+            appendIncidentWorkflowMetadata(row, item.data);
+          }
           return row;
         });
         return ({
@@ -1344,6 +1374,9 @@ async function widgetDataPayload(
               column === "id"
                 ? item.data.id
                 : (item.data.data?.[column] ?? null);
+          }
+          if (product === "city" && widget.resource === "incidents") {
+            appendIncidentWorkflowMetadata(row, item.data.data);
           }
           return row;
         }),

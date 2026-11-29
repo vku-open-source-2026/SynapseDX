@@ -2,9 +2,15 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, CheckCircle2, Circle, Loader2, Search } from 'lucide-react';
+import { Plus, CheckCircle2, Circle, Loader2, Search, Eye, ArrowRight } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { Button, EmptyState, inputClassName } from '../../../components/ui';
+import { Modal } from '../../../components/Modal';
+import {
+  DecisionPreReviewCard,
+  TicketStagePill,
+  TicketWorkflowStepper,
+} from '../../../components/workspaces/TicketWorkflowTracker';
 
 interface Task {
   id: string;
@@ -12,12 +18,19 @@ interface Task {
   title: string;
   status: 'todo' | 'doing' | 'done';
   assignee?: string;
+  startDate?: string;
+  endDate?: string;
+  estimateHours?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
+
 const STAGES = [
   { id: 'todo', label: 'To do', icon: Circle },
   { id: 'doing', label: 'In progress', icon: Loader2 },
   { id: 'done', label: 'Done', icon: CheckCircle2 },
 ] as const;
+
 export function TasksModule() {
   const client = useQueryClient();
   const [search, setSearch] = useState('');
@@ -27,6 +40,8 @@ export function TasksModule() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+
   const tasks = useQuery({
     queryKey: ['shared-tasks', offset],
     queryFn: () =>
@@ -41,6 +56,7 @@ export function TasksModule() {
       api.get<{ items: Array<{ id: string; name: string }> }>('/v1/capabilities/projects'),
     retry: false,
   });
+
   const mutate = async (run: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
@@ -53,9 +69,26 @@ export function TasksModule() {
       setBusy(false);
     }
   };
+
   const rows = (tasks.data?.items ?? []).filter((task) =>
     `${task.title} ${task.assignee ?? ''}`.toLowerCase().includes(search.toLowerCase()),
   );
+
+  const projectName = (projectId: string) =>
+    projects.data?.items.find((p) => p.id === projectId)?.name ?? 'Project';
+
+  const updateTaskStatus = async (task: Task, status: Task['status']) => {
+    await mutate(async () => {
+      await api.patch(
+        `/v1/capabilities/project-tasks/${encodeURIComponent(task.id)}`,
+        { status },
+      );
+      setSelectedTask((current) =>
+        current && current.id === task.id ? { ...current, status } : current,
+      );
+    });
+  };
+
   return (
     <section className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -65,7 +98,7 @@ export function TasksModule() {
           </p>
           <h2 className="mt-1 text-2xl font-semibold text-dx-fg">Task board</h2>
           <p className="mt-1 text-sm text-dx-muted">
-            Coordinate tasks across your app team’s projects.
+            Coordinate tasks across your app team’s projects. Click any task to inspect its flow & Decision Model pre-review.
           </p>
         </div>
         <label className="flex items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-3 py-2">
@@ -152,39 +185,73 @@ export function TasksModule() {
               <div className="space-y-2">
                 {rows
                   .filter((t) => t.status === id)
-                  .map((task) => (
-                    <article
-                      key={task.id}
-                      className="rounded-xl border border-dx-line bg-dx-surface p-4 shadow-sm"
-                    >
-                      <p className="text-sm font-medium">{task.title}</p>
-                      <p className="mt-2 text-xs text-dx-muted">
-                        {projects.data?.items.find((p) => p.id === task.projectId)?.name ??
-                          'Project'}{' '}
-                        · {task.assignee || 'Unassigned'}
-                      </p>
-                      <select
-                        aria-label={`Status of ${task.title}`}
-                        disabled={busy}
-                        className="mt-3 rounded-md border border-dx-line bg-dx-subtle px-2 py-1 text-xs"
-                        value={task.status}
-                        onChange={(e) =>
-                          void mutate(() =>
-                            api.patch(
-                              `/v1/capabilities/project-tasks/${encodeURIComponent(task.id)}`,
-                              { status: e.target.value },
-                            ),
-                          )
-                        }
+                  .map((task) => {
+                    const pct = task.status === 'done' ? 100 : task.status === 'doing' ? 66 : 33;
+                    return (
+                      <article
+                        key={task.id}
+                        className="rounded-xl border border-dx-line bg-dx-surface p-4 shadow-sm transition hover:border-teal-400"
                       >
-                        {STAGES.map((stage) => (
-                          <option key={stage.id} value={stage.id}>
-                            {stage.label}
-                          </option>
-                        ))}
-                      </select>
-                    </article>
-                  ))}
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTask(task)}
+                            className="text-left text-sm font-semibold text-dx-fg hover:text-teal-600"
+                          >
+                            {task.title}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Inspect workflow of ${task.title}`}
+                            onClick={() => setSelectedTask(task)}
+                            className="shrink-0 rounded-lg p-1.5 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                          >
+                            <Eye size={14} />
+                          </button>
+                        </div>
+
+                        <div className="mt-2">
+                          <TicketStagePill resource="commonTasks" row={task as unknown as Record<string, unknown>} />
+                        </div>
+
+                        <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-dx-subtle">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-500 via-teal-500 to-emerald-500"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+
+                        <p className="mt-2.5 text-xs text-dx-muted">
+                          {projectName(task.projectId)} · {task.assignee || 'Unassigned'}
+                        </p>
+
+                        <div className="mt-3 flex items-center gap-2">
+                          <select
+                            aria-label={`Status of ${task.title}`}
+                            disabled={busy}
+                            className="flex-1 rounded-md border border-dx-line bg-dx-subtle px-2 py-1 text-xs"
+                            value={task.status}
+                            onChange={(e) =>
+                              void updateTaskStatus(task, e.target.value as Task['status'])
+                            }
+                          >
+                            {STAGES.map((stage) => (
+                              <option key={stage.id} value={stage.id}>
+                                {stage.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTask(task)}
+                            className="inline-flex items-center gap-1 rounded-md border border-dx-line px-2 py-1 text-[11px] font-medium text-dx-fg hover:bg-dx-subtle"
+                          >
+                            Flow <ArrowRight size={11} />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
               </div>
             </div>
           ))}
@@ -213,6 +280,67 @@ export function TasksModule() {
           Next
         </Button>
       </div>
+
+      <Modal
+        open={Boolean(selectedTask)}
+        onClose={() => setSelectedTask(null)}
+        title={selectedTask?.title || 'Task workflow'}
+        eyebrow={selectedTask ? projectName(selectedTask.projectId) : 'Task'}
+        wide
+        footer={
+          selectedTask ? (
+            <div className="flex flex-wrap gap-2">
+              {STAGES.map((stage) => (
+                <Button
+                  key={stage.id}
+                  variant={selectedTask.status === stage.id ? 'primary' : 'ghost'}
+                  disabled={busy || selectedTask.status === stage.id}
+                  onClick={() => void updateTaskStatus(selectedTask, stage.id)}
+                >
+                  {stage.label}
+                </Button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      >
+        {selectedTask ? (
+          <div className="space-y-4">
+            <TicketWorkflowStepper
+              resource="commonTasks"
+              record={selectedTask as unknown as Record<string, unknown>}
+            />
+            <DecisionPreReviewCard
+              resource="commonTasks"
+              record={{
+                ...(selectedTask as unknown as Record<string, unknown>),
+                projectName: projectName(selectedTask.projectId),
+              }}
+              autoEvaluate
+            />
+            <dl className="grid gap-4 rounded-xl border border-dx-line bg-dx-subtle/40 p-4 sm:grid-cols-2">
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Project</dt>
+                <dd className="mt-1 text-sm font-medium">{projectName(selectedTask.projectId)}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Assignee</dt>
+                <dd className="mt-1 text-sm font-medium">{selectedTask.assignee || 'Unassigned'}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Start / Due</dt>
+                <dd className="mt-1 font-mono text-xs">{selectedTask.startDate || '—'} → {selectedTask.endDate || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Estimate</dt>
+                <dd className="mt-1 font-mono text-xs">
+                  {selectedTask.estimateHours !== undefined ? `${selectedTask.estimateHours}h` : '—'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        ) : null}
+      </Modal>
     </section>
   );
 }

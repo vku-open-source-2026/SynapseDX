@@ -5,6 +5,7 @@ import type { RuntimeWidget, WidgetData } from "../../lib/workspaces";
 import { safeCellText } from "../../lib/workspaces";
 import { formatEnumLabel } from "../../lib/lcdpFormat";
 import { RecordSelection } from "./RecordSelection";
+import { TicketStagePill, resolveTicketFlow } from "./TicketWorkflowTracker";
 
 export const BoardActions = createContext<{
   canMove: (widget: RuntimeWidget) => boolean;
@@ -114,11 +115,16 @@ export function KanbanView({
                   >
                     <button
                       onClick={() => select?.(widget.resource || "", row)}
-                      className="block w-full text-left text-sm font-semibold"
+                      className="block w-full text-left text-sm font-semibold hover:text-teal-600"
                     >
                       {safeCellText(row[widget.columns?.[0] || "title"])}
                     </button>
-                    <p className="mt-3 text-[10px] text-dx-muted">
+                    {resolveTicketFlow(widget.resource, row).supported ? (
+                      <div className="mt-2">
+                        <TicketStagePill resource={widget.resource} row={row} />
+                      </div>
+                    ) : null}
+                    <p className="mt-2.5 text-[10px] text-dx-muted">
                       {widget.columns
                         ?.slice(2)
                         .map((key) => safeCellText(row[key]))
@@ -177,6 +183,11 @@ export function TimelineView({
           >
             {safeCellText(row[widget.columns?.[0] || "title"])}
           </button>
+          {resolveTicketFlow(widget.resource, row).supported ? (
+            <div className="mt-1.5">
+              <TicketStagePill resource={widget.resource} row={row} />
+            </div>
+          ) : null}
           <p className="mt-1 text-xs text-dx-muted">
             {widget.columns
               ?.slice(2)

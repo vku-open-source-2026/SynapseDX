@@ -32,6 +32,12 @@ import { RecordSelection, type SelectedRecord } from "./RecordSelection";
 import { WorkspaceModules } from "./WorkspaceNavigation";
 import { fieldLabel } from "./RecordTable";
 import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
+import {
+  DecisionPreReviewCard,
+  TicketWorkflowStepper,
+  isReviewFormWidget,
+  resolveTicketFlow,
+} from "./TicketWorkflowTracker";
 
 export function OperationalPage({
   plugin,
@@ -129,10 +135,49 @@ export function OperationalPage({
       (widget) =>
         widget.resource === selected?.resource && widget.action !== "create",
     );
+  const currentFlow = current
+    ? resolveTicketFlow(selected?.resource, current.row)
+    : null;
+  const reviewableResource = [
+    "incidents",
+    "maintenance",
+    "commonTasks",
+    "commonApprovals",
+    "budgets",
+  ].includes(selected?.resource || "");
+  const isRecommendedAction = (widget: RuntimeWidget) => {
+    if (!currentFlow?.supported || !currentFlow.recommendedFormKeywords.length) {
+      return false;
+    }
+    const hay = `${widget.id} ${widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
+    return currentFlow.recommendedFormKeywords.some((kw) => hay.includes(kw));
+  };
+  const isAiSuggestedButton = (widget: RuntimeWidget) => {
+    const suggestion = currentFlow?.aiTriage?.suggestedAction;
+    if (!suggestion) return false;
+    const hay = `${widget.id} ${widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
+    if (suggestion === "reject") return /reject/.test(hay);
+    return /verify|acknowledge|approve/.test(hay);
+  };
+  const sortedRecordActions = [...recordActions].sort((a, b) => {
+    const score = (w: RuntimeWidget) =>
+      (isAiSuggestedButton(w) ? 4 : 0) + (isRecommendedAction(w) ? 2 : 0);
+    return score(b) - score(a);
+  });
   const openAction = (widget: RuntimeWidget) => {
     setAction(widget);
     setActionsOpen(false);
     setDetails(false);
+  };
+  const handleApplyAiSuggestion = (suggestion: "approve" | "reject") => {
+    const match =
+      recordActions.find((widget) => {
+        const hay = `${widget.id} ${widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
+        return suggestion === "reject"
+          ? /reject|decision|decide/.test(hay)
+          : /verify|acknowledge|approve|decision|decide/.test(hay);
+      }) || recordActions[0];
+    if (match) openAction(match);
   };
   // The pinned-workflow gate message needs this deployment's SDK versions;
   // fetch the readiness payload only when a form actually reports that reason.
@@ -293,8 +338,29 @@ export function OperationalPage({
             onClose={() => setAction(null)}
             title={action?.title || "Action"}
             eyebrow={plugin.name}
+            wide={Boolean(action && current && (isReviewFormWidget(action) || currentFlow?.supported))}
           >
-            {action ? render(action) : null}
+            {action ? (
+              <div className="space-y-4">
+                {current && current.resource === action.resource ? (
+                  <>
+                    <TicketWorkflowStepper
+                      resource={action.resource || selected?.resource}
+                      record={current.row}
+                      compact
+                    />
+                    {isReviewFormWidget(action) ? (
+                      <DecisionPreReviewCard
+                        resource={action.resource || selected?.resource}
+                        record={current.row}
+                        autoEvaluate
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+                {render(action)}
+              </div>
+            ) : null}
           </Modal>
           <Modal
             open={details}
@@ -305,18 +371,33 @@ export function OperationalPage({
             eyebrow={fieldLabel(selected?.resource || "Record")}
             wide
             footer={
-              recordActions.length ? (
+              sortedRecordActions.length ? (
                 <div className="flex flex-wrap gap-2">
-                  {recordActions.map((widget) => (
-                    <RegisteredOpenButton
-                      widgets={plugin.widgets}
-                      widget={widget}
-                      key={widget.id}
-                      variant={widget.action === "delete" ? "ghost" : "primary"}
-                    >
-                      {widget.title}
-                    </RegisteredOpenButton>
-                  ))}
+                  {sortedRecordActions.map((widget) => {
+                    const recommended = isRecommendedAction(widget);
+                    const aiSuggested = isAiSuggestedButton(widget);
+                    return (
+                      <RegisteredOpenButton
+                        widgets={plugin.widgets}
+                        widget={widget}
+                        key={widget.id}
+                        variant={
+                          widget.action === "delete"
+                            ? "ghost"
+                            : recommended || !currentFlow?.supported
+                              ? "primary"
+                              : "ghost"
+                        }
+                      >
+                        <span>{widget.title}</span>
+                        {aiSuggested ? (
+                          <span className="ml-1 rounded bg-white/25 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                            AI gợi ý
+                          </span>
+                        ) : null}
+                      </RegisteredOpenButton>
+                    );
+                  })}
                 </div>
               ) : undefined
             }
@@ -325,6 +406,21 @@ export function OperationalPage({
               <p role="alert" className="mb-4 text-xs text-rose-600">
                 The full record could not be loaded. {detail.error.message}
               </p>
+            ) : null}
+            {current && currentFlow?.supported ? (
+              <div className="mb-5 space-y-4">
+                <TicketWorkflowStepper
+                  resource={selected?.resource}
+                  record={current.row}
+                />
+                {reviewableResource ? (
+                  <DecisionPreReviewCard
+                    resource={selected?.resource}
+                    record={current.row}
+                    onApplySuggestion={handleApplyAiSuggestion}
+                  />
+                ) : null}
+              </div>
             ) : null}
             <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
               {Object.entries(current?.row || {}).map(([key, value]) => (
