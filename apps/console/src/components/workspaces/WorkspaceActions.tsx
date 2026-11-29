@@ -14,6 +14,7 @@ import { Modal, ModalError } from "../Modal";
 import { Button } from "../ui";
 import { CodeWidget } from "./CodeWidget";
 import { RecordSelection } from "./RecordSelection";
+import { StructuredRecordView } from "./StructuredFieldView";
 import { WorkspaceNavigation, WorkspaceModules } from "./WorkspaceNavigation";
 import {
   safeCellText,
@@ -505,11 +506,17 @@ export function WorkspaceActionProvider({
         }
       >
         <p className="mb-3 text-sm text-dx-muted">
-          Submit these values through the published action.
+          Xác nhận gửi các thông tin sau qua hành động đã chọn:
         </p>
-        <pre className="max-h-72 overflow-auto rounded-xl bg-dx-subtle p-3 text-xs">
-          {JSON.stringify(confirmation?.values, null, 2)}
-        </pre>
+        {confirmation?.values && typeof confirmation.values === "object" ? (
+          <StructuredRecordView
+            record={confirmation.values as Record<string, unknown>}
+          />
+        ) : (
+          <p className="rounded-xl border border-dx-line bg-dx-subtle p-3 text-xs text-dx-fg">
+            {String(confirmation?.values ?? "—")}
+          </p>
+        )}
         {confirmation?.deleting && (
           <label className="mt-3 flex items-center gap-2 text-sm">
             <input
@@ -525,16 +532,23 @@ export function WorkspaceActionProvider({
         open={!!notice}
         title={notice?.title || "Action"}
         onClose={() => setNotice(null)}
+        wide={Boolean(notice?.result && typeof notice.result === "object")}
       >
         {notice?.error ? (
           <ModalError message={notice.error} />
         ) : notice?.result !== undefined ? (
-          <pre
-            aria-label="Action result"
-            className="max-h-80 overflow-auto rounded-xl bg-dx-subtle p-4 text-xs"
-          >
-            {JSON.stringify(notice.result, null, 2)}
-          </pre>
+          notice.result && typeof notice.result === "object" && !Array.isArray(notice.result) ? (
+            <div aria-label="Action result">
+              <StructuredRecordView record={notice.result as Record<string, unknown>} />
+            </div>
+          ) : (
+            <p
+              aria-label="Action result"
+              className="rounded-xl border border-dx-line bg-dx-subtle p-4 text-sm text-dx-fg"
+            >
+              {safeCellText(notice.result, 2000)}
+            </p>
+          )
         ) : (
           <p>{notice?.message}</p>
         )}

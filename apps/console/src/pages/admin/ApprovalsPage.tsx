@@ -3,7 +3,7 @@
 /** Tenant-scoped HITL approvals with requester-cannot-approve enforcement. */
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, CheckCircle2, XCircle, CheckSquare } from 'lucide-react';
+import { Plus, CheckCircle2, XCircle, CheckSquare, Eye } from 'lucide-react';
 import { api } from '../../lib/api';
 import { can } from '../../lib/rbac';
 import { relativeTime, statusLabel, parseJsonObject } from '../../lib/format';
@@ -23,6 +23,7 @@ import {
   inputClassName,
 } from '../../components/ui';
 import { Modal, ModalError } from '../../components/Modal';
+import { StructuredRecordView } from '../../components/workspaces/StructuredFieldView';
 import {
   DecisionPreReviewCard,
   TicketStagePill,
@@ -242,6 +243,17 @@ function DecisionModal({
             <textarea className={inputClassName} rows={4} value={note} onChange={(event) => setNote(event.target.value)} autoFocus />
           </Field>
         </div>
+        {(() => {
+          const payload = (approval as unknown as Record<string, unknown>).payload;
+          return payload && typeof payload === 'object' ? (
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Chi tiết yêu cầu phê duyệt
+              </p>
+              <StructuredRecordView record={payload as Record<string, unknown>} />
+            </div>
+          ) : null;
+        })()}
         <ModalError message={error} />
       </div>
     </Modal>
@@ -253,6 +265,7 @@ export function ApprovalsPage() {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<ApprovalStatus>('pending');
   const [formOpen, setFormOpen] = useState(false);
+  const [inspectFor, setInspectFor] = useState<ApprovalDto | null>(null);
   const [decisionFor, setDecisionFor] = useState<ApprovalDto | null>(null);
   const [decision, setDecision] = useState<'approve' | 'reject' | null>(null);
 
@@ -346,10 +359,14 @@ export function ApprovalsPage() {
               return (
                 <Tr key={approval.id}>
                   <Td>
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-900">{approval.title}</p>
+                    <button
+                      type="button"
+                      onClick={() => setInspectFor(approval)}
+                      className="min-w-0 text-left group"
+                    >
+                      <p className="truncate font-semibold text-slate-900 group-hover:text-teal-600">{approval.title}</p>
                       <p className="font-mono text-[11px] text-slate-400">{approval.module} · {approval.action}</p>
-                    </div>
+                    </button>
                   </Td>
                   <Td className="font-mono text-xs">{approval.requester}</Td>
                   <Td className="font-mono text-xs">{approvals} / {approval.requiredApprovals}</Td>
@@ -357,12 +374,20 @@ export function ApprovalsPage() {
                     <TicketStagePill
                       resource="commonApprovals"
                       row={approval as unknown as Record<string, unknown>}
+                      showProgress
                     />
                   </Td>
                   <Td className="font-mono text-xs text-slate-500">{relativeTime(approval.createdAt)}</Td>
                   <Td className="font-mono text-xs text-slate-500">{approval.dueAt ? relativeTime(approval.dueAt) : '—'}</Td>
                   <Td>
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInspectFor(approval)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Eye size={12} /> Flow
+                      </button>
                       {decidable ? (
                         <>
                           <button type="button" data-action="approval-approve" onClick={() => { setDecisionFor(approval); setDecision('approve'); }} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100">
@@ -373,7 +398,7 @@ export function ApprovalsPage() {
                           </button>
                         </>
                       ) : (
-                        <span className="text-xs text-slate-400">{ownRequest ? 'Your request' : 'No action'}</span>
+                        <span className="text-xs text-slate-400">{ownRequest ? 'Your request' : ''}</span>
                       )}
                     </div>
                   </Td>
@@ -386,6 +411,76 @@ export function ApprovalsPage() {
 
       <NewApprovalModal open={formOpen} onClose={() => setFormOpen(false)} onCreated={done} />
       <DecisionModal approval={decisionFor} decision={decision} onClose={() => { setDecisionFor(null); setDecision(null); }} onDone={done} />
+      <Modal
+        open={Boolean(inspectFor)}
+        onClose={() => setInspectFor(null)}
+        title={inspectFor?.title || 'Approval flow'}
+        eyebrow={inspectFor ? `${inspectFor.module} · ${inspectFor.action}` : 'APPROVAL'}
+        wide
+        footer={
+          inspectFor && inspectFor.status === 'pending' && canWrite && inspectFor.requester !== currentUser ? (
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => setInspectFor(null)}>Đóng</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const target = inspectFor;
+                  setInspectFor(null);
+                  setDecisionFor(target);
+                  setDecision('reject');
+                }}
+              >
+                <XCircle size={14} /> Từ chối
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const target = inspectFor;
+                  setInspectFor(null);
+                  setDecisionFor(target);
+                  setDecision('approve');
+                }}
+              >
+                <CheckCircle2 size={14} /> Phê duyệt
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {inspectFor ? (
+          <div className="space-y-4">
+            <TicketWorkflowStepper
+              resource="commonApprovals"
+              record={inspectFor as unknown as Record<string, unknown>}
+            />
+            <DecisionPreReviewCard
+              resource="commonApprovals"
+              record={inspectFor as unknown as Record<string, unknown>}
+              autoEvaluate
+            />
+            {(() => {
+              const payload = (inspectFor as unknown as Record<string, unknown>).payload;
+              return (
+                <StructuredRecordView
+                  record={{
+                    status: inspectFor.status,
+                    requester: inspectFor.requester,
+                    module: inspectFor.module,
+                    action: inspectFor.action,
+                    requiredApprovals: inspectFor.requiredApprovals,
+                    createdAt: inspectFor.createdAt,
+                    dueAt: inspectFor.dueAt,
+                    decisions: inspectFor.decisions,
+                    ...(payload && typeof payload === 'object'
+                      ? (payload as Record<string, unknown>)
+                      : {}),
+                  }}
+                />
+              );
+            })()}
+          </div>
+        ) : null}
+      </Modal>
     </Card>
   );
 }

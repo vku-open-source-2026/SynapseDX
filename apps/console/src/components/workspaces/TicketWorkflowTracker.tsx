@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   Archive,
+  ArrowRight,
   CheckCircle2,
   Clock,
   Loader2,
@@ -360,22 +361,249 @@ export function resolveTicketFlow(
     };
   }
 
+  if (res === "alerts") {
+    const status = str(row.status || "active").toLowerCase();
+    const isRejected = status === "dismissed" || status === "false_positive";
+    const steps: FlowStep[] = [
+      { key: "active", label: "Mới phát sinh", description: "Cảnh báo vừa kích hoạt từ cảm biến / sự cố" },
+      { key: "acknowledged", label: "Đã tiếp nhận", description: "Trực ban đã xác nhận và theo dõi" },
+      { key: "investigating", label: "Đang kiểm tra", description: "Kỹ thuật viên đang xác minh tại hiện trường" },
+      {
+        key: "resolved",
+        label: isRejected ? "Bỏ qua / Không hợp lệ" : "Đã xử lý",
+        description: isRejected ? "Cảnh báo đã được đóng do báo giả" : "Cảnh báo đã được khắc phục an toàn",
+      },
+    ];
+    let currentIndex = 0;
+    if (isRejected || status === "resolved" || status === "closed") currentIndex = 3;
+    else if (status === "investigating" || status === "in_progress") currentIndex = 2;
+    else if (status === "acknowledged") currentIndex = 1;
+    return {
+      supported: true,
+      domainLabel: "Quy trình Cảnh báo Vận hành",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: isRejected ? 100 : Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isRejected || currentIndex === 3,
+      isRejected,
+      isUnverified: !isRejected && currentIndex === 0,
+      terminalLabel: isRejected ? "Đã bỏ qua cảnh báo" : undefined,
+      aiTriage,
+      recommendedFormKeywords: currentIndex === 3 ? [] : currentIndex === 0 ? ["acknowledge", "verify"] : ["resolve", "close"],
+    };
+  }
+
   if (res === "budgets") {
     const status = str(row.status || "pending").toLowerCase();
-    const isRejected = status === "rejected";
+    const isRejected = status === "rejected" || status === "cancelled";
     const steps: FlowStep[] = [
-      { key: "pending", label: "Chờ thẩm định", description: "Đề xuất ngân sách mới lập" },
-      { key: "review", label: "Decision Model kiểm tra", description: "Đánh giá định mức & rủi ro" },
+      { key: "draft", label: "Đề xuất", description: "Hồ sơ dự toán / chi tiêu được khởi tạo" },
+      { key: "pending", label: "Chờ thẩm định", description: "Decision Model kiểm tra định mức & chờ duyệt" },
       {
         key: "approved",
         label: isRejected ? "Từ chối" : "Đã phê duyệt",
-        description: isRejected ? "Không đạt duyệt" : "Ngân sách được cấp phép",
+        description: isRejected ? "Đề xuất bị từ chối" : "Đã ký duyệt cấp ngân sách",
+      },
+      {
+        key: "disbursed",
+        label: "Đã giải ngân",
+        description: "Hoàn tất thanh toán & quyết toán",
       },
     ];
-    const currentIndex = status === "approved" || isRejected ? 2 : 0;
+    let currentIndex = 1;
+    if (isRejected) currentIndex = 2;
+    else if (status === "disbursed" || status === "completed") currentIndex = 3;
+    else if (status === "approved") currentIndex = 2;
+    else if (status === "draft") currentIndex = 0;
     return {
       supported: true,
       domainLabel: "Quy trình Phê duyệt Ngân sách",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: isRejected ? 100 : Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isRejected || currentIndex === 3,
+      isRejected,
+      isUnverified: currentIndex <= 1 && !isRejected,
+      terminalLabel: isRejected ? "Đã từ chối ngân sách" : undefined,
+      aiTriage,
+      recommendedFormKeywords: isRejected || currentIndex === 3 ? [] : ["decision", "approve", "disburse"],
+    };
+  }
+
+  if (res === "dispatch") {
+    const status = str(row.status || "pending").toLowerCase();
+    const isRejected = status === "rejected" || status === "cancelled";
+    const steps: FlowStep[] = [
+      { key: "pending", label: "Chờ điều phối", description: "Lệnh điều phối chờ duyệt HITL & phân công" },
+      { key: "assigned", label: "Đã phân công", description: "Đã gắn đơn vị / phương tiện thực hiện" },
+      { key: "en_route", label: "Đang di chuyển", description: "Đội phản ứng đang tiếp cận hiện trường" },
+      { key: "on_scene", label: "Tại hiện trường", description: "Đang triển khai tác nghiệp trực tiếp" },
+      { key: "completed", label: "Hoàn thành", description: "Hoàn tất nhiệm vụ điều phối" },
+    ];
+    let currentIndex = 0;
+    if (isRejected) currentIndex = 0;
+    else if (status === "completed" || status === "done") currentIndex = 4;
+    else if (status === "on_scene" || status === "in_progress") currentIndex = 3;
+    else if (status === "en_route" || status === "dispatched") currentIndex = 2;
+    else if (status === "assigned" || status === "approved") currentIndex = 1;
+    return {
+      supported: true,
+      domainLabel: "Quy trình Lệnh Điều phối",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: isRejected ? 100 : Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isRejected || currentIndex === 4,
+      isRejected,
+      isUnverified: !isRejected && currentIndex === 0,
+      terminalLabel: isRejected ? "Đã hủy / Từ chối điều phối" : undefined,
+      aiTriage,
+      recommendedFormKeywords: isRejected || currentIndex === 4 ? [] : ["assign", "approve", "progress", "complete"],
+    };
+  }
+
+  if (res === "events") {
+    const status = str(row.status || "monitoring").toLowerCase();
+    const isRejected = status === "cancelled";
+    const steps: FlowStep[] = [
+      { key: "monitoring", label: "Theo dõi", description: "Đang giám sát tín hiệu cảnh báo" },
+      { key: "active", label: "Đang ứng phó", description: "Đã kích hoạt phương án xử lý" },
+      { key: "contained", label: "Đã kiểm soát", description: "Tình hình cơ bản đã được khống chế" },
+      { key: "closed", label: "Đã đóng", description: "Kết thúc sự kiện và rút kinh nghiệm" },
+    ];
+    let currentIndex = 0;
+    if (isRejected || status === "closed") currentIndex = 3;
+    else if (status === "contained" || status === "resolved") currentIndex = 2;
+    else if (status === "active" || status === "escalated" || status === "in_progress") currentIndex = 1;
+    return {
+      supported: true,
+      domainLabel: "Quy trình Sự kiện Khẩn cấp",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isRejected || currentIndex === 3,
+      isRejected,
+      isUnverified: currentIndex === 0,
+      terminalLabel: isRejected ? "Đã hủy sự kiện" : undefined,
+      aiTriage,
+      recommendedFormKeywords: currentIndex === 3 ? [] : ["close", "progress", "dispatch"],
+    };
+  }
+
+  if (res === "eop" || res === "sitrep") {
+    const status = str(row.status || "draft").toLowerCase();
+    const isRejected = status === "rejected";
+    const steps: FlowStep[] = [
+      { key: "draft", label: "Bản nháp", description: "Đang tổng hợp nội dung & số liệu" },
+      { key: "submitted", label: "Chờ phê duyệt", description: "Trình chỉ huy / Decision Model rà soát" },
+      { key: "published", label: "Đã ban hành", description: "Đã công bố chính thức" },
+    ];
+    let currentIndex = 0;
+    if (status === "published" || status === "approved") currentIndex = 2;
+    else if (status === "submitted" || status === "pending") currentIndex = 1;
+    return {
+      supported: true,
+      domainLabel: res === "eop" ? "Quy trình Kế hoạch Ứng phó (EOP)" : "Quy trình Báo cáo Tình hình (SitRep)",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: isRejected ? 100 : Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isRejected || currentIndex === 2,
+      isRejected,
+      isUnverified: currentIndex === 0,
+      terminalLabel: isRejected ? "Bị trả lại / Từ chối" : undefined,
+      aiTriage,
+      recommendedFormKeywords: currentIndex === 2 ? [] : ["submit", "approve", "publish"],
+    };
+  }
+
+  if (res === "mutualAid") {
+    const status = str(row.status || "requested").toLowerCase();
+    const isRejected = status === "declined" || status === "rejected";
+    const steps: FlowStep[] = [
+      { key: "requested", label: "Yêu cầu chi viện", description: "Đề nghị hỗ trợ liên đơn vị" },
+      { key: "accepted", label: "Đã tiếp nhận", description: "Đơn vị bạn đã đồng ý điều lực lượng" },
+      { key: "completed", label: "Hoàn tất hỗ trợ", description: "Đã bàn giao và kết thúc chi viện" },
+    ];
+    const currentIndex = isRejected ? 0 : status === "completed" || status === "done" ? 2 : status === "accepted" || status === "approved" ? 1 : 0;
+    return {
+      supported: true,
+      domainLabel: "Quy trình Chi viện Liên đơn vị",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: isRejected ? 100 : Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isRejected || currentIndex === 2,
+      isRejected,
+      isUnverified: currentIndex === 0 && !isRejected,
+      terminalLabel: isRejected ? "Đã từ chối chi viện" : undefined,
+      aiTriage,
+      recommendedFormKeywords: isRejected || currentIndex === 2 ? [] : ["accept", "handoff"],
+    };
+  }
+
+  if (res === "commonProjects" || res === "projects") {
+    const stageNum = Number(row.stage || 1);
+    const status = str(row.status).toLowerCase();
+    const steps: FlowStep[] = [
+      { key: "planning", label: "Khởi tạo", description: "Xác định mục tiêu, tiến độ & nhân sự" },
+      { key: "execution", label: "Triển khai", description: "Đang thực hiện các task dự án" },
+      { key: "gate", label: "Kiểm tra Gate HITL", description: "Nghiệm thu giai đoạn & phê duyệt" },
+      { key: "completed", label: "Hoàn tất", description: "Dự án đã hoàn thành toàn bộ" },
+    ];
+    let currentIndex = 0;
+    if (status === "done" || status === "completed" || stageNum >= 4) currentIndex = 3;
+    else if (stageNum === 3) currentIndex = 2;
+    else if (stageNum === 2 || status === "active" || status === "doing") currentIndex = 1;
+    return {
+      supported: true,
+      domainLabel: "Quy trình Dự án",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: currentIndex === 3,
+      isRejected: false,
+      isUnverified: currentIndex === 0,
+      aiTriage,
+      recommendedFormKeywords: [],
+    };
+  }
+
+  if (res === "commonOcr" || res === "commonInbox") {
+    const status = str(row.status || (res === "commonInbox" ? "unread" : "queued")).toLowerCase();
+    const isRejected = status === "failed" || status === "error";
+    const steps: FlowStep[] =
+      res === "commonOcr"
+        ? [
+            { key: "queued", label: "Chờ trích xuất", description: "Tệp đã đưa vào hàng đợi OCR" },
+            { key: "processing", label: "Đang OCR", description: "Đang nhận diện văn bản tự động" },
+            { key: "completed", label: isRejected ? "Lỗi OCR" : "Hoàn tất", description: isRejected ? "Không trích xuất được" : "Trích xuất xong dữ liệu" },
+          ]
+        : [
+            { key: "unread", label: "Chưa đọc", description: "Thông báo / tác vụ mới gửi tới" },
+            { key: "processing", label: "Đang xử lý", description: "Đã mở và đang xem xét" },
+            { key: "done", label: "Đã xử lý", description: "Đã hoàn tất xử lý mục này" },
+          ];
+    const currentIndex =
+      isRejected || ["done", "completed", "resolved", "read"].includes(status)
+        ? 2
+        : ["processing", "running", "in_progress"].includes(status)
+          ? 1
+          : 0;
+    return {
+      supported: true,
+      domainLabel: res === "commonOcr" ? "Quy trình Trích xuất OCR" : "Quy trình Xử lý Hộp thư",
       steps,
       currentIndex,
       currentStep: steps[currentIndex] || null,
@@ -384,9 +612,42 @@ export function resolveTicketFlow(
       isTerminal: currentIndex === 2,
       isRejected,
       isUnverified: currentIndex === 0,
-      terminalLabel: isRejected ? "Đã từ chối" : undefined,
+      terminalLabel: isRejected ? "Lỗi xử lý OCR" : undefined,
       aiTriage,
-      recommendedFormKeywords: currentIndex === 2 ? [] : ["decision"],
+      recommendedFormKeywords: [],
+    };
+  }
+
+  // Generic status fallback for any dataset/ticket that carries a status/state/stage field
+  const genericStatus = str(row.status || row.state || row.stage).toLowerCase();
+  if (genericStatus) {
+    const isRejected = /reject|cancel|failed|error|revoked|dismissed|declined/.test(genericStatus);
+    const isDone = /done|complete|closed|resolved|approved|published|success|available|operational|active/.test(genericStatus);
+    const isInProgress = /doing|in_progress|processing|running|assigned|acknowledged|investigating|en_route|dispatched|on_scene|monitoring/.test(genericStatus);
+    const steps: FlowStep[] = [
+      { key: "open", label: "Khởi tạo / Chờ xử lý", description: "Bản ghi vừa được tiếp nhận" },
+      { key: "in_progress", label: "Đang xử lý", description: "Đang được kiểm tra và thực thi" },
+      {
+        key: "completed",
+        label: isRejected ? "Từ chối / Lỗi" : "Hoàn tất",
+        description: isRejected ? "Quy trình kết thúc ở trạng thái từ chối/lỗi" : "Hoàn thành và lưu trữ",
+      },
+    ];
+    const currentIndex = isRejected || isDone ? 2 : isInProgress ? 1 : 0;
+    return {
+      supported: true,
+      domainLabel: res ? `Quy trình ${res}` : "Luồng Trạng thái Bản ghi",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: currentIndex === 2,
+      isRejected,
+      isUnverified: currentIndex === 0 && !isRejected,
+      terminalLabel: isRejected ? `Trạng thái: ${genericStatus}` : undefined,
+      aiTriage,
+      recommendedFormKeywords: [],
     };
   }
 
@@ -403,6 +664,121 @@ export function resolveTicketFlow(
     isUnverified: false,
     aiTriage,
     recommendedFormKeywords: [],
+  };
+}
+
+export function inferResourceFromDatasetId(datasetId: string | undefined): string {
+  const id = str(datasetId).toLowerCase();
+  if (!id) return "";
+  if (id.includes("incident")) return "incidents";
+  if (id.includes("maintenance")) return "maintenance";
+  if (id.includes("alert")) return "alerts";
+  if (id.includes("budget")) return "budgets";
+  if (id.includes("dispatch")) return "dispatch";
+  if (id.includes("emergency-event") || id.includes("events")) return "events";
+  if (id.includes("sitrep")) return "sitrep";
+  if (id.includes("eop")) return "eop";
+  if (id.includes("mutual-aid")) return "mutualAid";
+  if (id.includes("task")) return "commonTasks";
+  if (id.includes("approval")) return "commonApprovals";
+  if (id.includes("project")) return "commonProjects";
+  return id;
+}
+
+export interface StageColorClasses {
+  pill: string;
+  dot: string;
+  cardCurrent: string;
+  cardDone: string;
+  cardPending: string;
+  iconBgCurrent: string;
+  arrowBg: string;
+  textAccent: string;
+}
+
+export function getStageColorClasses(
+  stepKey: string,
+  index: number,
+  total: number,
+  isRejected: boolean,
+): StageColorClasses {
+  if (isRejected) {
+    return {
+      pill: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200",
+      dot: "bg-rose-500",
+      cardCurrent: "border-rose-400 bg-rose-50/70 ring-2 ring-rose-400/25 dark:border-rose-700 dark:bg-rose-950/40",
+      cardDone: "border-rose-200 bg-rose-50/40",
+      cardPending: "border-dx-line bg-dx-surface/60 opacity-60",
+      iconBgCurrent: "bg-rose-600 text-white",
+      arrowBg: "bg-rose-500",
+      textAccent: "text-rose-600 dark:text-rose-400",
+    };
+  }
+
+  const key = stepKey.toLowerCase();
+  const isLast = index === total - 1;
+
+  if (isLast || /done|closed|completed|resolved|approved|published|disbursed/.test(key)) {
+    return {
+      pill: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200",
+      dot: "bg-emerald-500",
+      cardCurrent: "border-emerald-400 bg-emerald-50/70 ring-2 ring-emerald-400/25 dark:border-emerald-700 dark:bg-emerald-950/40",
+      cardDone: "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30",
+      cardPending: "border-dx-line bg-dx-surface/70 opacity-65",
+      iconBgCurrent: "bg-emerald-600 text-white",
+      arrowBg: "bg-emerald-500",
+      textAccent: "text-emerald-600 dark:text-emerald-400",
+    };
+  }
+
+  if (index === 0 || /unverified|todo|pending|scheduled|draft|active|monitoring|requested|planning|queued|unread|open/.test(key)) {
+    return {
+      pill: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200",
+      dot: "bg-amber-500",
+      cardCurrent: "border-amber-400 bg-amber-50/75 ring-2 ring-amber-400/25 dark:border-amber-700 dark:bg-amber-950/40",
+      cardDone: "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30",
+      cardPending: "border-dx-line bg-dx-surface/70 opacity-65",
+      iconBgCurrent: "bg-amber-500 text-white",
+      arrowBg: "bg-amber-500",
+      textAccent: "text-amber-600 dark:text-amber-400",
+    };
+  }
+
+  if (/ai_screened|review|gate/.test(key)) {
+    return {
+      pill: "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-200",
+      dot: "bg-violet-500",
+      cardCurrent: "border-violet-400 bg-violet-50/75 ring-2 ring-violet-400/25 dark:border-violet-700 dark:bg-violet-950/40",
+      cardDone: "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30",
+      cardPending: "border-dx-line bg-dx-surface/70 opacity-65",
+      iconBgCurrent: "bg-violet-600 text-white",
+      arrowBg: "bg-violet-500",
+      textAccent: "text-violet-600 dark:text-violet-400",
+    };
+  }
+
+  if (/assigned|acknowledged|accepted|submitted/.test(key)) {
+    return {
+      pill: "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200",
+      dot: "bg-indigo-500",
+      cardCurrent: "border-indigo-400 bg-indigo-50/75 ring-2 ring-indigo-400/25 dark:border-indigo-700 dark:bg-indigo-950/40",
+      cardDone: "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30",
+      cardPending: "border-dx-line bg-dx-surface/70 opacity-65",
+      iconBgCurrent: "bg-indigo-600 text-white",
+      arrowBg: "bg-indigo-500",
+      textAccent: "text-indigo-600 dark:text-indigo-400",
+    };
+  }
+
+  return {
+    pill: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200",
+    dot: "bg-sky-500",
+    cardCurrent: "border-sky-400 bg-sky-50/75 ring-2 ring-sky-400/25 dark:border-sky-700 dark:bg-sky-950/40",
+    cardDone: "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30",
+    cardPending: "border-dx-line bg-dx-surface/70 opacity-65",
+    iconBgCurrent: "bg-sky-600 text-white",
+    arrowBg: "bg-sky-500",
+    textAccent: "text-sky-600 dark:text-sky-400",
   };
 }
 
@@ -451,6 +827,32 @@ export function getFilterTabsForResource(resource: string | undefined): StageFil
       { key: "rejected", label: "Từ chối", tone: "rose" },
     ];
   }
+  if (resource === "alerts") {
+    return [
+      { key: "all", label: "Tất cả", tone: "neutral" },
+      { key: "active", label: "Mới phát sinh", tone: "amber" },
+      { key: "acknowledged", label: "Đã tiếp nhận", tone: "sky" },
+      { key: "investigating", label: "Đang kiểm tra", tone: "sky" },
+      { key: "resolved", label: "Đã xử lý", tone: "emerald" },
+    ];
+  }
+  if (resource === "budgets") {
+    return [
+      { key: "all", label: "Tất cả", tone: "neutral" },
+      { key: "pending", label: "Chờ duyệt", tone: "amber" },
+      { key: "approved", label: "Đã duyệt", tone: "emerald" },
+      { key: "disbursed", label: "Đã giải ngân", tone: "emerald" },
+      { key: "rejected", label: "Từ chối", tone: "rose" },
+    ];
+  }
+  if (resource === "dispatch" || resource === "events") {
+    return [
+      { key: "all", label: "Tất cả", tone: "neutral" },
+      { key: "pending", label: "Chờ / Theo dõi", tone: "amber" },
+      { key: "in_progress", label: "Đang xử lý", tone: "sky" },
+      { key: "completed", label: "Hoàn thành / Đóng", tone: "emerald" },
+    ];
+  }
   return [];
 }
 
@@ -490,6 +892,14 @@ export function matchesFilterTab(
   }
   if (resource === "commonApprovals" || resource === "approvals") {
     return str(row.status || "pending").toLowerCase() === tabKey;
+  }
+  if (resource === "alerts" || resource === "budgets") {
+    return flow.currentStep?.key === tabKey;
+  }
+  if (resource === "dispatch" || resource === "events") {
+    if (tabKey === "pending") return flow.isUnverified;
+    if (tabKey === "completed") return flow.isTerminal;
+    return !flow.isUnverified && !flow.isTerminal;
   }
   return true;
 }
@@ -566,26 +976,27 @@ export async function evaluateWithDecisionModel(
 export function TicketStagePill({
   resource,
   row,
+  showProgress = false,
 }: {
   resource?: string;
   row: Record<string, unknown>;
+  showProgress?: boolean;
 }) {
   const flow = resolveTicketFlow(resource, row);
   if (!flow.supported) {
     return (
-      <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
         {str(row.status) || "—"}
       </span>
     );
   }
 
-  const stageTone = flow.isRejected
-    ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-900"
-    : flow.isUnverified
-      ? "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-900"
-      : flow.isTerminal
-        ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900"
-        : "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-900";
+  const color = getStageColorClasses(
+    flow.currentStep?.key || "",
+    flow.currentIndex,
+    flow.totalSteps,
+    flow.isRejected,
+  );
 
   const pct =
     flow.aiTriage?.confidence !== undefined
@@ -593,38 +1004,54 @@ export function TicketStagePill({
       : "";
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span
-        className={cn(
-          "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap",
-          stageTone,
-        )}
-      >
-        <span className="font-mono opacity-75">
-          {flow.isRejected ? "×" : `${flow.currentIndex + 1}/${flow.totalSteps}`}
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shadow-2xs",
+            color.pill,
+          )}
+        >
+          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", color.dot)} />
+          <span className="font-mono text-[10px] opacity-80">
+            {flow.isRejected ? "×" : `${flow.currentIndex + 1}/${flow.totalSteps}`}
+          </span>
+          <span>
+            {flow.isRejected ? "Từ chối" : flow.currentStep?.label}
+          </span>
         </span>
-        <span>
-          {flow.isRejected ? "Từ chối" : flow.currentStep?.label}
-        </span>
-      </span>
 
-      {resource === "incidents" && !flow.isRejected && flow.isUnverified ? (
-        flow.aiTriage?.status === "suggested_reject" ? (
-          <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-            <ShieldAlert size={10} />
-            AI: Spam{pct}
-          </span>
-        ) : flow.aiTriage?.status === "suggested_approve" ? (
-          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
-            <Sparkles size={10} />
-            AI: Duyệt{pct}
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-            <Clock size={10} />
-            Chờ AI
-          </span>
-        )
+        {resource === "incidents" && !flow.isRejected && flow.isUnverified ? (
+          flow.aiTriage?.status === "suggested_reject" ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+              <ShieldAlert size={10} />
+              AI: Spam{pct}
+            </span>
+          ) : flow.aiTriage?.status === "suggested_approve" ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
+              <Sparkles size={10} />
+              AI: Duyệt{pct}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+              <Clock size={10} />
+              Chờ AI
+            </span>
+          )
+        ) : null}
+      </div>
+      {showProgress ? (
+        <div className="h-1 w-28 overflow-hidden rounded-full bg-dx-line">
+          <div
+            className={cn(
+              "h-full rounded-full transition-all",
+              flow.isRejected
+                ? "bg-rose-500"
+                : "bg-gradient-to-r from-amber-500 via-sky-500 to-emerald-500",
+            )}
+            style={{ width: `${flow.progressPct}%` }}
+          />
+        </div>
       ) : null}
     </div>
   );
@@ -642,119 +1069,158 @@ export function TicketWorkflowStepper({
   const flow = resolveTicketFlow(resource, record);
   if (!flow.supported) return null;
 
+  const activeColor = getStageColorClasses(
+    flow.currentStep?.key || "",
+    flow.currentIndex,
+    flow.totalSteps,
+    flow.isRejected,
+  );
+
   const stepIcon = (key: string) => {
-    if (key === "unverified" || key === "ai_screened") return Sparkles;
-    if (key === "acknowledged" || key === "submitted") return ShieldCheck;
-    if (key === "assigned") return UserCheck;
-    if (key === "investigating" || key === "in_progress" || key === "doing") return Wrench;
-    if (key === "closed") return Archive;
+    if (/unverified|ai_screened|review/.test(key)) return Sparkles;
+    if (/acknowledged|submitted|approved/.test(key)) return ShieldCheck;
+    if (/assigned|pending|requested/.test(key)) return UserCheck;
+    if (/investigating|in_progress|doing|en_route|on_scene|execution/.test(key)) return Wrench;
+    if (/closed|disbursed|published/.test(key)) return Archive;
     return CheckCircle2;
   };
 
   return (
-    <section className="rounded-2xl border border-dx-line bg-dx-subtle/50 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section className="overflow-hidden rounded-2xl border border-dx-line bg-gradient-to-br from-dx-surface via-dx-surface to-dx-subtle/70 p-4 shadow-xs sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-teal-600">
+          <p className={cn("text-[10px] font-bold uppercase tracking-[0.16em]", activeColor.textAccent)}>
             {flow.domainLabel}
           </p>
-          <h3 className="mt-0.5 flex items-center gap-2 text-sm font-semibold text-dx-fg">
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             {flow.isRejected ? (
-              <>
-                <XCircle size={15} className="text-rose-600" />
-                <span>{flow.terminalLabel}</span>
-              </>
+              <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold", activeColor.pill)}>
+                <XCircle size={14} />
+                {flow.terminalLabel}
+              </span>
             ) : (
-              <>
-                <span>
-                  Giai đoạn {flow.currentIndex + 1}/{flow.totalSteps}:{" "}
-                  {flow.currentStep?.label}
-                </span>
-              </>
+              <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold", activeColor.pill)}>
+                <span className={cn("h-2 w-2 rounded-full", activeColor.dot, !flow.isTerminal && "animate-pulse")} />
+                Bước {flow.currentIndex + 1}/{flow.totalSteps}: {flow.currentStep?.label}
+              </span>
             )}
-          </h3>
+            {flow.aiTriage?.suggestedAction ? (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+                  flow.aiTriage.suggestedAction === "reject"
+                    ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+                    : "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/60 dark:text-violet-200",
+                )}
+              >
+                <Sparkles size={11} />
+                AI gợi ý: {flow.aiTriage.suggestedAction === "reject" ? "Từ chối" : "Phê duyệt"}
+              </span>
+            ) : null}
+          </div>
         </div>
-        <span className="rounded-full border border-dx-line bg-dx-surface px-2.5 py-1 font-mono text-[11px] font-semibold text-dx-fg">
-          {flow.progressPct}%
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-dx-line bg-dx-surface px-3 py-1 font-mono text-xs font-bold text-dx-fg shadow-2xs">
+            {flow.progressPct}% hoàn tất
+          </span>
+        </div>
       </div>
 
-      <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-dx-line">
+      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-dx-line">
         <div
           className={cn(
             "h-full rounded-full transition-all duration-300",
             flow.isRejected
               ? "bg-rose-500"
-              : "bg-gradient-to-r from-amber-500 via-teal-500 to-emerald-500",
+              : "bg-gradient-to-r from-amber-500 via-sky-500 via-indigo-500 to-emerald-500",
           )}
           style={{ width: `${flow.progressPct}%` }}
         />
       </div>
 
       {flow.isRejected ? (
-        <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+        <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
           {str(record?.resolution_notes) ||
             str(record?.ai_verification_reason) ||
-            "Ticket đã được đóng ở trạng thái từ chối."}
+            "Quy trình đã kết thúc ở trạng thái từ chối / hủy."}
         </p>
       ) : (
-        <ol
-          className={cn(
-            "mt-4 grid gap-2",
-            flow.steps.length <= 3
-              ? "sm:grid-cols-3"
-              : flow.steps.length === 4
-                ? "sm:grid-cols-4"
-                : "sm:grid-cols-3 lg:grid-cols-6",
-          )}
-        >
-          {flow.steps.map((step, index) => {
-            const Icon = stepIcon(step.key);
-            const done = index < flow.currentIndex;
-            const current = index === flow.currentIndex;
-            return (
-              <li
-                key={step.key}
-                className={cn(
-                  "rounded-xl border p-2.5 transition",
-                  current
-                    ? "border-teal-500 bg-dx-surface shadow-xs ring-2 ring-teal-500/20"
-                    : done
-                      ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30"
-                      : "border-dx-line bg-dx-surface/60 opacity-60",
-                )}
-              >
-                <div className="flex items-center gap-2">
-                  <span
+        <div className="mt-4 overflow-x-auto pb-1">
+          <ol className="flex min-w-max items-stretch gap-2">
+            {flow.steps.map((step, index) => {
+              const Icon = stepIcon(step.key);
+              const done = index < flow.currentIndex;
+              const current = index === flow.currentIndex;
+              const stepColor = getStageColorClasses(
+                step.key,
+                index,
+                flow.totalSteps,
+                false,
+              );
+              return (
+                <li key={step.key} className="flex items-center gap-2">
+                  <div
                     className={cn(
-                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold",
+                      "w-44 rounded-xl border p-2.5 transition sm:w-48",
                       current
-                        ? "bg-teal-600 text-white"
+                        ? stepColor.cardCurrent
                         : done
-                          ? "bg-emerald-600 text-white"
-                          : "bg-dx-subtle text-dx-muted",
+                          ? stepColor.cardDone
+                          : stepColor.cardPending,
                     )}
                   >
-                    {done ? <CheckCircle2 size={13} /> : <Icon size={13} />}
-                  </span>
-                  <span className="truncate text-xs font-semibold text-dx-fg">
-                    {step.label}
-                  </span>
-                </div>
-                {!compact ? (
-                  <p className="mt-1.5 text-[11px] leading-4 text-dx-muted">
-                    {step.description}
-                  </p>
-                ) : null}
-                {step.timestamp ? (
-                  <p className="mt-1 font-mono text-[10px] text-dx-muted">
-                    {step.timestamp}
-                  </p>
-                ) : null}
-              </li>
-            );
-          })}
-        </ol>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold shadow-2xs",
+                            current
+                              ? stepColor.iconBgCurrent
+                              : done
+                                ? "bg-emerald-600 text-white"
+                                : "bg-dx-subtle text-dx-muted",
+                          )}
+                        >
+                          {done ? <CheckCircle2 size={13} /> : <Icon size={13} />}
+                        </span>
+                        <span className="truncate text-xs font-bold text-dx-fg">
+                          {step.label}
+                        </span>
+                      </div>
+                      {current ? (
+                        <span className="shrink-0 rounded-full bg-white/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-dx-fg shadow-2xs dark:bg-slate-900">
+                          Đang ở đây
+                        </span>
+                      ) : null}
+                    </div>
+                    {!compact ? (
+                      <p className="mt-1.5 line-clamp-2 text-[11px] leading-4 text-dx-muted">
+                        {step.description}
+                      </p>
+                    ) : null}
+                    {step.timestamp ? (
+                      <p className="mt-1 font-mono text-[10px] text-dx-muted">
+                        {step.timestamp}
+                      </p>
+                    ) : null}
+                  </div>
+                  {index < flow.steps.length - 1 ? (
+                    <div
+                      className={cn(
+                        "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border",
+                        done
+                          ? "border-emerald-300 bg-emerald-100 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : "border-dashed border-dx-line bg-dx-surface text-dx-muted",
+                      )}
+                    >
+                      <ArrowRight size={12} />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
     </section>
   );

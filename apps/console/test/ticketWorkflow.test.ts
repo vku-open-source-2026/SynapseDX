@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getFilterTabsForResource,
+  inferResourceFromDatasetId,
   isReviewFormWidget,
   matchesFilterTab,
   resolveTicketFlow,
@@ -107,5 +108,33 @@ describe("TicketWorkflowTracker", () => {
         title: "Report an incident",
       }),
     ).toBe(false);
+  });
+
+  it("supports alerts, budgets, dispatch, events, and generic status fallback", () => {
+    const alertFlow = resolveTicketFlow("alerts", { id: "a-1", status: "investigating" });
+    expect(alertFlow.supported).toBe(true);
+    expect(alertFlow.currentIndex).toBe(2);
+
+    const budgetFlow = resolveTicketFlow("budgets", { id: "b-1", status: "disbursed" });
+    expect(budgetFlow.supported).toBe(true);
+    expect(budgetFlow.currentIndex).toBe(3);
+
+    const dispatchFlow = resolveTicketFlow("dispatch", { id: "d-1", status: "en_route" });
+    expect(dispatchFlow.supported).toBe(true);
+    expect(dispatchFlow.currentIndex).toBe(2);
+
+    const eventFlow = resolveTicketFlow("events", { id: "e-1", status: "contained" });
+    expect(eventFlow.supported).toBe(true);
+    expect(eventFlow.currentIndex).toBe(2);
+
+    const genericFlow = resolveTicketFlow("custom_tickets", { id: "x-1", status: "in_progress" });
+    expect(genericFlow.supported).toBe(true);
+    expect(genericFlow.currentIndex).toBe(1);
+    expect(genericFlow.totalSteps).toBe(3);
+
+    expect(inferResourceFromDatasetId("city-incidents")).toBe("incidents");
+    expect(inferResourceFromDatasetId("city-maintenance-orders")).toBe("maintenance");
+    expect(inferResourceFromDatasetId("sos-dispatch-orders")).toBe("dispatch");
+    expect(inferResourceFromDatasetId("sos-emergency-events")).toBe("events");
   });
 });

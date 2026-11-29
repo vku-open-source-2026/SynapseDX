@@ -169,16 +169,51 @@ export function TasksModule() {
       {tasks.isLoading ? (
         <p role="status">Loading tasks…</p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          {STAGES.map(({ id, label, icon: Icon }) => (
-            <div key={id} className="min-h-64 rounded-2xl border border-dx-line bg-dx-subtle p-3">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-gradient-to-r from-amber-50/60 via-sky-50/50 to-emerald-50/60 px-4 py-2.5 dark:from-amber-950/25 dark:via-sky-950/20 dark:to-emerald-950/25">
+            <span className="text-xs font-bold uppercase tracking-wider text-dx-fg">
+              Luồng xử lý Task:
+            </span>
+            {STAGES.map(({ id, label }, idx) => {
+              const count = rows.filter((t) => t.status === id).length;
+              const chipTone =
+                id === 'done'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                  : id === 'doing'
+                    ? 'border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
+                    : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200';
+              return (
+                <div key={id} className="flex items-center gap-2">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-xs font-semibold ${chipTone}`}>
+                    <span>{label}</span>
+                    <span className="rounded-full bg-white/80 px-1.5 font-mono text-[10px] dark:bg-slate-900/70">
+                      {count}
+                    </span>
+                  </span>
+                  {idx < STAGES.length - 1 ? <ArrowRight size={13} className="text-dx-muted" /> : null}
+                </div>
+              );
+            })}
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+          {STAGES.map(({ id, label, icon: Icon }) => {
+            const colAccent =
+              id === 'done'
+                ? { top: 'bg-emerald-500', icon: 'text-emerald-600', count: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200', stripe: 'border-l-emerald-500' }
+                : id === 'doing'
+                  ? { top: 'bg-sky-500', icon: 'text-sky-600', count: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200', stripe: 'border-l-sky-500' }
+                  : { top: 'bg-amber-500', icon: 'text-amber-600', count: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200', stripe: 'border-l-amber-500' };
+            return (
+            <div key={id} className="min-h-64 overflow-hidden rounded-2xl border border-dx-line bg-dx-subtle">
+              <div className={`h-1.5 w-full ${colAccent.top}`} />
+              <div className="p-3">
               <h3 className="mb-3 flex items-center gap-2 px-1 text-sm font-semibold">
                 <Icon
                   size={16}
-                  className={id === 'done' ? 'text-emerald-500' : 'text-indigo-500'}
+                  className={colAccent.icon}
                 />
                 {label}
-                <span className="ml-auto rounded-md bg-dx-surface px-2 text-xs text-dx-muted">
+                <span className={`ml-auto rounded-full border px-2 py-0.5 font-mono text-xs font-semibold ${colAccent.count}`}>
                   {rows.filter((t) => t.status === id).length}
                 </span>
               </h3>
@@ -190,7 +225,7 @@ export function TasksModule() {
                     return (
                       <article
                         key={task.id}
-                        className="rounded-xl border border-dx-line bg-dx-surface p-4 shadow-sm transition hover:border-teal-400"
+                        className={`rounded-xl border border-l-4 ${colAccent.stripe} border-dx-line bg-dx-surface p-4 shadow-sm transition hover:border-teal-400`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <button
@@ -211,12 +246,12 @@ export function TasksModule() {
                         </div>
 
                         <div className="mt-2">
-                          <TicketStagePill resource="commonTasks" row={task as unknown as Record<string, unknown>} />
+                          <TicketStagePill resource="commonTasks" row={task as unknown as Record<string, unknown>} showProgress />
                         </div>
 
                         <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-dx-subtle">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-amber-500 via-teal-500 to-emerald-500"
+                            className="h-full rounded-full bg-gradient-to-r from-amber-500 via-sky-500 to-emerald-500"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -253,8 +288,11 @@ export function TasksModule() {
                     );
                   })}
               </div>
+              </div>
             </div>
-          ))}
+            );
+          })}
+          </div>
         </div>
       )}
       {!tasks.isLoading && !tasks.isError && rows.length === 0 ? (

@@ -12,7 +12,9 @@ const CodeEditor = lazy(() =>
   })),
 );
 import {
+  Code2,
   Download,
+  GitBranch,
   Play,
   Power,
   RefreshCw,
@@ -21,6 +23,8 @@ import {
 } from "lucide-react";
 import { relativeTime } from "../../lib/format";
 import { Button, Pill, inputClassName } from "../ui";
+import { StructuredRecordView } from "../workspaces/StructuredFieldView";
+import { WorkflowGraphVisualizer } from "./WorkflowGraphVisualizer";
 import {
   shortChecksum,
   type WorkflowArtifact,
@@ -53,7 +57,7 @@ export function WorkflowSourceEditor({
   onReconcile: () => void;
   onToggleActive: () => void;
 }) {
-  const [mode, setMode] = useState<"graph" | "code">("graph");
+  const [mode, setMode] = useState<"visual" | "graph" | "code">("visual");
   const [nodeName, setNodeName] = useState("");
   let graph: {
     nodes: Array<{
@@ -239,13 +243,23 @@ export function WorkflowSourceEditor({
       >
         <Button
           role="tab"
-          aria-selected={mode === "graph"}
-          onClick={() => setMode("graph")}
+          variant={mode === "visual" ? "primary" : "ghost"}
+          aria-selected={mode === "visual"}
+          onClick={() => setMode("visual")}
         >
-          Workflow JSON
+          <GitBranch size={14} /> Sơ đồ Flow
         </Button>
         <Button
           role="tab"
+          variant={mode === "graph" ? "primary" : "ghost"}
+          aria-selected={mode === "graph"}
+          onClick={() => setMode("graph")}
+        >
+          <Code2 size={14} /> Workflow JSON
+        </Button>
+        <Button
+          role="tab"
+          variant={mode === "code" ? "primary" : "ghost"}
           aria-selected={mode === "code"}
           onClick={() => setMode("code")}
         >
@@ -258,7 +272,22 @@ export function WorkflowSourceEditor({
           Add code node
         </Button>
       </div>
-      {mode === "graph" ? (
+      {mode === "visual" ? (
+        graph ? (
+          <WorkflowGraphVisualizer
+            nodes={graph.nodes}
+            connections={
+              graph.connections && typeof graph.connections === "object"
+                ? (graph.connections as Record<string, unknown>)
+                : undefined
+            }
+          />
+        ) : (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            JSON hiện tại chưa hợp lệ nên chưa vẽ được sơ đồ. Chuyển sang tab Workflow JSON để sửa.
+          </p>
+        )
+      ) : mode === "graph" ? (
         <Suspense fallback={<p>Loading editor…</p>}>
           <CodeEditor
             label="Workflow graph JSON"
@@ -331,13 +360,19 @@ export function WorkflowSourceEditor({
       </div>
 
       {runResult !== null && runResult !== undefined ? (
-        <div>
-          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Execution result
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+            Kết quả thực thi Workflow
           </p>
-          <pre className="max-h-64 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-[#26354d] dark:bg-[#0d1626] dark:text-slate-200">
-            {JSON.stringify(runResult, null, 2)}
-          </pre>
+          {typeof runResult === "object" && !Array.isArray(runResult) ? (
+            <StructuredRecordView
+              record={runResult as Record<string, unknown>}
+            />
+          ) : (
+            <p className="rounded-xl border border-dx-line bg-dx-surface p-3 text-sm text-dx-fg">
+              {String(runResult)}
+            </p>
+          )}
         </div>
       ) : null}
     </div>

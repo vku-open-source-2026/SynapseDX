@@ -9,8 +9,9 @@ import {
 } from "../../lib/workspaces";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
-import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
+import { formatFieldLabel } from "../../lib/lcdpFormat";
 import { EmptyState, Skeleton } from "../ui";
+import { SemanticBadge, summarizeCompactValue } from "./StructuredFieldView";
 import {
   TicketStagePill,
   getFilterTabsForResource,
@@ -21,15 +22,6 @@ import { cn } from "../../lib/utils";
 
 export function fieldLabel(name: string) {
   return formatFieldLabel(name);
-}
-function statusTone(value: unknown) {
-  return /active|available|complete|resolved|approved|operational/.test(
-    String(value).toLowerCase(),
-  )
-    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-    : /critical|high|reject|overdue|failed/.test(String(value).toLowerCase())
-      ? "bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
-      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
 }
 export function RecordTable({
   widget,
@@ -116,6 +108,16 @@ export function RecordTable({
                     matchesFilterTab(widget.resource, row, tab.key),
                   ).length;
             const active = stageFilter === tab.key;
+            const activeTabTone =
+              tab.tone === "amber"
+                ? "border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
+                : tab.tone === "emerald"
+                  ? "border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+                  : tab.tone === "rose"
+                    ? "border-rose-400 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+                    : tab.tone === "sky"
+                      ? "border-sky-400 bg-sky-50 text-sky-800 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200"
+                      : "border-teal-500 bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-200";
             return (
               <button
                 key={tab.key}
@@ -124,14 +126,14 @@ export function RecordTable({
                 aria-selected={active}
                 onClick={() => setStageFilter(tab.key)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition",
                   active
-                    ? "border-teal-500 bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
+                    ? activeTabTone
                     : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg",
                 )}
               >
                 <span>{tab.label}</span>
-                <span className="rounded-full bg-dx-subtle px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-900/70">
                   {count}
                 </span>
               </button>
@@ -201,21 +203,14 @@ export function RecordTable({
                   >
                     {column === "status" &&
                     resolveTicketFlow(widget.resource, row).supported ? (
-                      <TicketStagePill resource={widget.resource} row={row} />
-                    ) : /status|severity|priority|stage|phase|tier|risk|ai_verification_status|ai_suggested_action/.test(
+                      <TicketStagePill resource={widget.resource} row={row} showProgress />
+                    ) : /status|severity|priority|stage|phase|tier|risk|ai_verification_status|ai_suggested_action|category/.test(
                         column,
                       ) ? (
-                      <span
-                        className={
-                          "rounded-md px-2 py-1 text-[10px] font-semibold " +
-                          statusTone(row[column])
-                        }
-                      >
-                        {formatEnumLabel(row[column])}
-                      </span>
+                      <SemanticBadge fieldKey={column} value={row[column]} />
                     ) : column === "ai_confidence_score" &&
                       typeof row[column] === "number" ? (
-                      <span className="font-mono text-xs text-dx-fg">
+                      <span className="font-mono text-xs font-semibold text-dx-fg">
                         {Math.round(Number(row[column]) * 100)}%
                       </span>
                     ) : i === 0 ? (
@@ -224,11 +219,15 @@ export function RecordTable({
                         onClick={() => select?.(widget.resource || "", row)}
                         className="font-semibold text-dx-fg hover:text-teal-600"
                       >
-                        {safeCellText(row[column])}
+                        {typeof row[column] === "object"
+                          ? summarizeCompactValue(column, row[column])
+                          : safeCellText(row[column])}
                       </button>
                     ) : (
                       <span className="text-dx-muted">
-                        {safeCellText(row[column])}
+                        {typeof row[column] === "object"
+                          ? summarizeCompactValue(column, row[column])
+                          : safeCellText(row[column])}
                       </span>
                     )}
                   </td>

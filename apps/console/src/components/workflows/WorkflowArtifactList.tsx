@@ -75,18 +75,28 @@ export function WorkflowArtifactList({
               <Td>
                 <button
                   type="button"
-                  className="text-left"
+                  className="group text-left"
                   onClick={() => onSelect(artifact.id)}
                 >
-                  <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">{artifact.name}</span>
+                  <span className="block text-sm font-semibold text-slate-800 group-hover:text-teal-600 dark:text-slate-100">
+                    {artifact.name}
+                  </span>
                   <span className="block max-w-[320px] truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
                     {artifact.workflowId}
                   </span>
                 </button>
               </Td>
               <Td><Pill tone={stateTone(artifact)}>{stateLabel(artifact)}</Pill></Td>
-              <Td className="font-mono text-xs">{artifact.revision}</Td>
-              <Td className="font-mono text-xs">{artifact.nodeCount}</Td>
+              <Td>
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  v{artifact.revision}
+                </span>
+              </Td>
+              <Td>
+                <span className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                  {artifact.nodeCount} nodes
+                </span>
+              </Td>
               <Td className="font-mono text-xs">{artifact.credentialRedactions.length}</Td>
               <Td className="text-xs text-slate-500 dark:text-slate-400">{relativeTime(artifact.updatedAt)}</Td>
             </Tr>

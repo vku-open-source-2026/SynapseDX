@@ -7,6 +7,7 @@ import { Eye, Network } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { Card, CardHeader, EmptyState, Pill, TableShell, Thead, Th, Td, Tr } from '../../../components/ui';
 import { Modal } from '../../../components/Modal';
+import { ProcessFlowVisualizer } from '../../../components/workflows/WorkflowGraphVisualizer';
 
 interface FormItem {
   id: string;
@@ -188,24 +189,20 @@ export function FormsModule() {
         wide
       >
         {inspected ? (
-          <>
-            <p className="text-sm text-slate-500">Version {inspected.version ?? 1} · {inspected.slaMinutes ?? 'no'} minute SLA</p>
-            <TableShell>
-              <Thead><Th>Node</Th><Th>Type</Th><Th>Config</Th></Thead>
-              <tbody>
-                {(inspected.nodes ?? []).map((node) => (
-                  <Tr key={node.id}>
-                    <Td className="font-mono text-xs">{node.id}</Td>
-                    <Td>{node.type}</Td>
-                    <Td className="max-w-xs truncate font-mono text-[11px] text-slate-500">{JSON.stringify(node.config ?? {})}</Td>
-                  </Tr>
-                ))}
-                {(inspected.nodes ?? []).length === 0 ? (
-                  <Tr><Td colSpan={3} className="px-4 py-4 text-center text-sm text-slate-500">No nodes.</Td></Tr>
-                ) : null}
-              </tbody>
-            </TableShell>
-          </>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone={inspected.published ? 'ok' : 'neutral'}>
+                {inspected.published ? 'Published' : 'Draft'}
+              </Pill>
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200">
+                v{inspected.version ?? 1}
+              </span>
+              <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                SLA: {inspected.slaMinutes ?? 'Không giới hạn'} phút
+              </span>
+            </div>
+            <ProcessFlowVisualizer nodes={inspected.nodes ?? []} />
+          </div>
         ) : (
           <p className="text-sm text-slate-500">The process could not be found.</p>
         )}

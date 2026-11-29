@@ -28,6 +28,7 @@ import { MarkdownView } from "./CollectionViews";
 import { Modal } from "../Modal";
 import { Button } from "../ui";
 import { RuntimeWidgetCard } from "./RuntimeWidgetCard";
+import { StructuredRecordView } from "./StructuredFieldView";
 import { RecordSelection, type SelectedRecord } from "./RecordSelection";
 import { WorkspaceModules } from "./WorkspaceNavigation";
 import { fieldLabel } from "./RecordTable";
@@ -143,7 +144,12 @@ export function OperationalPage({
     "maintenance",
     "commonTasks",
     "commonApprovals",
+    "alerts",
     "budgets",
+    "dispatch",
+    "eop",
+    "sitrep",
+    "mutualAid",
   ].includes(selected?.resource || "");
   const isRecommendedAction = (widget: RuntimeWidget) => {
     if (!currentFlow?.supported || !currentFlow.recommendedFormKeywords.length) {
@@ -422,31 +428,17 @@ export function OperationalPage({
                 ) : null}
               </div>
             ) : null}
-            <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-              {Object.entries(current?.row || {}).map(([key, value]) => (
-                <div
-                  key={key}
-                  className={
-                    value && typeof value === "object" ? "sm:col-span-2" : ""
-                  }
-                >
-                  <dt className="text-[10px] font-medium uppercase tracking-wider text-dx-muted">
-                    {fieldLabel(key)}
-                  </dt>
-                  <dd className="mt-1.5 break-words whitespace-pre-wrap text-sm">
-                    {key === "markdown" && typeof value === "string" ? (
-                      <MarkdownView text={value} />
-                    ) : value && typeof value === "object" ? (
-                      <pre className="max-h-56 overflow-auto rounded-xl bg-dx-subtle p-4 text-xs leading-6">
-                        {JSON.stringify(value, null, 2)}
-                      </pre>
-                    ) : (
-                      safeCellText(value, 10000)
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            {typeof current?.row.markdown === "string" && current.row.markdown.trim() ? (
+              <div className="mb-4 rounded-xl border border-dx-line bg-dx-surface p-4">
+                <MarkdownView text={current.row.markdown} />
+              </div>
+            ) : null}
+            <StructuredRecordView
+              record={current?.row}
+              hiddenKeys={
+                typeof current?.row.markdown === "string" ? ["markdown"] : []
+              }
+            />
           </Modal>
         </WorkspaceActionProvider>
       </RecordSelection.Provider>

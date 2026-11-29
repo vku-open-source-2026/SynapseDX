@@ -4,10 +4,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Upload, RefreshCw, Trash2 } from 'lucide-react';
+import { Plus, Upload, RefreshCw, Trash2, Eye, Edit3 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { can } from '../../lib/rbac';
-import { previewJson, relativeTime, parseJsonObject } from '../../lib/format';
+import { relativeTime, parseJsonObject } from '../../lib/format';
 import { useAuthStore } from '../../stores/authStore';
 import { useToastStore } from '../../stores/toastStore';
 import {
@@ -27,6 +27,18 @@ import {
   selectClassName,
 } from '../../components/ui';
 import { Modal, ModalError } from '../../components/Modal';
+import {
+  SemanticBadge,
+  StructuredRecordView,
+  summarizeCompactValue,
+} from '../../components/workspaces/StructuredFieldView';
+import {
+  DecisionPreReviewCard,
+  TicketStagePill,
+  TicketWorkflowStepper,
+  inferResourceFromDatasetId,
+  resolveTicketFlow,
+} from '../../components/workspaces/TicketWorkflowTracker';
 import type { DatasetDto, RecordDto } from '../../types';
 
 function RecordFormModal({
@@ -48,6 +60,7 @@ function RecordFormModal({
   const [payload, setPayload] = useState('{}');
   const [recordId, setRecordId] = useState('');
   const [publish, setPublish] = useState(true);
+  const [tab, setTab] = useState<'visual' | 'json'>(initial ? 'visual' : 'json');
 
   useEffect(() => {
     if (!open) return;
@@ -55,7 +68,20 @@ function RecordFormModal({
     setRecordId(initial?.id ?? '');
     setPayload(JSON.stringify(initial?.data ?? {}, null, 2));
     setPublish(initial?.published !== false);
+    setTab(initial ? 'visual' : 'json');
   }, [open, initial]);
+
+  const parsedPreview = useMemo(() => {
+    try {
+      const obj = JSON.parse(payload);
+      return obj && typeof obj === 'object' && !Array.isArray(obj)
+        ? (obj as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }, [payload]);
+  const inferredResource = inferResourceFromDatasetId(dataset?.id);
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -115,9 +141,30 @@ function RecordFormModal({
             <input className={inputClassName} value={recordId} onChange={(event) => setRecordId(event.target.value)} placeholder="asset-001" />
           </Field>
         ) : null}
-        <Field label="Data (JSON object)" required help="Stored under the record data envelope. Publication follows the dataset unless overridden.">
-          <textarea className={`${inputClassName} font-mono`} rows={12} value={payload} onChange={(event) => setPayload(event.target.value)} required />
-        </Field>
+        <div className="flex items-center gap-2" role="tablist">
+          <Button type="button" variant={tab === 'visual' ? 'primary' : 'ghost'} onClick={() => setTab('visual')}>
+            Trực quan &amp; Flow
+          </Button>
+          <Button type="button" variant={tab === 'json' ? 'primary' : 'ghost'} onClick={() => setTab('json')}>
+            Chỉnh sửa JSON
+          </Button>
+        </div>
+        {tab === 'visual' ? (
+          parsedPreview ? (
+            <div className="space-y-4">
+              <TicketWorkflowStepper resource={inferredResource} record={parsedPreview} />
+              <StructuredRecordView record={parsedPreview} />
+            </div>
+          ) : (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              JSON chưa hợp lệ. Hãy chuyển sang tab Chỉnh sửa JSON để hoàn chỉnh dữ liệu.
+            </p>
+          )
+        ) : (
+          <Field label="Data (JSON object)" required help="Stored under the record data envelope. Publication follows the dataset unless overridden.">
+            <textarea className={`${inputClassName} font-mono`} rows={12} value={payload} onChange={(event) => setPayload(event.target.value)} required />
+          </Field>
+        )}
         {dataset?.status === 'published' ? (
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={publish} onChange={(event) => setPublish(event.target.checked)} />
@@ -249,9 +296,11 @@ export function RecordsPage() {
 
   const [recordFormOpen, setRecordFormOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<RecordDto | null>(null);
+  const [inspectRecord, setInspectRecord] = useState<RecordDto | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [deleteFor, setDeleteFor] = useState<RecordDto | null>(null);
   const [busy, setBusy] = useState(false);
+  const inferredResource = inferResourceFromDatasetId(selectedId);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['records', selectedId] });
@@ -328,20 +377,51 @@ export function RecordsPage() {
         <TableShell>
           <Thead>
             <Th>Record</Th>
-            <Th>Data</Th>
+            <Th>Tóm tắt &amp; Flow</Th>
             <Th>Version</Th>
             <Th>Published</Th>
             <Th>Updated</Th>
             <Th>Actions</Th>
           </Thead>
           <tbody>
-            {items.map((record) => (
+            {items.map((record) => {
+              const dataObj = (record.data && typeof record.data === 'object' ? record.data : {}) as Record<string, unknown>;
+              const headline = String(
+                dataObj.title ||
+                  dataObj.name ||
+                  dataObj.incident_number ||
+                  dataObj.work_order_number ||
+                  dataObj.budget_code ||
+                  dataObj.message ||
+                  record.id,
+              );
+              const flow = resolveTicketFlow(inferredResource, dataObj);
+              return (
               <Tr key={record.id}>
                 <Td className="font-mono text-xs">{record.id}</Td>
                 <Td>
-                  <code className="block max-w-md truncate rounded-md bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-600">
-                    {previewJson(record.data, 120)}
-                  </code>
+                  <button
+                    type="button"
+                    onClick={() => setInspectRecord(record)}
+                    className="group max-w-md space-y-1.5 text-left"
+                  >
+                    <p className="truncate text-sm font-semibold text-slate-900 group-hover:text-teal-600">
+                      {headline}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {flow.supported ? (
+                        <TicketStagePill resource={inferredResource} row={dataObj} showProgress />
+                      ) : null}
+                      {dataObj.severity ? <SemanticBadge fieldKey="severity" value={dataObj.severity} /> : null}
+                      {dataObj.priority ? <SemanticBadge fieldKey="priority" value={dataObj.priority} /> : null}
+                      {dataObj.category ? <SemanticBadge fieldKey="category" value={dataObj.category} /> : null}
+                      {!flow.supported && !dataObj.severity && !dataObj.category ? (
+                        <span className="truncate text-xs text-slate-500">
+                          {summarizeCompactValue('data', dataObj)}
+                        </span>
+                      ) : null}
+                    </div>
+                  </button>
                 </Td>
                 <Td className="font-mono text-xs">{record.version ?? '—'}</Td>
                 <Td>
@@ -352,6 +432,13 @@ export function RecordsPage() {
                 <Td className="font-mono text-xs text-slate-500">{relativeTime(record.updatedAt)}</Td>
                 <Td>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setInspectRecord(record)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Eye size={12} /> Flow
+                    </button>
                     {writable ? (
                       <>
                         <button
@@ -376,7 +463,8 @@ export function RecordsPage() {
                   </div>
                 </Td>
               </Tr>
-            ))}
+              );
+            })}
             {items.length === 0 ? (
               <Tr>
                 <Td colSpan={6} className="px-5 py-6 text-center text-sm text-slate-500">
@@ -395,6 +483,56 @@ export function RecordsPage() {
         onClose={() => setRecordFormOpen(false)}
         onSaved={invalidate}
       />
+      <Modal
+        open={Boolean(inspectRecord)}
+        onClose={() => setInspectRecord(null)}
+        title={
+          inspectRecord
+            ? String(
+                (inspectRecord.data as Record<string, unknown>)?.title ||
+                  (inspectRecord.data as Record<string, unknown>)?.name ||
+                  inspectRecord.id,
+              )
+            : 'Chi tiết bản ghi'
+        }
+        eyebrow={selected?.name || selectedId}
+        wide
+        footer={
+          inspectRecord && writable ? (
+            <Button
+              variant="primary"
+              onClick={() => {
+                const target = inspectRecord;
+                setInspectRecord(null);
+                setEditingRecord(target);
+                setRecordFormOpen(true);
+              }}
+            >
+              <Edit3 size={14} /> Chỉnh sửa bản ghi
+            </Button>
+          ) : undefined
+        }
+      >
+        {inspectRecord ? (
+          <div className="space-y-4">
+            <TicketWorkflowStepper
+              resource={inferredResource}
+              record={(inspectRecord.data as Record<string, unknown>) || {}}
+            />
+            {['incidents', 'maintenance', 'commonTasks', 'commonApprovals', 'alerts', 'budgets', 'dispatch'].includes(
+              inferredResource,
+            ) ? (
+              <DecisionPreReviewCard
+                resource={inferredResource}
+                record={(inspectRecord.data as Record<string, unknown>) || {}}
+              />
+            ) : null}
+            <StructuredRecordView
+              record={(inspectRecord.data as Record<string, unknown>) || {}}
+            />
+          </div>
+        ) : null}
+      </Modal>
       <BulkImportModal
         open={bulkOpen}
         dataset={selected}
