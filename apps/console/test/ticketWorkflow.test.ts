@@ -8,6 +8,7 @@ import {
   matchesFilterTab,
   resolveTicketFlow,
 } from "../src/components/workspaces/TicketWorkflowTracker";
+import { parseWorkflowBlock } from "../src/components/workspaces/CollectionViews";
 
 describe("TicketWorkflowTracker", () => {
   it("classifies newly reported unverified incidents at stage 1/6 with AI triage", () => {
@@ -136,5 +137,27 @@ describe("TicketWorkflowTracker", () => {
     expect(inferResourceFromDatasetId("city-maintenance-orders")).toBe("maintenance");
     expect(inferResourceFromDatasetId("sos-dispatch-orders")).toBe("dispatch");
     expect(inferResourceFromDatasetId("sos-emergency-events")).toBe("events");
+  });
+
+  it("parses visual wiki workflow diagram blocks cleanly", () => {
+    const parsed = parseWorkflowBlock(`
+title: Quy trình Sự cố Đô thị
+subtitle: 6 bước chuẩn + Decision Engine
+steps:
+- Chưa kiểm tra | amber | Tiếp nhận báo cáo ban đầu
+- Decision Engine | violet | Chấm điểm spam tự động
+- Đã đóng | emerald | Hoàn tất hồ sơ
+branch: Đã từ chối | rose | Tin spam hoặc không hợp lệ
+`);
+    expect(parsed.title).toBe("Quy trình Sự cố Đô thị");
+    expect(parsed.subtitle).toBe("6 bước chuẩn + Decision Engine");
+    expect(parsed.steps).toHaveLength(3);
+    expect(parsed.steps[1]).toEqual({
+      label: "Decision Engine",
+      color: "violet",
+      description: "Chấm điểm spam tự động",
+    });
+    expect(parsed.branch?.color).toBe("rose");
+    expect(parsed.branch?.label).toBe("Đã từ chối");
   });
 });

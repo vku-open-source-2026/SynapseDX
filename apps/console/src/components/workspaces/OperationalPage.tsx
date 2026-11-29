@@ -435,9 +435,12 @@ export function OperationalPage({
             ) : null}
             <StructuredRecordView
               record={current?.row}
-              hiddenKeys={
-                typeof current?.row.markdown === "string" ? ["markdown"] : []
-              }
+              hiddenKeys={[
+                ...(typeof current?.row.markdown === "string" ? ["markdown"] : []),
+                ...(selected?.resource === "commonPages"
+                  ? ["tenant", "workspaceId", "versions", "createdBy", "id"]
+                  : []),
+              ]}
             />
           </Modal>
         </WorkspaceActionProvider>

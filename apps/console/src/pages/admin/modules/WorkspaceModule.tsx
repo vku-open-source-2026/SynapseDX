@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Workspace lane: PARA folders, pages and backlinks. */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, FileText, FolderOpen } from 'lucide-react';
+import { BookOpen, Eye, FileText, FolderOpen } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { Card, Chip, EmptyState, Pill } from '../../../components/ui';
+import { Modal } from '../../../components/Modal';
+import { MarkdownView } from '../../../components/workspaces/CollectionViews';
 
 interface WorkspaceItem {
   id: string;
@@ -17,11 +20,15 @@ interface PageItem {
   id: string;
   title: string;
   folder?: string;
+  markdown?: string;
+  tags?: string[];
+  updatedAt?: string;
   versions?: unknown[];
   attachments?: unknown[];
 }
 
 export function WorkspaceModule() {
+  const [selectedPage, setSelectedPage] = useState<{ page: PageItem; workspaceName: string } | null>(null);
   const workspaces = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get<{ items?: WorkspaceItem[] }>('/v1/capabilities/workspaces'),
@@ -95,15 +102,30 @@ export function WorkspaceModule() {
                   {wsPages.length > 0 ? (
                     <ul className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-100">
                       {wsPages.map((page) => (
-                        <li key={page.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                          <span className="flex min-w-0 items-center gap-2 text-slate-700">
-                            <FileText size={14} className="shrink-0 text-slate-400" />
+                        <li key={page.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-slate-50">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPage({ page, workspaceName: ws.name })}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left text-slate-700 hover:text-teal-700"
+                          >
+                            <FileText size={14} className="shrink-0 text-teal-600" />
                             <span className="min-w-0">
                               <span className="block truncate font-medium">{page.title}</span>
-                              <span className="block truncate text-[11px] text-slate-400">{page.folder || 'root'} · v{page.versions?.length || 0} history</span>
+                              <span className="block truncate text-[11px] text-slate-400">
+                                {page.folder || 'root'} · v{page.versions?.length || 0} history
+                              </span>
                             </span>
-                          </span>
-                          <Pill tone={page.attachments?.length ? 'ok' : 'neutral'}>{page.attachments?.length || 0} files</Pill>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <Pill tone={page.attachments?.length ? 'ok' : 'neutral'}>{page.attachments?.length || 0} files</Pill>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPage({ page, workspaceName: ws.name })}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Eye size={12} /> Xem
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -114,6 +136,31 @@ export function WorkspaceModule() {
           </div>
         </div>
       )}
+
+      <Modal
+        open={Boolean(selectedPage)}
+        onClose={() => setSelectedPage(null)}
+        title={selectedPage?.page.title || 'Wiki page'}
+        eyebrow={selectedPage?.workspaceName || 'WIKI'}
+        wide
+      >
+        {selectedPage ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone="ok">{selectedPage.page.folder || 'root'}</Pill>
+              {(selectedPage.page.tags || []).map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700"
+                >
+                  #{tag}
+                </span>
+              ))}
+            </div>
+            <MarkdownView text={selectedPage.page.markdown || ''} />
+          </div>
+        ) : null}
+      </Modal>
     </section>
   );
 }
