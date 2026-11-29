@@ -61,7 +61,7 @@ export function Modal({
         aria-label={title}
         className={cn(
           'relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-transparent bg-white shadow-2xl dark:border-[#1f2c40] dark:bg-[#101a2a]',
-          studio ? 'max-w-[1400px]' : wide ? 'max-w-3xl' : 'max-w-xl',
+          studio ? 'max-w-[1400px]' : wide ? 'max-w-5xl' : 'max-w-xl',
         )}
       >
         <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4 dark:border-[#1f2c40]">
