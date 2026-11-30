@@ -63,6 +63,7 @@ import {
   FIELD_TYPES,
   NAV_WIDGETS,
   TEXT_WIDGETS,
+  buildWorkspacePageHref,
   canAddWidget,
   catalogActionTypes,
   catalogMutation,
@@ -265,6 +266,76 @@ function Issues({
   );
 }
 
+function NavTargetField({
+  index,
+  value,
+  plugins,
+  sections,
+  product,
+  draftSlug,
+  onChange,
+}: {
+  index: number;
+  value: string;
+  plugins: WorkspacePlugin[];
+  sections: string[];
+  product: WorkspaceProduct;
+  draftSlug: string;
+  onChange: (next: string) => void;
+}) {
+  const href = buildWorkspacePageHref(product, value, draftSlug || undefined);
+  const options = useMemo(() => {
+    const items: { value: string; label: string }[] = [];
+    for (const plugin of plugins) {
+      if (plugin.slug) items.push({ value: `page:${plugin.slug}`, label: `Page: ${plugin.slug}` });
+    }
+    for (const section of sections) {
+      items.push({ value: `section:${section}`, label: `Section: ${section}` });
+    }
+    for (const module of CAPABILITY_MODULES) {
+      items.push({ value: `module:${module}`, label: `Module: ${module}` });
+    }
+    return items;
+  }, [plugins, sections]);
+  return (
+    <div className="space-y-1.5">
+      <input
+        aria-label={`Link ${index + 1} destination`}
+        className={inputClassName}
+        value={value}
+        placeholder="section:tasks or page:my-page"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <select
+        aria-label={`Insert target for link ${index + 1}`}
+        className={selectClassName}
+        value=""
+        onChange={(event) => {
+          if (event.target.value) onChange(event.target.value);
+        }}
+      >
+        <option value="">Insert target…</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {value ? (
+        href ? (
+          <p className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            {href}
+          </p>
+        ) : (
+          <p role="alert" className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            Unknown target — check the page slug, section id or module name.
+          </p>
+        )
+      ) : null}
+    </div>
+  );
+}
+
 function WidgetEditor({
   widget,
   widgets,
@@ -277,6 +348,9 @@ function WidgetEditor({
   actions,
   orgReadiness,
   unavailableActions,
+  plugins,
+  product,
+  draftSlug,
   onChange,
 }: {
   widget: WorkspaceWidget;
@@ -291,6 +365,9 @@ function WidgetEditor({
   orgReadiness?: WorkspaceOrgReadiness;
   /** Catalog-declared capability actions this deployment cannot execute. */
   unavailableActions: WorkspaceFormAction[];
+  plugins: WorkspacePlugin[];
+  product: WorkspaceProduct;
+  draftSlug: string;
   onChange: (patch: Partial<WorkspaceWidget>) => void;
 }) {
   const [columnsText, setColumnsText] = useState(
@@ -302,6 +379,17 @@ function WidgetEditor({
   }, [widget.id]);
 
   const issues = validateWidget(widget, index);
+  const draftSections = useMemo(
+    () =>
+      [
+        ...new Set(
+          widgets
+            .map((item) => item.section)
+            .filter((value): value is string => Boolean(value)),
+        ),
+      ],
+    [widgets],
+  );
   const boundArtifact = widget.workflowArtifactId
     ? artifacts.find((artifact) => artifact.id === widget.workflowArtifactId)
     : undefined;
@@ -533,7 +621,15 @@ function WidgetEditor({
                         widget.type,
                       ),
           ).map((event) => (
-            <Field key={event} label={event}>
+            <Field
+              key={event}
+              label={event}
+              help={
+                event === "onRowClick"
+                  ? "Row click opens the shareable details dialog (`?record=&resource=&widget=`) — no extra wiring needed; assign an inspect action only to override."
+                  : undefined
+              }
+            >
               <select
                 aria-label={`Widget ${event}`}
                 className={selectClassName}
@@ -691,17 +787,17 @@ function WidgetEditor({
                   })
                 }
               />
-              <input
-                aria-label={`Link ${index + 1} destination`}
-                className={inputClassName}
+              <NavTargetField
+                index={index}
                 value={link.target}
-                placeholder="section:tasks or page:my-page"
-                onChange={(event) =>
+                plugins={plugins}
+                sections={draftSections}
+                product={product}
+                draftSlug={draftSlug}
+                onChange={(next) =>
                   onChange({
                     links: widget.links?.map((item, i) =>
-                      i === index
-                        ? { ...item, target: event.target.value }
-                        : item,
+                      i === index ? { ...item, target: next } : item,
                     ),
                   })
                 }
@@ -973,7 +1069,7 @@ function WidgetEditor({
           )}
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Declared fields
               </p>
               <SmallButton
@@ -999,7 +1095,7 @@ function WidgetEditor({
               {(widget.fields ?? []).map((field, fieldIndex) => (
                 <div
                   key={fieldIndex}
-                  className="grid gap-2 rounded-xl border border-slate-200 p-2 dark:border-[#26354d] sm:grid-cols-[1fr_1fr_110px_70px_auto]"
+                  className="grid gap-2 rounded-xl border border-slate-200 p-2 dark:border-[#26354d] lg:grid-cols-[1fr_1fr_110px_70px_auto]"
                 >
                   <input
                     className={`${inputClassName} py-1.5 text-xs`}
@@ -1028,7 +1124,7 @@ function WidgetEditor({
                         ...(event.target.value !== "json" ? { editor: undefined } : {}),
                         ...(event.target.value !== "file" ? { uploadAction: undefined, accept: undefined, maxBytes: undefined } : { defaultValue: undefined }),
                         ...(event.target.value !== "select"
-                          ? { options: undefined, optionsResource: undefined }
+                          ? { options: undefined, optionsResource: undefined, optionRole: undefined, optionStatus: undefined }
                           : {}),
                       })
                     }
@@ -1094,7 +1190,7 @@ function WidgetEditor({
                       <Trash2 size={13} />
                     </SmallButton>
                   </div>
-                  <div className="space-y-2 sm:col-span-5">
+                  <div className="space-y-2 lg:col-span-5">
                     <label className="block text-xs text-dx-muted">Selected record field<input aria-label={`Selected record field for ${field.label}`} className={inputClassName + " mt-1"} placeholder={field.name} value={field.selectionPath || ""} onChange={e => updateField(fieldIndex, { selectionPath: e.target.value || undefined })} /></label>
                     {field.type === "json" && <label className="block text-xs text-dx-muted">Editor
                       <select aria-label={`Editor for ${field.label}`} className={selectClassName + " mt-1"} value={field.editor || "json"} onChange={e => updateField(fieldIndex, { editor: e.target.value as WorkspaceField["editor"] })}>
@@ -1135,12 +1231,28 @@ function WidgetEditor({
                           }
                         >
                           <option value="">Static options only</option>
-                          {resources
-                            .filter((resource) => resource.startsWith("common"))
-                            .map((resource) => (
-                              <option key={resource}>{resource}</option>
-                            ))}
+                          {resources.map((resource) => (
+                            <option key={resource}>{resource}</option>
+                          ))}
                         </select>
+                        {field.optionsResource && (
+                          <div className="grid gap-2 lg:grid-cols-2">
+                            <input
+                              aria-label={`Allowed roles for ${field.label}`}
+                              className={inputClassName}
+                              placeholder="Role filter: operator,technician"
+                              value={field.optionRole || ""}
+                              onChange={(e) => updateField(fieldIndex, { optionRole: e.target.value || undefined })}
+                            />
+                            <input
+                              aria-label={`Allowed status for ${field.label}`}
+                              className={inputClassName}
+                              placeholder="Status filter: active"
+                              value={field.optionStatus || ""}
+                              onChange={(e) => updateField(fieldIndex, { optionStatus: e.target.value || undefined })}
+                            />
+                          </div>
+                        )}
                         {field.optionsResource && (
                           <select
                             aria-label={`Reference query for ${field.label}`}
@@ -1493,6 +1605,7 @@ export function BuilderPanel({
 
   const duplicateCurrent = async () => {
     if (!draft?.id || busy) return;
+    if (isDirty && !window.confirm("Discard unsaved changes and duplicate the saved draft?")) return;
     setBusy("duplicate");
     setError(null);
     try {
@@ -1616,6 +1729,8 @@ export function BuilderPanel({
 
   const restoreRevision = async (version: number) => {
     if (!draft?.id || restoringVersion !== null) return;
+    if (!window.confirm(`Restore revision v${version} as a new draft?`)) return;
+    if (isDirty && !window.confirm("Discard unsaved changes before restoring this revision?")) return;
     setRestoringVersion(version);
     setRevisionsError(null);
     try {
@@ -1863,104 +1978,120 @@ export function BuilderPanel({
   }, [roles, draft]);
 
   const artifactOptions = artifactsQuery.data ?? [];
+  const libraryResults = plugins.filter((plugin) =>
+    (plugin.name + " " + plugin.slug)
+      .toLowerCase()
+      .includes(librarySearch.toLowerCase()),
+  );
   const pluginToolbar = (
-    <div className="flex flex-wrap items-center gap-2 border-t border-dx-line px-3 py-2">
-      <span className="text-xs font-semibold text-dx-muted">Plugin</span>
-      <select
-        aria-label="Choose page"
-        className="min-w-32 max-w-64 rounded-lg border border-dx-line bg-dx-subtle px-3 py-2 text-xs font-medium"
-        value={draft?.id || ""}
-        onChange={(event) => {
-          const plugin = plugins.find((item) => item.id === event.target.value);
-          if (plugin) selectPlugin(plugin);
-        }}
-      >
-        {!draft?.id ? (
-          <option value="">
-            {draft ? `${draft.name} · unsaved` : "Select a page"}
-          </option>
-        ) : null}
-        {plugins.map((plugin) => (
-          <option key={plugin.id} value={plugin.id}>
-            {plugin.name}
-          </option>
-        ))}
-      </select>
-      <Button variant="ghost" onClick={() => setLibraryOpen(true)}>
-        Plugin library
-      </Button>
-      <span className="mr-auto hidden text-xs text-dx-muted 2xl:block">
-        {loading ? "Syncing…" : `${plugins.length} saved pages`}
-      </span>
-      {draft && (
-        <>
+    <div
+      role="toolbar"
+      aria-label="Studio toolbar"
+      className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-dx-line px-3 py-2"
+    >
+      <div role="group" aria-label="Draft" className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-dx-muted">Plugin</span>
+        <select
+          aria-label="Choose page"
+          className="min-w-32 max-w-64 rounded-lg border border-dx-line bg-dx-subtle px-3 py-2 text-xs font-medium"
+          value={draft?.id || ""}
+          onChange={(event) => {
+            const plugin = plugins.find((item) => item.id === event.target.value);
+            if (plugin) selectPlugin(plugin);
+          }}
+        >
+          {!draft?.id ? (
+            <option value="">
+              {draft ? `${draft.name} · unsaved` : "Select a page"}
+            </option>
+          ) : null}
+          {plugins.map((plugin) => (
+            <option key={plugin.id} value={plugin.id}>
+              {plugin.name}
+            </option>
+          ))}
+        </select>
+        <Button variant="ghost" onClick={() => setLibraryOpen(true)}>
+          Plugin library
+        </Button>
+        <Button
+          variant="primary"
+          onClick={() => {
+            if (
+              !isDirty ||
+              window.confirm("Discard unsaved changes to this draft?")
+            )
+              setNewOpen(true);
+          }}
+          disabled={Boolean(busy)}
+        >
+          <Plus size={14} /> New plugin
+        </Button>
+        {draft ? (
           <Button variant="ghost" onClick={() => setSettingsOpen(true)}>
             Page settings
           </Button>
-          {draft.id ? (
-            <Button
-              variant="ghost"
-              onClick={() => void openRevisions()}
-              disabled={Boolean(busy)}
-              aria-label="Revision history"
-            >
-              <History size={14} /> Revisions
-            </Button>
-          ) : null}
-          {draft.id ? (
-            <Button
-              variant="ghost"
-              onClick={() => void duplicateCurrent()}
-              disabled={Boolean(busy)}
-              title="Save a copy of this page as a new draft"
-            >
-              <Copy size={14} /> Duplicate
-            </Button>
-          ) : null}
-          {draft.id ? (
-            <Button
-              variant="warn"
-              onClick={() => void deleteCurrent()}
-              disabled={Boolean(busy) || draft.installed}
-              title={
-                draft.installed
-                  ? "Uninstall this page for your organization before deleting it."
-                  : "Delete this page and its history permanently"
-              }
-            >
-              <Trash2 size={14} /> Delete
-            </Button>
-          ) : null}
-        </>
-      )}
-      <Button
-        variant="ghost"
-        onClick={() => void onChanged()}
-        disabled={Boolean(busy)}
-        aria-label="Refresh pages"
-      >
-        <RefreshCw size={14} />
-      </Button>
-      <Button
-        variant="ghost"
-        onClick={() => fileInput.current?.click()}
-        disabled={Boolean(busy)}
-      >
-        <Upload size={14} /> Import bundles
-      </Button>
-      <Button
-        variant="primary"
-        onClick={() => {
-          if (
-            !isDirty ||
-            window.confirm("Discard unsaved changes to this draft?")
-          )
-            setNewOpen(true);
-        }}
-        disabled={Boolean(busy)}
-      >
-        <Plus size={14} /> New plugin
-      </Button>
+        ) : null}
+        <span className="mr-auto hidden text-xs tabular-nums text-dx-muted 2xl:block">
+          {loading ? "Syncing…" : `${plugins.length} saved pages`}
+        </span>
+      </div>
+      <span aria-hidden="true" className="hidden h-5 border-l border-dx-line sm:block" />
+      <div role="group" aria-label="Edit" className="flex flex-wrap items-center gap-2">
+        {draft && (
+          <>
+            {draft.id ? (
+              <Button
+                variant="ghost"
+                onClick={() => void openRevisions()}
+                disabled={Boolean(busy)}
+                aria-label="Revision history"
+              >
+                <History size={14} /> Revisions
+              </Button>
+            ) : null}
+            {draft.id ? (
+              <Button
+                variant="ghost"
+                onClick={() => void duplicateCurrent()}
+                disabled={Boolean(busy)}
+                title="Save a copy of this page as a new draft"
+              >
+                <Copy size={14} /> Duplicate
+              </Button>
+            ) : null}
+            {draft.id ? (
+              <Button
+                variant="warn"
+                onClick={() => void deleteCurrent()}
+                disabled={Boolean(busy) || draft.installed}
+                title={
+                  draft.installed
+                    ? "Uninstall this page for your organization before deleting it."
+                    : "Delete this page and its history permanently"
+                }
+              >
+                <Trash2 size={14} /> Delete
+              </Button>
+            ) : null}
+          </>
+        )}
+        <Button
+          variant="ghost"
+          onClick={() => void onChanged()}
+          disabled={Boolean(busy)}
+          aria-label="Refresh pages"
+        >
+          <RefreshCw size={14} />
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => fileInput.current?.click()}
+          disabled={Boolean(busy)}
+        >
+          <Upload size={14} /> Import bundles
+        </Button>
+      </div>
     </div>
   );
 
@@ -1988,13 +2119,7 @@ export function BuilderPanel({
             onChange={(e) => setLibrarySearch(e.target.value)}
           />
           <div className="grid max-h-80 gap-3 overflow-auto sm:grid-cols-2 xl:grid-cols-3">
-            {plugins
-              .filter((plugin) =>
-                (plugin.name + " " + plugin.slug)
-                  .toLowerCase()
-                  .includes(librarySearch.toLowerCase()),
-              )
-              .map((plugin) => (
+            {libraryResults.map((plugin) => (
                 <button
                   key={plugin.id}
                   type="button"
@@ -2008,7 +2133,7 @@ export function BuilderPanel({
                   <span className="mt-1 block font-mono text-[10px] text-dx-muted">
                     {plugin.slug}
                   </span>
-                  <span className="mt-3 block text-xs text-dx-muted">
+                  <span className="mt-3 block text-xs tabular-nums text-dx-muted">
                     {plugin.installed ? "Installed · " : ""}
                     {plugin.status} · v{plugin.version} ·{" "}
                     {plugin.widgets.length} components
@@ -2042,6 +2167,37 @@ export function BuilderPanel({
                 </button>
               ))}
           </div>
+          {libraryResults.length === 0 ? (
+            <div className="mt-3 rounded-xl border border-dashed border-dx-line p-6 text-center">
+              <p className="text-sm font-semibold text-dx-fg">
+                {plugins.length === 0 ? "No pages yet" : "No pages match"}
+              </p>
+              <p className="mt-1 text-xs text-dx-muted">
+                {plugins.length === 0
+                  ? "Create your first page to start designing."
+                  : "Try a different search or start a new page."}
+              </p>
+              {plugins.length === 0 ? (
+                <Button
+                  className="mt-3"
+                  variant="primary"
+                  onClick={() => {
+                    setLibraryOpen(false);
+                    setNewOpen(true);
+                  }}
+                >
+                  <Plus size={14} /> New plugin
+                </Button>
+              ) : (
+                <Button
+                  className="mt-3"
+                  onClick={() => setLibrarySearch("")}
+                >
+                  Clear search
+                </Button>
+              )}
+            </div>
+          ) : null}
         </div>
       </Modal>
       {header ? createPortal(pluginToolbar, header) : pluginToolbar}
@@ -2080,7 +2236,11 @@ export function BuilderPanel({
           <div className="space-y-4">
             {header &&
               createPortal(
-                <div className="flex flex-wrap items-center gap-3 border-t border-dx-line px-3 py-2">
+                <div
+                  role="group"
+                  aria-label="Ship: preview, save, publish and bundle"
+                  className="flex flex-wrap items-center gap-2 border-t border-dx-line px-3 py-2"
+                >
                   <div className="mr-auto min-w-32">
                     <h2 className="text-sm font-semibold text-dx-fg">
                       {draft.name || "Untitled page"}
@@ -2094,7 +2254,7 @@ export function BuilderPanel({
                       · {draft.status}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div role="group" aria-label="Preview" className="flex flex-wrap gap-2">
                     <>
                       <Button
                         variant="ghost"
@@ -2102,6 +2262,11 @@ export function BuilderPanel({
                       >
                         <Wand2 size={14} /> {preview ? "Edit" : "Preview"}
                       </Button>
+                    </>
+                  </div>
+                  <span aria-hidden="true" className="hidden h-5 border-l border-dx-line sm:block" />
+                  <div role="group" aria-label="Save" className="flex flex-wrap gap-2">
+                    <>
                       <Button
                         variant="primary"
                         onClick={() => void save()}
@@ -2112,6 +2277,11 @@ export function BuilderPanel({
                         <Save size={14} />{" "}
                         {busy === "save" ? "Saving…" : "Save draft"}
                       </Button>
+                    </>
+                  </div>
+                  <span aria-hidden="true" className="hidden h-5 border-l border-dx-line sm:block" />
+                  <div role="group" aria-label="Publish and bundle" className="flex flex-wrap gap-2">
+                    <>
                       <Button
                         variant="ok"
                         onClick={() => void publish()}
@@ -2229,7 +2399,7 @@ export function BuilderPanel({
                 </div>
               </div>
               <div className="border-t border-slate-100 px-5 py-3 dark:border-[#1f2c40]">
-                <p className="mb-2 text-sm font-medium text-slate-700 dark:text-slate-200">
+                <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Audience roles
                 </p>
                 {roleOptions.length === 0 ? (
@@ -2279,7 +2449,7 @@ export function BuilderPanel({
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-12 gap-4 rounded-2xl border border-dx-line bg-dx-surface p-6">
+                <div className="grid grid-cols-12 gap-4 rounded-2xl border border-dx-line bg-dx-surface p-4 sm:p-5">
                   {draft.widgets
                     .filter((widget) => widget.type !== "action")
                     .map((widget) => (
@@ -2371,6 +2541,9 @@ export function BuilderPanel({
                         product,
                         selectedWidget.resource || "",
                       )}
+                      plugins={plugins}
+                      product={product}
+                      draftSlug={draft.slug}
                       onChange={(patch) =>
                         patchWidget(selectedWidget.id, patch)
                       }
@@ -2595,7 +2768,7 @@ export function BuilderPanel({
             </ul>
           ) : null}
           {bulkResult ? (
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+            <p className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">
               {bulkResult.summary.imported} of {bulkResult.summary.total}{" "}
               imported as drafts · {bulkResult.summary.failed} failed
             </p>
@@ -2677,9 +2850,19 @@ export function BuilderPanel({
           </p>
           <ModalError message={revisionsError} />
           {revisions.length === 0 && !revisionsError ? (
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              No revisions yet. Save or publish the draft to create history.
-            </p>
+            <div className="rounded-xl border border-dashed border-dx-line p-4 text-center">
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                No revisions yet. Save or publish the draft to create history.
+              </p>
+              <Button
+                className="mt-3"
+                variant="primary"
+                onClick={() => void save()}
+                disabled={Boolean(busy)}
+              >
+                <Save size={14} /> Save draft now
+              </Button>
+            </div>
           ) : (
             <ul className="divide-y divide-slate-100 dark:divide-[#1f2c40]">
               {revisions.map((revision) => (
@@ -2687,7 +2870,7 @@ export function BuilderPanel({
                   key={revision.version}
                   className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5"
                 >
-                  <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     v{revision.version}
                   </span>
                   <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-600 dark:bg-[#1a2740] dark:text-slate-300">

@@ -68,6 +68,14 @@ export function DocsPage() {
         </div>
 
         <div className="grid gap-10 lg:grid-cols-[220px_1fr]">
+          <details className="rounded-xl border border-dx-line bg-dx-surface p-4 lg:hidden">
+            <summary className="cursor-pointer text-sm font-semibold text-dx-fg">On this page</summary>
+            <nav aria-label="On this page" className="mt-2 space-y-1 text-sm">
+              {TOC.map((item) => (
+                <a key={item.id} href={`#${item.id}`} className="block rounded-lg px-2 py-1.5 text-dx-muted hover:bg-dx-surface hover:text-dx-fg">{item.label}</a>
+              ))}
+            </nav>
+          </details>
           <aside className="hidden lg:block">
             <div className="sticky top-24">
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-dx-muted">On this page</p>

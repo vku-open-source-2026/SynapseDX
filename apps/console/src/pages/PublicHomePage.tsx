@@ -23,9 +23,9 @@ export function PublicHomePage() {
   const session = useAuthStore((state) => state.session);
   const context = useAuthStore((state) => state.context);
   const landing = session ? landingPath(context) : null;
-  const { data: datasets, isLoading } = useQuery({
+  const { data: datasets, isLoading, isError, refetch } = useQuery({
     queryKey: ['public-datasets'],
-    queryFn: () => api.get<DatasetDto[]>('/v1/capabilities/datasets?limit=6').catch(() => [] as DatasetDto[]),
+    queryFn: () => api.get<DatasetDto[]>('/v1/capabilities/datasets?limit=6'),
     retry: false,
   });
   const publicDatasets = (datasets ?? []).filter((dataset) => dataset.public && dataset.status === 'published');
@@ -43,9 +43,9 @@ export function PublicHomePage() {
               <Link to={landing ?? '/login'} className={PRIMARY_BTN}>
                 {landing ? m.nav.openConsole : h.cta} <ArrowRight size={18} aria-hidden="true" />
               </Link>
-              <a href="#public-catalog" className={SECONDARY_BTN}>
-                {h.explore}
-              </a>
+              <Link to="/datasets" className={SECONDARY_BTN}>
+                {h.explore} <ArrowRight size={16} aria-hidden="true" />
+              </Link>
             </div>
             <dl className="mt-10 grid max-w-md grid-cols-3 divide-x divide-dx-line border-y border-dx-line">
               {h.stats.map((stat) => (
@@ -76,6 +76,13 @@ export function PublicHomePage() {
                     <div className="mt-2 h-3 w-1/2 animate-pulse rounded bg-dx-subtle" />
                   </li>
                 ))
+              ) : isError ? (
+                <li className="px-5 py-10 text-center text-sm text-dx-muted">
+                  <p role="alert">{h.catalogEmpty}</p>
+                  <button type="button" className="mt-2 font-semibold text-dx-accent underline" onClick={() => void refetch()}>
+                    Retry
+                  </button>
+                </li>
               ) : publicDatasets.length === 0 ? (
                 <li className="px-5 py-10 text-center text-sm text-dx-muted">{h.catalogEmpty}</li>
               ) : (
@@ -98,14 +105,17 @@ export function PublicHomePage() {
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" /> {h.catalogFoot}
               </span>
-              <a
-                className="inline-flex items-center gap-1 font-semibold text-dx-accent hover:underline"
-                href={REPO}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {h.howItWorks} <ArrowUpRight size={13} aria-hidden="true" />
-              </a>
+              <div className="flex items-center gap-3">
+                <Link to="/datasets" className="font-semibold text-dx-accent hover:underline">View all datasets</Link>
+                <a
+                  className="inline-flex items-center gap-1 font-semibold text-dx-accent hover:underline"
+                  href={REPO}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {h.howItWorks} <ArrowUpRight size={13} aria-hidden="true" />
+                </a>
+              </div>
             </div>
           </div>
         </section>

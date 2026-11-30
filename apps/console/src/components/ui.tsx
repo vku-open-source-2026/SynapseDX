@@ -223,9 +223,37 @@ export function ConfirmDialog({
 
 /** Simple disclosure-style action menu for table rows. */
 export function ActionMenu({ children }: { children: React.ReactNode }) {
+  const ref = React.useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        ref.current.removeAttribute('open');
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        ref.current?.removeAttribute('open');
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open ]);
   return (
-    <details className="relative inline-block">
+    <details
+      ref={ref}
+      className="relative inline-block"
+      onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}
+    >
       <summary
+        aria-expanded={open}
         className="cursor-pointer list-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-200 dark:hover:bg-[#1a2840] [&::-webkit-details-marker]:hidden"
       >
         Actions

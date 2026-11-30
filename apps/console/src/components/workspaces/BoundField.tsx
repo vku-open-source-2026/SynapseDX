@@ -2,13 +2,140 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { FileField } from "./FileField";
 import { StructuredJsonField } from "./StructuredJsonField";
+import { MarkdownView } from "./CollectionViews";
 import { useQuery } from "@tanstack/react-query";
-import { useContext } from "react";
+import { useContext, useRef } from "react";
+import {
+  Bold,
+  Code,
+  Heading1,
+  Heading2,
+  Heading3,
+  Image as ImageIcon,
+  Italic,
+  Link as LinkIcon,
+  List,
+  ListOrdered,
+  Quote,
+  Table as TableIcon,
+  Workflow as WorkflowIcon,
+} from "lucide-react";
 import { WorkspaceActions } from "./WorkspaceActions";
 import type { ReferenceOptions } from "../../lib/workspacesApi";
 import { formatEnumLabel } from "../../lib/lcdpFormat";
 import { inputClassName } from "../ui";
 import type { WorkspaceField } from "../../lib/workspaces";
+
+function MarkdownPreview({ text }: { text: string }) {
+  return <MarkdownView text={text} />;
+}
+
+function MarkdownEditor({
+  id,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  return (
+    <div className="space-y-2">
+      <MarkdownToolbar textareaRef={ref} value={value} onChange={onChange} />
+      <div className="grid gap-3 lg:grid-cols-2">
+        <textarea
+          id={id}
+          aria-label="Nội dung markdown"
+          rows={16}
+          maxLength={50000}
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          spellCheck
+          ref={ref}
+          className={`${inputClassName} min-h-[320px] font-mono leading-6`}
+        />
+        <div className="rounded-xl border border-dx-line bg-dx-subtle/40 p-4">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
+            Xem trước
+          </p>
+          {value.trim() ? (
+            <MarkdownPreview text={value} />
+          ) : (
+            <p className="text-xs italic text-dx-muted">Nhập markdown bên trái để xem preview trực tiếp.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MarkdownToolbar({
+  textareaRef,
+  value,
+  onChange,
+}: {
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const apply = (before: string, after = "", placeholder = "", newLine = false) => {
+    const el = textareaRef.current;
+    if (!el) {
+      onChange(value + (newLine ? "\n" : "") + before + placeholder + after);
+      return;
+    }
+    const start = el.selectionStart ?? value.length;
+    const end = el.selectionEnd ?? value.length;
+    const sel = value.slice(start, end) || placeholder;
+    const insert = before + sel + after;
+    const prefix = newLine && start > 0 && !value.slice(0, start).endsWith("\n\n") ? "\n\n" : newLine && start > 0 && !value.slice(0, start).endsWith("\n") ? "\n" : "";
+    const next = value.slice(0, start) + prefix + insert + value.slice(end);
+    onChange(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + prefix.length + before.length + sel.length + after.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+  const linePrefix = (prefix: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      onChange(value + "\n" + prefix + " ");
+      return;
+    }
+    const start = el.selectionStart ?? 0;
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+    const next = value.slice(0, lineStart) + prefix + " " + value.slice(lineStart);
+    onChange(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + prefix.length + 1, start + prefix.length + 1);
+    });
+  };
+  const btn =
+    "inline-flex items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle";
+  return (
+    <div className="flex flex-wrap gap-1.5 rounded-lg border border-dx-line bg-dx-subtle/50 p-2">
+      <button type="button" className={btn} title="Tiêu đề 1 (# )" onClick={() => linePrefix("#")}><Heading1 size={13} /> H1</button>
+      <button type="button" className={btn} title="Tiêu đề 2 (## )" onClick={() => linePrefix("##")}><Heading2 size={13} /> H2</button>
+      <button type="button" className={btn} title="Tiêu đề 3 (### )" onClick={() => linePrefix("###")}><Heading3 size={13} /> H3</button>
+      <button type="button" className={btn} title="In đậm (**text**)" onClick={() => apply("**", "**", "in đậm")}><Bold size={13} /> Đậm</button>
+      <button type="button" className={btn} title="In nghiêng (*text*)" onClick={() => apply("*", "*", "nghiêng")}><Italic size={13} /> Nghiêng</button>
+      <button type="button" className={btn} title="Danh sách (- )" onClick={() => linePrefix("-")}><List size={13} /> List</button>
+      <button type="button" className={btn} title="Danh sách số (1. )" onClick={() => linePrefix("1.")}><ListOrdered size={13} /> 1.</button>
+      <button type="button" className={btn} title="Trích dẫn (> )" onClick={() => linePrefix(">")}><Quote size={13} /> Quote</button>
+      <button type="button" className={btn} title="Code (`code`)" onClick={() => apply("`", "`", "code")}><Code size={13} /> Code</button>
+      <button type="button" className={btn} title="Liên kết [text](url)" onClick={() => apply("[", "](https://)", "mô tả")}><LinkIcon size={13} /> Link</button>
+      <button type="button" className={btn} title="Ảnh ![mô tả](url)" onClick={() => apply("![", "](https://)", "mô tả ảnh")}><ImageIcon size={13} /> Ảnh</button>
+      <button type="button" className={btn} title="Chèn bảng" onClick={() => apply("\n| Cột 1 | Cột 2 |\n| --- | --- |\n| ", " |  |\n", "Nội dung", true)}><TableIcon size={13} /> Bảng</button>
+      <button type="button" className={btn} title="Chèn sơ đồ workflow (cú pháp riêng, render thành diagram)" onClick={() => apply('\n```workflow\ntitle: Quy trình xử lý\nsteps:\n  - label: Bắt đầu\n  - label: Xử lý\n```\n', "", "", true)}><WorkflowIcon size={13} /> Workflow</button>
+    </div>
+  );
+}
 export function BoundField({
   field,
   id,
@@ -36,6 +163,7 @@ export function BoundField({
     name: field.name,
     "aria-label": field.label,
     required: field.required,
+    disabled: field.readOnly,
     className: inputClassName,
   };
   if (field.type === "file") return <FileField field={field} id={id} value={value} onChange={onChange} enabled={!!installedId && !!actions} />;
@@ -83,17 +211,23 @@ export function BoundField({
         onChange={(event) => onChange(String(event.target.checked))}
       />
     );
-  if (["textarea", "json", "markdown"].includes(field.type))
+  if (["textarea", "json", "markdown"].includes(field.type)) {
+    if (field.type === "markdown") {
+      return (
+        <MarkdownEditor id={id} value={value} onChange={onChange} disabled={false} />
+      );
+    }
     return (
       <textarea
         {...common}
-        rows={field.type === "markdown" ? 9 : 4}
+        rows={4}
         maxLength={50000}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         spellCheck={field.type !== "json"}
       />
     );
+  }
   return (
     <input
       {...common}

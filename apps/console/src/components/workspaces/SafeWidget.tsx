@@ -33,21 +33,28 @@ import {
   Info,
   Gauge,
 } from "lucide-react";
-import { Button, Card, EmptyState, Skeleton } from "../ui";
+import { Button, Card, Skeleton } from "../ui";
 import { formatNumber } from "../../lib/format";
 import {
+  buildWorkspacePageHref,
   formDisabledReason,
   isFormWritable,
   safeCellText,
   type RuntimeWidget,
   type WidgetData,
-  type WorkspaceFormAction,
 } from "../../lib/workspaces";
 import { WorkspaceModules, WorkspaceNavigation } from "./WorkspaceNavigation";
+import {
+  WorkspaceIcon,
+  useWorkspaceIconPreference,
+  useWorkspaceIconUserKey,
+} from "./WorkspaceIcon";
+import { defaultWorkspaceIcon } from "../../lib/workspaceIcons";
 import { MapWidget } from "./MapWidget";
 import { RecordTable } from "./RecordTable";
 import { RecordSelection } from "./RecordSelection";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { useI18n, fill } from "../../lib/i18n-context";
 import { cn } from "../../lib/utils";
 
 export interface SafeWidgetProps {
@@ -62,6 +69,7 @@ export interface SafeWidgetProps {
   onFormSubmit?: (values: Record<string, unknown>) => Promise<unknown>;
   formBusy?: boolean;
   onSpatialSearch?: (bbox: string) => void;
+  onRetry?: () => void;
 }
 
 const ICONS: Partial<Record<RuntimeWidget["type"], typeof TypeIcon>> = {
@@ -78,12 +86,33 @@ const ICONS: Partial<Record<RuntimeWidget["type"], typeof TypeIcon>> = {
   progress: Gauge,
 };
 
-const ACTION_LABELS: Record<WorkspaceFormAction, string> = {
-  create: "Submit",
-  update: "Submit update",
-  delete: "Request deletion",
-  execute: "Run action",
-};
+const ACTION_LABEL_KEYS = {
+  create: "submitCreate",
+  update: "submitUpdate",
+  delete: "submitDelete",
+  execute: "submitExecute",
+} as const;
+
+function WorkspaceLinkIcon({
+  product,
+  target,
+  userKey,
+  size = 14,
+}: {
+  product: string;
+  target: string;
+  userKey: string;
+  size?: number;
+}) {
+  const fallback = defaultWorkspaceIcon(target, product);
+  const { icon } = useWorkspaceIconPreference(
+    userKey,
+    product,
+    target,
+    fallback,
+  );
+  return <WorkspaceIcon name={icon} size={size} className="shrink-0" />;
+}
 
 function WidgetShell({
   widget,
@@ -94,6 +123,7 @@ function WidgetShell({
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
+  const { m } = useI18n();
   const Icon = ICONS[widget.type] ?? TypeIcon;
   return (
     <Card
@@ -114,7 +144,7 @@ function WidgetShell({
         {widget.resource ? (
           <span
             className="h-1.5 w-1.5 rounded-full bg-indigo-400"
-            title="Connected data"
+            title={m.workspace.connectedData}
           />
         ) : null}
       </div>
@@ -149,11 +179,22 @@ function WidgetFeedback({
   );
 }
 
+function DataLoading({ title, className }: { title: string; className: string }) {
+  const { m } = useI18n();
+  return (
+    <div aria-live="polite">
+      <p role="status" className="sr-only">{fill(m.workspace.loadingLabel, { title })}</p>
+      <Skeleton className={className} />
+    </div>
+  );
+}
+
 function TextWidget({ widget }: { widget: RuntimeWidget }) {
+  const { m } = useI18n();
   if (!widget.text) {
     return (
       <p className="text-sm italic text-slate-400 dark:text-slate-500">
-        This text widget has no content yet.
+        {m.workspace.emptyTextWidget}
       </p>
     );
   }
@@ -165,6 +206,7 @@ function TextWidget({ widget }: { widget: RuntimeWidget }) {
 }
 
 function MetricWidget({
+  widget,
   data,
   loading,
   error,
@@ -176,26 +218,27 @@ function MetricWidget({
   error?: string | null;
   preview?: boolean;
 }) {
+  const { m } = useI18n();
   if (preview) {
     return (
       <div className="space-y-2">
         <p className="text-3xl font-semibold tracking-tight text-slate-300 dark:text-slate-600">
           —
         </p>
-        <WidgetFeedback message="The live count loads in /workspace after this page is published and installed." />
+        <WidgetFeedback message={m.workspace.liveCountHint} />
       </div>
     );
   }
-  if (loading) return <Skeleton className="h-14 w-32" />;
+  if (loading) return <DataLoading title={widget.title} className="h-14 w-32" />;
   if (error)
-    return <WidgetFeedback tone="bad" message={`Data unavailable: ${error}`} />;
+    return <WidgetFeedback tone="bad" message={fill(m.workspace.dataUnavailable, { error })} />;
   return (
     <div>
       <p className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums dark:text-slate-100">
         {formatNumber(data?.total ?? 0)}
       </p>
       <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        Current total
+        {m.workspace.currentTotal}
       </p>
     </div>
   );
@@ -216,6 +259,7 @@ function FormWidget({
   busy?: boolean;
   installedId?: string;
 }) {
+  const { m } = useI18n();
   const prefix = useId();
   const pageActions = useContext(WorkspaceActions);
   const { selected } = useContext(RecordSelection);
@@ -295,7 +339,11 @@ function FormWidget({
           const bound = field.selectionPath
             ? field.selectionPath.split(".").reduce<unknown>((value, key) => value && typeof value === "object" && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined, row)
             : field.name === "record_id" || (field.type !== "file" && index === 0 && /_id$/.test(field.name)) ? row.id : row[field.name];
-          const value = bound ?? field.defaultValue ?? "";
+          const transitionValue =
+            field.type === "select" && field.options?.length === 1
+              ? field.defaultValue ?? field.options[0]
+              : undefined;
+          const value = transitionValue ?? bound ?? field.defaultValue ?? "";
           return [field.name, typeof value === "object" ? JSON.stringify(value) : field.type === "date" ? String(value).slice(0, 10) : String(value)];
         }),
       ),
@@ -317,9 +365,13 @@ function FormWidget({
 
     const payload: Record<string, unknown> = {};
     for (const field of fields) {
+      // System-bound IDs (incident_id/record_id) must still submit even when
+      // rendered read-only/hidden — otherwise workflows reject missing IDs.
+      // Other readOnly fields (asset_name, location_address, ...) are display-only.
+      if (field.readOnly && field.name !== "incident_id" && field.name !== "record_id") continue;
       const raw = (values[field.name] ?? "").trim();
       if (field.required && !raw) {
-        setError(`${field.label} is required.`);
+        setError(fill(m.workspace.fieldRequired, { label: field.label }));
         return;
       }
       if (!raw) continue;
@@ -328,7 +380,7 @@ function FormWidget({
       } else if (field.type === "number") {
         const number = Number(raw);
         if (!Number.isFinite(number)) {
-          setError(`${field.label} must be a number.`);
+          setError(fill(m.workspace.fieldNumber, { label: field.label }));
           return;
         }
         payload[field.name] = number;
@@ -342,9 +394,14 @@ function FormWidget({
       const response = await onSubmit?.(payload);
       setResult(response);
       setSaved(true);
+      if (widget.action === "create" || widget.action === "execute") {
+        editedFields.current.clear();
+        setValues(Object.fromEntries(fields.map((field) => [field.name, field.defaultValue || ""])));
+        setConfirmed(false);
+      }
     } catch (failure) {
       setError(
-        (failure as Error)?.message || "The record could not be created.",
+        (failure as Error)?.message || m.workspace.createFailed,
       );
     } finally {
       setSubmitting(false);
@@ -353,16 +410,16 @@ function FormWidget({
 
   if (fields.length === 0) {
     return (
-      <WidgetFeedback message="This action is not configured. Contact your administrator." />
+      <WidgetFeedback message={m.workspace.formNotConfigured} />
     );
   }
 
   const statusMessage = preview
-    ? "Preview only. The form submits in /workspace after the page is published and installed, and only when the backend authorizes the action."
+    ? m.workspace.formPreviewOnly
     : !writable
-      ? unavailableReason || disabledReason || "This form is read-only."
+      ? unavailableReason || disabledReason || m.workspace.formReadOnlyFallback
       : disabled
-        ? "This form cannot submit in this environment."
+        ? m.workspace.formCannotSubmit
         : null;
 
   return (
@@ -384,6 +441,37 @@ function FormWidget({
             setValues((current) => ({ ...current, [field.name]: next }));
             setSaved(false);
           };
+          // Hide raw technical IDs (incident_id/record_id) when bound to the
+          // open ticket — show a friendly ticket reference instead. The raw ID
+          // stays in form state for submit, but never clutters the UI.
+          const isSystemId =
+            (field.name === "incident_id" || field.name === "record_id") &&
+            widget.action !== "create" &&
+            selected &&
+            selected.resource === widget.resource;
+          if (isSystemId) {
+            const ticketRef =
+              String(
+                (selected.row as Record<string, unknown>)["incident_number"] ??
+                  (selected.row as Record<string, unknown>)["incident_code"] ??
+                  "",
+              ).trim() ||
+              String(selected.row.title ?? selected.row.name ?? "").trim() ||
+              String(selected.row.id ?? "").slice(0, 8);
+            return (
+              <div
+                key={JSON.stringify([field.name, selected.row.id])}
+                className="rounded-xl border border-dx-line bg-dx-subtle/50 px-3.5 py-2.5"
+              >
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
+                  {m.workspace.processingTicket}
+                </p>
+                <p className="mt-1 truncate text-sm font-semibold text-dx-fg" title={String(selected.row.id)}>
+                  {ticketRef}
+                </p>
+              </div>
+            );
+          }
           return (
             <label
               key={JSON.stringify([field.name, widget.action !== "create" && selected && selected.resource === widget.resource ? selected.row.id : null])}
@@ -417,7 +505,7 @@ function FormWidget({
             checked={confirmed}
             onChange={(event) => setConfirmed(event.target.checked)}
           />
-          I confirm that this record should be deleted.
+          {m.workspace.confirmDeleteLabel}
         </label>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
@@ -430,10 +518,10 @@ function FormWidget({
         >
           <Send size={14} />{" "}
           {submitting
-            ? "Submitting…"
+            ? m.workspace.submittingLabel
             : saved
-              ? "Submit again"
-              : ACTION_LABELS[widget.action ?? "create"]}
+              ? m.workspace.submitAgain
+              : m.workspace[ACTION_LABEL_KEYS[widget.action ?? "create"]]}
         </Button>
         {saved ? (
           <span
@@ -441,8 +529,8 @@ function FormWidget({
             className="text-xs font-medium text-emerald-700 dark:text-emerald-300"
           >
             {result?.completed
-              ? "Completed successfully."
-              : "Submitted. Your request was accepted. Record changes appear once processing completes."}
+              ? m.workspace.submitSuccessSingle
+              : m.workspace.submitSuccessAccepted}
           </span>
         ) : null}
       </div>
@@ -462,16 +550,17 @@ function FormWidget({
 }
 
 function ActionResult({ result }: { result: any }) {
+  const { m } = useI18n();
   if (!result) return null;
   if (typeof result.imported === "number")
     return <div role="status" className="space-y-3 rounded-xl border border-dx-line bg-dx-subtle p-4 text-sm">
-      <p className="font-semibold">Import results</p>
-      <dl className="grid grid-cols-3 gap-4">{[["Imported", result.imported], ["Already present", result.skipped], ["Invalid rows", result.invalid]].map(([label, value]) =>
+      <p className="font-semibold">{m.workspace.importResults}</p>
+      <dl className="grid grid-cols-3 gap-4">{[[m.workspace.importedLabel, result.imported], [m.workspace.skippedLabel, result.skipped], [m.workspace.invalidLabel, result.invalid]].map(([label, value]) =>
         <div key={label}><dt className="text-xs text-dx-muted">{label}</dt><dd className="mt-1 text-xl font-semibold">{value}</dd></div>)}</dl>
-      {!!result.errors?.length && <div className="max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th className="py-2">Row</th><th>Correction needed</th></tr></thead><tbody>{result.errors.map((error: any, index: number) => <tr key={index}><td className="border-t border-dx-line py-2">{error.row}</td><td className="border-t border-dx-line py-2">{String(error.message)}</td></tr>)}</tbody></table></div>}
+      {!!result.errors?.length && <div className="max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th className="py-2">{m.workspace.importRowLabel}</th><th>{m.workspace.correctionNeeded}</th></tr></thead><tbody>{result.errors.map((error: any, index: number) => <tr key={index}><td className="border-t border-dx-line py-2">{error.row}</td><td className="border-t border-dx-line py-2">{String(error.message)}</td></tr>)}</tbody></table></div>}
     </div>;
   if (typeof result.file_id === "string" && typeof result.rowCount === "number")
-    return <div role="status" className="rounded-xl border border-dx-line bg-dx-subtle p-4 text-sm"><p className="font-semibold">{String(result.filename || "Report generated")}</p><p className="mt-1 text-dx-muted">{result.rowCount} rows · Select this report in the table to download it.</p></div>;
+    return <div role="status" className="rounded-xl border border-dx-line bg-dx-subtle p-4 text-sm"><p className="font-semibold">{String(result.filename || m.workspace.reportGenerated)}</p><p className="mt-1 text-dx-muted">{fill(m.workspace.reportSelectHint, { count: String(result.rowCount) })}</p></div>;
   if (typeof result.answer === "string")
     return (
       <div className="rounded-xl bg-dx-subtle p-5">
@@ -491,7 +580,7 @@ function ActionResult({ result }: { result: any }) {
     return (
       <div role="status" className="rounded-xl bg-dx-subtle p-4 text-sm">
         <p className="font-semibold">
-          {result.valid ? "Form data is valid" : "Check the form data"}
+          {result.valid ? m.workspace.formValidMsg : m.workspace.formInvalidMsg}
         </p>
         {result.errors?.map((error: string, index: number) => (
           <p key={index} className="mt-2 text-rose-600">
@@ -527,89 +616,12 @@ function ActionResult({ result }: { result: any }) {
           </tbody>
         </table>
         <p className="p-3 text-xs text-dx-muted">
-          {result.total ?? result.rows.length} results · up to 100 shown
+          {fill(m.workspace.resultsShown, { total: String(result.total ?? result.rows.length) })}
         </p>
       </div>
     );
   }
   return null;
-}
-
-function CollectionWidget({
-  widget,
-  data,
-  loading,
-  error,
-  preview,
-}: {
-  widget: RuntimeWidget;
-  data?: WidgetData;
-  loading?: boolean;
-  error?: string | null;
-  preview?: boolean;
-}) {
-  if (preview)
-    return (
-      <div
-        className="flex h-32 items-end gap-3 rounded-lg bg-dx-subtle p-4"
-        aria-label="Layout preview"
-      >
-        {[40, 75, 55, 90, 60].map((height, index) => (
-          <div
-            key={index}
-            className="flex-1 rounded-t-md bg-indigo-200 dark:bg-indigo-900"
-            style={{ height: `${height}%` }}
-          />
-        ))}
-        <span className="text-xs text-dx-muted">Preview</span>
-      </div>
-    );
-  if (loading) return <Skeleton className="h-32 w-full" />;
-  if (error) return <WidgetFeedback tone="bad" message={error} />;
-  const columns = widget.columns ?? [];
-  const rows = data?.rows ?? [];
-  if (!rows.length)
-    return (
-      <EmptyState
-        title="No data yet"
-        message="This resource has no records to display."
-      />
-    );
-  const numeric = rows.map((row) => Number(row[columns[1]]));
-  const max = Math.max(1, ...numeric.filter(Number.isFinite).map(Math.abs));
-  return (
-    <div className="space-y-3">
-      {rows.slice(0, 20).map((row, index) => (
-        <div key={index} className="rounded-lg bg-dx-subtle px-3 py-2">
-          <div className="flex items-center justify-between gap-3 text-xs">
-            <span className="truncate font-medium">
-              {safeCellText(row[columns[0]])}
-            </span>
-            <span className="text-dx-muted">
-              {safeCellText(row[columns[1]])}
-            </span>
-          </div>
-          {widget.type === "chart" ? (
-            <div className="mt-2 h-2 rounded-full bg-dx-line">
-              <div
-                className="h-2 rounded-full bg-indigo-500"
-                style={{
-                  width: `${Number.isFinite(numeric[index]) ? (Math.abs(numeric[index]) / max) * 100 : 0}%`,
-                }}
-              />
-            </div>
-          ) : (
-            <p className="mt-1 truncate text-xs text-dx-muted">
-              {columns
-                .slice(2)
-                .map((column) => safeCellText(row[column]))
-                .join(" · ")}
-            </p>
-          )}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function ActionButton({
@@ -638,6 +650,7 @@ function ActionButton({
 export function SafeWidget({
   installedId,
   widget,
+  product = "dx",
   data,
   dataLoading,
   dataError,
@@ -646,10 +659,13 @@ export function SafeWidget({
   onFormSubmit,
   formBusy,
   onSpatialSearch,
+  onRetry,
 }: SafeWidgetProps) {
   const pageActions = useContext(WorkspaceActions);
   const allowedPages = useContext(WorkspaceNavigation);
   const allowedModules = useContext(WorkspaceModules);
+  const iconUserKey = useWorkspaceIconUserKey();
+  const { m } = useI18n();
   // Builder preview with real data: when the admin preview lane provides a
   // payload (or a load error), data widgets render through their runtime path
   // instead of the placeholder, so a preview can never lie about the query.
@@ -673,10 +689,10 @@ export function SafeWidget({
     return (
       <WidgetShell widget={widget}>
         <p className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50 p-6 text-sm text-indigo-700">
-          Custom component · HTML / CSS / JavaScript
+          {m.workspace.codeCustomTitle}
           <br />
           <span className="text-xs">
-            Select this component and open Code Studio to edit and run it.
+            {m.workspace.codeCustomHint}
           </span>
         </p>
       </WidgetShell>
@@ -685,7 +701,7 @@ export function SafeWidget({
     return (
       <div className={cn("py-3", widget.width === "full" && "sm:col-span-2")}>
         <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-indigo-500">
-          Workspace
+          {m.workspace.workspaceEyebrow}
         </p>
         <h2 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg">
           {widget.title}
@@ -713,13 +729,17 @@ export function SafeWidget({
     );
   if (widget.type === "capability")
     return (
-      <WidgetFeedback message="Replace this legacy module with governed components in Studio." />
+      <WidgetFeedback message={m.workspace.legacyModuleHint} />
     );
   const navigation = ["navigation", "button", "tabs"].includes(widget.type);
   const activeSection =
     new URLSearchParams(window.location.search).get("section") ||
     new URLSearchParams(window.location.search).get("module") ||
     "tasks";
+  const currentPage =
+    new URLSearchParams(window.location.search).get("page") || undefined;
+  const pageHref = (target: string) =>
+    preview ? undefined : buildWorkspacePageHref(product, target, currentPage);
   return (
     <WidgetShell widget={widget}>
       {navigation ? (
@@ -730,21 +750,92 @@ export function SafeWidget({
             widget.type === "tabs" && "border-b border-dx-line pb-2",
           )}
         >
-          {links?.map((link) => (
+          {links?.map((link) => {
+            const href = pageHref(link.target);
+            if (preview || (!href && !link.actionId)) {
+              return (
+                <span
+                  key={link.target}
+                  aria-disabled="true"
+                  tabIndex={-1}
+                  title={
+                    preview
+                      ? m.workspace.previewNavDisabled
+                      : fill(m.workspace.navUnavailable, { target: link.target })
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition",
+                    "border border-dx-line bg-dx-subtle text-dx-fg opacity-60",
+                  )}
+                >
+                  <WorkspaceLinkIcon
+                    product={product}
+                    target={link.target}
+                    userKey={iconUserKey}
+                  />
+                  {link.label}
+                </span>
+              );
+            }
+            if (!href && link.actionId) {
+              return (
+                <button
+                  key={link.target}
+                  type="button"
+                  onClick={() => {
+                    void pageActions?.run(link.actionId!).catch(() => {});
+                  }}
+                  title={fill(m.workspace.runLabel, { label: link.label })}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition",
+                    widget.type === "button"
+                      ? "bg-indigo-600 text-white hover:bg-indigo-500"
+                      : "border border-dx-line bg-dx-subtle text-dx-fg hover:border-indigo-400",
+                  )}
+                >
+                  <WorkspaceLinkIcon
+                    product={product}
+                    target={link.target}
+                    userKey={iconUserKey}
+                  />
+                  {link.label}
+                </button>
+              );
+            }
+            return (
             <a
               key={link.target}
-              href={preview || !link.actionId ? undefined : "#"}
+              href={href as string}
+              title={fill(m.workspace.openPageHint, { label: link.label })}
               onClick={(e) => {
-                e.preventDefault();
-                if (!preview && link.actionId)
-                  void pageActions?.run(link.actionId).catch(() => {});
+                // Allow Ctrl/Cmd+click, middle-click and long-press context
+                // menu so every LCDP page link is a real copyable URL.
+                if (
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  e.shiftKey ||
+                  e.altKey ||
+                  e.button !== 0
+                ) {
+                  return;
+                }
+                if (link.actionId && pageActions) {
+                  e.preventDefault();
+                  void pageActions.run(link.actionId).catch(() => {
+                    // If the governed action is unavailable (e.g. role
+                    // filtered), fall back to the plain shareable page URL.
+                    if (href) window.location.assign(href);
+                  });
+                  return;
+                }
+                // No governed action: LCDP page links still navigate as plain
+                // shareable URLs so Studio pages work without extra wiring.
               }}
-              aria-disabled={preview || !link.actionId}
               aria-current={
                 link.target === `section:${activeSection}` ? "page" : undefined
               }
               className={cn(
-                "rounded-lg px-4 py-2 text-sm font-medium transition",
+                "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition",
                 link.target === `section:${activeSection}` &&
                   "ring-2 ring-teal-500 text-teal-700 dark:text-teal-300",
                 widget.type === "button"
@@ -752,9 +843,15 @@ export function SafeWidget({
                   : "border border-dx-line bg-dx-subtle text-dx-fg hover:border-indigo-400",
               )}
             >
+              <WorkspaceLinkIcon
+                product={product}
+                target={link.target}
+                userKey={iconUserKey}
+              />
               {link.label}
             </a>
-          ))}
+            );
+          })}
         </nav>
       ) : null}
       {widget.type === "alert" ? (
@@ -782,13 +879,13 @@ export function SafeWidget({
         dataError ? (
           <WidgetFeedback tone="bad" message={dataError} />
         ) : dataLoading ? (
-          <Skeleton className="h-64 w-full" />
+          <DataLoading title={widget.title} className="h-64 w-full" />
         ) : (
           <ChartWidget widget={widget} data={data} preview={preview && !livePreview} />
         )
       ) : null}
       {widget.type === "list" ? (
-        <CollectionWidget
+        <RecordTable
           widget={widget}
           data={data}
           loading={dataLoading}
@@ -803,7 +900,7 @@ export function SafeWidget({
         dataError ? (
           <WidgetFeedback tone="bad" message={dataError} />
         ) : dataLoading ? (
-          <Skeleton className="h-48 w-full" />
+          <DataLoading title={widget.title} className="h-48 w-full" />
         ) : (
           <KanbanView widget={widget} data={data} />
         )
@@ -812,7 +909,7 @@ export function SafeWidget({
         dataError ? (
           <WidgetFeedback tone="bad" message={dataError} />
         ) : dataLoading ? (
-          <Skeleton className="h-48 w-full" />
+          <DataLoading title={widget.title} className="h-48 w-full" />
         ) : (
           <TimelineView widget={widget} data={data} />
         )
@@ -829,7 +926,7 @@ export function SafeWidget({
       ) : null}
       {widget.type === "map" ? (
         dataLoading ? (
-          <Skeleton className="h-96 w-full" />
+          <DataLoading title={widget.title} className="h-96 w-full" />
         ) : dataError ? (
           <WidgetFeedback tone="bad" message={dataError} />
         ) : (
@@ -838,6 +935,7 @@ export function SafeWidget({
             data={data}
             preview={preview && !livePreview}
             onSpatialSearch={onSpatialSearch}
+            onRetry={onRetry}
           />
         )
       ) : null}

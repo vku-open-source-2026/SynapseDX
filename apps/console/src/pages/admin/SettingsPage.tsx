@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-/** Session, publication policy and role model. */
+/** Session, publication policy, API keys and role model. */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogOut, ShieldCheck, Copy, Check } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useToastStore } from '../../stores/toastStore';
 import { Button, Card, CardHeader, Chip } from '../../components/ui';
 import { ConfirmDialog } from '../../components/ui';
 import { ModalError } from '../../components/Modal';
+import { ApiKeysCard } from './ApiKeysCard';
 
 const ROLE_MODEL = [
   { role: 'Administrator', text: 'Full control, tenant settings and role visibility.' },
@@ -53,6 +54,7 @@ export function SettingsPage() {
   }, [settingsQuery.data, loaded]);
 
   const savePolicy = async () => {
+    if (!settingsQuery.isSuccess) return;
     setSaving(true);
     setError(null);
     try {
@@ -157,6 +159,15 @@ export function SettingsPage() {
         <div className="space-y-3 px-5 py-4">
           {!canReadSettings ? (
             <p className="text-sm text-slate-500">The policy is unavailable for this role.</p>
+          ) : settingsQuery.isLoading ? (
+            <p className="text-sm text-slate-500">Loading publication policy…</p>
+          ) : settingsQuery.isError ? (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              Could not load the publication policy: {(settingsQuery.error as Error)?.message}
+              <button type="button" className="ml-2 font-semibold underline" onClick={() => void settingsQuery.refetch()}>
+                Retry
+              </button>
+            </div>
           ) : (
             <>
               <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -187,6 +198,8 @@ export function SettingsPage() {
           )}
         </div>
       </Card>
+
+      {canWrite ? <ApiKeysCard /> : null}
 
       <Card>
         <CardHeader eyebrow="ROLE MODEL" title="Management roles" />

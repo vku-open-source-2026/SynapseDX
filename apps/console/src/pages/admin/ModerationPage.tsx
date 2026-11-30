@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Publication moderation: review queue with single and bulk decisions. */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, X, Scale } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -115,7 +116,19 @@ export function ModerationPage() {
   const context = useAuthStore((state) => state.context);
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
-  const [status, setStatus] = useState<ReviewStatus>('pending');
+  const search = useSearch({ from: '/admin/moderation' });
+  const navigate = useNavigate();
+  // Router is read once on mount (status + offset); afterwards state writes
+  // back with replace so the URL stays shareable without growing history.
+  // Bulk selection stays ephemeral by design.
+  const initialSearchRef = useRef(search);
+  const initialStatus: ReviewStatus = (STATUS_TABS as readonly string[]).includes(
+    initialSearchRef.current.status ?? '',
+  )
+    ? (initialSearchRef.current.status as ReviewStatus)
+    : 'pending';
+  const [status, setStatus] = useState<ReviewStatus>(initialStatus);
+  const [offset, setOffset] = useState<number>(initialSearchRef.current.offset ?? 0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [decisionFor, setDecisionFor] = useState<DatasetDto | null>(null);
   const [decision, setDecision] = useState<'approve' | 'reject' | null>(null);
@@ -128,16 +141,27 @@ export function ModerationPage() {
   const canDecide = status === 'pending' && can(context, 'moderation:write');
 
   const queue = useQuery({
-    queryKey: ['review-queue', status],
+    queryKey: ['review-queue', status, offset],
     enabled: readable,
-    queryFn: () => api.get<ReviewQueue>(`/v1/capabilities/management/review-queue?status=${encodeURIComponent(status)}&limit=100`),
+    queryFn: () => api.get<ReviewQueue>(`/v1/capabilities/management/review-queue?status=${encodeURIComponent(status)}&limit=100&offset=${offset}`),
     retry: false,
   });
   const items = queue.data?.items ?? [];
 
+  const itemKey = items.map((item) => item.id).join(",");
   useEffect(() => {
     setSelected(new Set());
-  }, [status, items.length]);
+  }, [status, itemKey]);
+
+  // Lane + paging write back with replace (same pattern as RecordsPage).
+  useEffect(() => {
+    if (search.status === status && (search.offset ?? 0) === offset) return;
+    void navigate({
+      to: '/admin/moderation',
+      search: { status, offset: offset || undefined },
+      replace: true,
+    });
+  }, [navigate, search.status, search.offset, status, offset]);
 
   const selectedInView = useMemo(
     () => items.filter((item) => selected.has(item.id)),
@@ -171,7 +195,7 @@ export function ModerationPage() {
   };
 
   const runBulk = async () => {
-    const ids = [...selected];
+    const ids = selectedInView.map((item) => item.id);
     if (!bulkDecision || ids.length === 0) return;
     const note = bulkNote.trim();
     if (bulkDecision === 'reject' && note.length < 3) {
@@ -213,7 +237,7 @@ export function ModerationPage() {
               aria-selected={status === value}
               data-action="review-tab"
               data-id={value}
-              onClick={() => setStatus(value)}
+              onClick={() => { setStatus(value); setOffset(0); }}
               className={cn(
                 'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
                 status === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
@@ -323,6 +347,15 @@ export function ModerationPage() {
           </tbody>
         </TableShell>
       )}
+      {!queue.isLoading && !queue.isError && (queue.data?.total ?? items.length) > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+          <span>Showing {offset + 1}–{Math.min(offset + 100, queue.data?.total ?? items.length)} of {queue.data?.total ?? items.length}</span>
+          <div className="flex gap-2">
+            <Button variant="ghost" disabled={offset === 0 || queue.isFetching} onClick={() => setOffset((current) => Math.max(0, current - 100))}>Previous</Button>
+            <Button variant="ghost" disabled={offset + 100 >= (queue.data?.total ?? items.length) || queue.isFetching} onClick={() => setOffset((current) => current + 100)}>Next</Button>
+          </div>
+        </div>
+      ) : null}
 
       <ReviewDecisionModal
         dataset={decisionFor}

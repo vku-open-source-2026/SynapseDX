@@ -1,19 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Runtime widget card: loads DX widget data and executes bound forms in DX. */
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CodeWidget } from "./CodeWidget";
 import { SafeWidget } from "./SafeWidget";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { BoardActions } from "./CollectionViews";
+import { useAuthStore } from "../../stores/authStore";
 import type { WidgetData, WorkflowSdkVersions } from "../../lib/workspaces";
+import { useI18n, fill } from "../../lib/i18n-context";
 import {
   parseWidgetData,
   formReasonMessage,
   type RuntimeWidget,
 } from "../../lib/workspaces";
+
+const DEFAULT_PAGE_SIZE = 50;
+
+function paginationState(
+  data: WidgetData | undefined,
+  offset: number,
+  previousOffsets: number[],
+) {
+  const currentOffset = data?.offset ?? offset;
+  const previousOffset = previousOffsets.at(-1);
+  const historyStep =
+    previousOffset !== undefined && currentOffset > previousOffset
+      ? currentOffset - previousOffset
+      : 0;
+  // The response is authoritative. Older endpoints may omit limit, so retain
+  // the visited page step before falling back to the loaded/requested size.
+  const pageSize =
+    data?.limit ??
+    (historyStep > 0
+      ? historyStep
+      : data?.rows.length || DEFAULT_PAGE_SIZE);
+  const total = data?.total ?? 0;
+  const rowCount = data?.rows.length ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(
+    totalPages,
+    Math.floor(currentOffset / pageSize) + 1,
+  );
+  const nextOffset = currentOffset + (data?.limit ?? rowCount);
+  return {
+    currentPage,
+    totalPages,
+    rangeStart: rowCount ? currentOffset + 1 : 0,
+    rangeEnd: rowCount ? Math.min(total, currentOffset + rowCount) : 0,
+    total,
+    nextOffset,
+    hasNext: rowCount > 0 && nextOffset < total,
+  };
+}
 
 export function RuntimeWidgetCard({
   installedId,
@@ -34,11 +75,21 @@ export function RuntimeWidgetCard({
 }) {
   const actions = useContext(WorkspaceActions);
   const selection = useContext(RecordSelection);
+  const context = useAuthStore((state) => state.context);
   const [offset, setOffset] = useState(0),
     [search, setSearch] = useState(""),
     [term, setTerm] = useState(""),
-    [bbox, setBbox] = useState("");
+    [bbox, setBbox] = useState(""),
+    [mineOnly, setMineOnly] = useState(false);
   const [previousOffsets, setPreviousOffsets] = useState<number[]>([]);
+  const { m } = useI18n();
+  const isTaskWidget = widget.resource === "commonTasks";
+  const me = useMemo(() => {
+    const ids = [context?.user?.id, context?.user?.email, context?.user?.displayName]
+      .filter(Boolean)
+      .map((value) => String(value).toLowerCase());
+    return new Set(ids);
+  }, [context?.user?.id, context?.user?.email, context?.user?.displayName]);
   const read = widgets.find(w => w.id === widget.onLoad)?.operation;
   const accepts = (field: string) => read?.kind === "function" || read?.mappings.some(m => m.field === field && m.source === "event" && m.value === field);
   useEffect(() => {
@@ -74,10 +125,17 @@ export function RuntimeWidgetCard({
     ],
     queryFn: async () => {
       if (!actions || !widget.onLoad)
-        throw new Error("Assign a query action in Studio before loading data");
+        throw new Error(m.workspace.queryNeedsAction);
+      // `mine` is not a declarative or sandbox query key. Keep this as a
+      // local task filter instead of publishing an unsupported mapping.
       const value = (await actions.run(
         widget.onLoad,
-        { limit: 50, offset, search: term, ...(bbox ? { bbox } : {}) },
+        {
+          limit: 50,
+          offset,
+          search: term,
+          ...(bbox ? { bbox } : {}),
+        },
         { silent: true },
       )) as WidgetData;
       if (
@@ -86,7 +144,7 @@ export function RuntimeWidgetCard({
         !Number.isFinite(value.total) ||
         !Array.isArray(value.columns)
       )
-        throw new Error("Query functions must return {rows, total, columns}");
+        throw new Error(m.workspace.queryShapeError);
       return parseWidgetData(
         {
           type: widget.type,
@@ -108,7 +166,7 @@ export function RuntimeWidgetCard({
     setSubmitting(true);
     try {
       if (!actions || !widget.onSubmit)
-        throw new Error("Assign a submit action in Studio first");
+        throw new Error(m.workspace.submitNeedsAction);
       return await actions.run(widget.onSubmit, { values }, { silent: true });
     } finally {
       setSubmitting(false);
@@ -132,9 +190,36 @@ export function RuntimeWidgetCard({
     );
 
   const governedSelect = (_resource: string, row: Record<string, unknown>) => {
-    if (widget.onRowClick)
+    if (widget.onRowClick) {
       void actions?.run(widget.onRowClick, { row }).catch(() => {});
+      return;
+    }
+    // Fallback: open the shareable details dialog even when Studio did not
+    // wire an explicit row-click action, so titles never look dead.
+    selection.select(_resource || widget.resource || "", row, {
+      widgetId: widget.id,
+      actionId: "",
+    });
   };
+  const filteredData = useMemo(() => {
+    if (!isTaskWidget || !mineOnly || !query.data) return query.data;
+    if (me.size === 0) return query.data;
+    const rows = (query.data.rows || []).filter((row) => {
+      const haystack = `${String((row as any).assignee ?? "")} ${String((row as any).createdBy ?? "")}`.toLowerCase();
+      return [...me].some((id) => id && haystack.includes(id));
+    });
+    return { ...query.data, rows, total: rows.length };
+  }, [isTaskWidget, mineOnly, query.data, me]);
+  const hasPagination = ["table", "list", "map", "kanban", "timeline"].includes(
+    widget.type,
+  );
+  const canPaginate = !!widget.onLoad && accepts("offset");
+  const paginationReason = !widget.onLoad
+    ? m.workspace.paginationNoQuery
+    : !canPaginate
+      ? m.workspace.paginationNoOffset
+      : null;
+  const pagination = paginationState(query.data, offset, previousOffsets);
   return (
     <RecordSelection.Provider
       value={{ selected: selection.selected, select: governedSelect }}
@@ -146,7 +231,7 @@ export function RuntimeWidgetCard({
             !!widgets.find((w) => w.id === widget.updateForm)?.canSubmit,
           move: async (_widget, row, value) => {
             if (!actions || !widget.onChange)
-              throw new Error("Assign a change action first");
+              throw new Error(m.workspace.changeNeedsAction);
             await actions.run(
               widget.onChange,
               { row, value },
@@ -162,69 +247,120 @@ export function RuntimeWidgetCard({
               : "flex min-w-0 flex-col"
           }
         >
-          {["table", "list", "map", "kanban", "timeline"].includes(
-            widget.type,
-          ) ? (
+          {hasPagination ? (
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <input
-                aria-label={`Search ${widget.title}`}
-                className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs outline-none focus:border-teal-500"
-                placeholder="Search records…"
-                value={search}
-                disabled={!accepts("search")}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setBbox("");
-                }}
-              />
-              <div className="flex items-center gap-2 text-xs text-dx-muted">
-                <button
-                  type="button"
-                  disabled={!previousOffsets.length || query.isFetching || !accepts("offset")}
-                  onClick={() => {
-                    setOffset(previousOffsets.at(-1) || 0);
-                    setPreviousOffsets(previousOffsets.slice(0, -1));
-                  }}
-                >
-                  Previous
-                </button>
-                <span>
-                  {query.data?.rows.length ? (query.data.offset ?? offset) + 1 : 0}–
-                  {(query.data?.offset ?? offset) + (query.data?.rows.length || 0)} of{" "}
-                  {query.data?.total || 0}
-                </span>
-                <button
-                  type="button"
-                  disabled={
-                    query.isFetching || !accepts("offset") || !query.data?.rows.length ||
-                    (query.data?.offset ?? offset) + (query.data?.rows.length || 0) >=
-                    (query.data?.total || 0)
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  aria-label={fill(m.workspace.searchAria, { title: widget.title })}
+                  className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs outline-none focus:border-teal-500 disabled:cursor-not-allowed disabled:opacity-60"
+                  placeholder={m.workspace.searchPlaceholder}
+                  value={search}
+                  disabled={!accepts("search")}
+                  title={
+                    accepts("search")
+                      ? fill(m.workspace.searchAria, { title: widget.title })
+                      : m.workspace.searchDisabledHint
                   }
-                  onClick={() => {
-                    const start = query.data?.offset ?? offset;
-                    setPreviousOffsets([...previousOffsets, start]);
-                    setOffset(start + (query.data?.rows.length || 0));
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setBbox("");
                   }}
-                >
-                  Next
-                </button>
+                />
+                {isTaskWidget ? (
+                  <button
+                    type="button"
+                    aria-pressed={mineOnly}
+                    onClick={() => {
+                      setMineOnly((value) => !value);
+                      setOffset(0);
+                      setPreviousOffsets([]);
+                    }}
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                      mineOnly
+                        ? "border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300"
+                        : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg"
+                    }`}
+                  >
+                    {m.workspace.myTasks}
+                  </button>
+                ) : null}
               </div>
+              {hasPagination ? (
+                <nav
+                  aria-label={fill(m.workspace.paginationLabel, { title: widget.title })}
+                  className="flex flex-wrap items-center justify-end gap-2 text-xs text-dx-muted"
+                >
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="rounded-lg border border-dx-line px-2.5 py-1.5 font-medium hover:bg-dx-subtle disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={
+                        !canPaginate ||
+                        !previousOffsets.length ||
+                        query.isFetching
+                      }
+                      title={paginationReason || m.workspace.paginationPrevious}
+                      onClick={() => {
+                        setOffset(previousOffsets.at(-1) || 0);
+                        setPreviousOffsets(previousOffsets.slice(0, -1));
+                      }}
+                    >
+                      {m.workspace.paginationPrevious}
+                    </button>
+                    <span
+                      aria-live="polite"
+                      className="font-medium tabular-nums text-dx-fg"
+                    >
+                      {fill(m.workspace.pageOfTotal, {
+                        current: String(pagination.currentPage),
+                        total: String(pagination.totalPages),
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded-lg border border-dx-line px-2.5 py-1.5 font-medium hover:bg-dx-subtle disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={!canPaginate || query.isFetching || !pagination.hasNext}
+                      title={paginationReason || m.workspace.paginationNext}
+                      onClick={() => {
+                        const start = query.data?.offset ?? offset;
+                        setPreviousOffsets([...previousOffsets, start]);
+                        setOffset(pagination.nextOffset);
+                      }}
+                    >
+                      {m.workspace.paginationNext}
+                    </button>
+                  </div>
+                  <span className="tabular-nums" aria-live="polite">
+                    {fill(m.workspace.rangeOfTotal, {
+                      start: pagination.rangeStart.toLocaleString(),
+                      end: pagination.rangeEnd.toLocaleString(),
+                      total: pagination.total.toLocaleString(),
+                    })}
+                  </span>
+                  {paginationReason ? (
+                    <p role="note" className="w-full text-right text-[11px]">
+                      {paginationReason}
+                    </p>
+                  ) : null}
+                </nav>
+              ) : null}
             </div>
           ) : null}
           <SafeWidget
             installedId={installedId}
             widget={widget}
             product={product}
-            data={query.data}
+            data={filteredData}
             onSpatialSearch={widget.type === "map" ? (value) => {
               setBbox(value);
               setOffset(0);
               setPreviousOffsets([]);
             } : undefined}
+            onRetry={widget.type === "map" ? () => { void query.refetch(); } : undefined}
             dataLoading={query.isLoading}
             dataError={
               needsData && !widget.onLoad
-                ? "No query action assigned. Open Studio to connect a declared source."
+                ? m.workspace.noQueryAction
                 : query.error
                   ? (query.error as Error).message
                   : null
@@ -233,7 +369,7 @@ export function RuntimeWidgetCard({
               widget.canSubmit && widget.onSubmit
                 ? null
                 : !widget.onSubmit
-                  ? "No submit action assigned"
+                  ? m.workspace.noSubmitAction
                   : formReasonMessage(
                       widget.canSubmitReason,
                       formUnavailableReason,

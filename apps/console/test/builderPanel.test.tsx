@@ -134,6 +134,8 @@ describe('BuilderPanel revisions drawer', () => {
 
   it('lists stored revisions and restores one into a new draft', async () => {
     const onChanged = vi.fn();
+    // The restore path is confirm-guarded (jsdom confirm() returns undefined).
+    window.confirm = vi.fn(() => true);
     vi.mocked(api.post).mockImplementation((path: string) => {
       if (String(path).endsWith('/revisions/1/restore')) {
         return Promise.resolve(restoredPayload);

@@ -102,7 +102,18 @@ export function LoginPage() {
               of typing your password again.
             </p>
             <div className="mt-5 flex justify-center gap-2">
-              <button type="button" className={PRIMARY_BTN} onClick={() => void fetchContext()}>
+              <button
+                type="button"
+                className={PRIMARY_BTN}
+                onClick={() => {
+                  void (async () => {
+                    const current = await fetchContext();
+                    if (current) {
+                      await navigate({ to: resolveLoginTarget(search?.redirect, current) as never, replace: true });
+                    }
+                  })();
+                }}
+              >
                 Retry verification
               </button>
               <button

@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BarChart3, Database, Play, Plus, RefreshCw, Send, Table2, Pause, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToastStore } from '../../stores/toastStore';
+import { Modal, ModalError } from '../../components/Modal';
 import {
   Button,
   Card,
@@ -124,6 +125,8 @@ export function WarehousePage() {
   const [result, setResult] = useState<QueryResult | null>(null);
   const [reportName, setReportName] = useState('');
   const [dashboardRun, setDashboardRun] = useState<DashboardRun | null>(null);
+  const [dashboardEditor, setDashboardEditor] = useState<{ id?: string; name: string; reportIds: string[] } | null>(null);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showDatasetForm, setShowDatasetForm] = useState(false);
   const [datasetForm, setDatasetForm] = useState({
@@ -319,32 +322,49 @@ export function WarehousePage() {
     }
   };
 
-  const createDashboard = async () => {
-    if (busy) return;
-    const name = window.prompt('Dashboard name:');
-    if (!name || !name.trim()) return;
+  const createDashboard = () => {
     const available = reports.data?.items || [];
     if (!available.length) {
       push('Save at least one report before creating a dashboard.');
       return;
     }
-    setBusy('dashboard:create');
+    setDashboardError(null);
+    setDashboardEditor({ name: '', reportIds: available.slice(0, 6).map((report) => report.id) });
+  };
+
+  const saveDashboard = async () => {
+    if (!dashboardEditor || !dashboardEditor.name.trim()) return;
+    const available = reports.data?.items || [];
+    const selected = available.filter((report) => dashboardEditor.reportIds.includes(report.id));
+    if (!selected.length) {
+      setDashboardError('Select at least one report.');
+      return;
+    }
+    setBusy('dashboard:save');
+    setDashboardError(null);
     try {
-      await api.post('/v1/capabilities/warehouse/dashboards', {
-        name: name.trim(),
-        widgets: available.map((report, index) => ({
+      const body = {
+        name: dashboardEditor.name.trim(),
+        widgets: selected.map((report, index) => ({
           reportId: report.id,
           title: report.name,
           x: 0,
           y: index * 4,
           w: 12,
           h: 4,
-        })).slice(0, 12),
-      });
-      push('Dashboard created.');
+        })),
+      };
+      if (dashboardEditor.id) {
+        await api.patch(`/v1/capabilities/warehouse/dashboards/${encodeURIComponent(dashboardEditor.id)}`, body);
+        push('Dashboard updated.');
+      } else {
+        await api.post('/v1/capabilities/warehouse/dashboards', body);
+        push('Dashboard created.');
+      }
       await refresh();
+      setDashboardEditor(null);
     } catch (error) {
-      push((error as Error).message || 'Could not create the dashboard.');
+      setDashboardError((error as Error).message || 'Could not save the dashboard.');
     } finally {
       setBusy(null);
     }
@@ -514,13 +534,13 @@ export function WarehousePage() {
             title="Warehouse tables"
             description="Tier-1 DuckDB tables in this tenant."
             actions={
-              <Button variant="ghost" onClick={() => setShowDatasetForm((value) => !value)} disabled={Boolean(busy)}>
+              <Button variant="ghost" onClick={() => setShowDatasetForm((value) => !value)} disabled={Boolean(busy)} aria-expanded={showDatasetForm} aria-controls="warehouse-dataset-form">
                 <Plus size={14} /> New dataset
               </Button>
             }
           />
           {showDatasetForm ? (
-            <div className="space-y-2 border-b border-slate-100 px-5 py-4 dark:border-[#1f2c40]">
+            <div id="warehouse-dataset-form" className="space-y-2 border-b border-slate-100 px-5 py-4 dark:border-[#1f2c40]">
               <div className="grid gap-2 md:grid-cols-2">
                 <input className={inputClassName} placeholder="id (optional; slug)" value={datasetForm.id} onChange={(event) => setDatasetForm((value) => ({ ...value, id: event.target.value }))} />
                 <input className={inputClassName} placeholder="name" value={datasetForm.name} onChange={(event) => setDatasetForm((value) => ({ ...value, name: event.target.value }))} />
@@ -666,6 +686,7 @@ export function WarehousePage() {
                     <Pill tone={dashboard.visibility === 'published' ? 'ok' : 'neutral'}>{dashboard.visibility}</Pill>
                     <Button variant="ghost" onClick={() => void runDashboard(dashboard.id)} disabled={Boolean(busy)}><BarChart3 size={13} /> Run</Button>
                     <Button variant="ok" onClick={() => void publishDashboard(dashboard.id)} disabled={Boolean(busy)}>Publish</Button>
+                    <Button variant="ghost" onClick={() => { setDashboardError(null); setDashboardEditor({ id: dashboard.id, name: dashboard.name, reportIds: dashboard.widgets.map((widget) => widget.reportId) }); }} disabled={Boolean(busy)}>Edit</Button>
                     <Button variant="ghost" onClick={() => void deleteDashboard(dashboard.id)} disabled={Boolean(busy)}>
                       <Trash2 size={13} className="text-red-500" />
                     </Button>
@@ -677,6 +698,56 @@ export function WarehousePage() {
           </div>
         </Card>
       </div>
+
+      <Modal
+        open={Boolean(dashboardEditor)}
+        onClose={() => !busy && setDashboardEditor(null)}
+        title={dashboardEditor?.id ? 'Edit dashboard' : 'New dashboard'}
+        eyebrow="Warehouse"
+        describedBy="warehouse-dashboard-desc"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDashboardEditor(null)} disabled={Boolean(busy)}>Cancel</Button>
+            <Button variant="primary" onClick={() => void saveDashboard()} disabled={Boolean(busy)}>Save dashboard</Button>
+          </>
+        }
+      >
+        {dashboardEditor ? (
+          <div className="space-y-4">
+            <p id="warehouse-dashboard-desc" className="sr-only">Choose a name and the reports to include in this dashboard.</p>
+            <label className="block text-xs font-medium">
+              Name
+              <input
+                className={`${inputClassName} mt-1`}
+                value={dashboardEditor.name}
+                onChange={(event) => setDashboardEditor((current) => current ? { ...current, name: event.target.value } : current)}
+                placeholder="City operations dashboard"
+              />
+            </label>
+            <fieldset>
+              <legend className="text-xs font-medium">Reports</legend>
+              <div className="mt-2 max-h-64 space-y-2 overflow-auto rounded-xl border border-slate-200 p-3">
+                {(reports.data?.items || []).map((report) => (
+                  <label key={report.id} className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={dashboardEditor.reportIds.includes(report.id)}
+                      onChange={(event) => setDashboardEditor((current) => current ? {
+                        ...current,
+                        reportIds: event.target.checked
+                          ? [...current.reportIds, report.id]
+                          : current.reportIds.filter((id) => id !== report.id),
+                      } : current)}
+                    />
+                    {report.name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <ModalError message={dashboardError} />
+          </div>
+        ) : null}
+      </Modal>
 
       {dashboardRun ? (
         <Card>

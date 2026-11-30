@@ -174,6 +174,11 @@ export function WorkspaceActionProvider({
           results,
         };
         const values = resolveActionValues(op, context, current.widgets);
+        // A map viewport is a server-validated transport filter, not a query
+        // mapping. Pass it separately so presets never need an unsupported
+        // `bbox` field (and the sandbox allowlist stays unchanged).
+        if (target?.type === "map" && typeof event.bbox === "string" && event.bbox)
+          values.bbox = event.bbox;
         let value: unknown;
         switch (op.kind) {
           case "upload": {

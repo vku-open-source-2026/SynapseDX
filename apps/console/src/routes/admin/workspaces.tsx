@@ -18,6 +18,13 @@ export const Route = createFileRoute("/admin/workspaces")({
       /^[A-Za-z0-9_-]{1,120}$/.test(search.plugin)
         ? search.plugin
         : undefined,
+    tab:
+      search.tab === "builder" ||
+      search.tab === "install" ||
+      search.tab === "members" ||
+      search.tab === "tokens"
+        ? (search.tab as "builder" | "install" | "members" | "tokens")
+        : undefined,
   }),
   component: WorkspacesPage,
 });

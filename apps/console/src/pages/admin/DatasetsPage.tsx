@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Datasets catalog: list, filter, create/edit, publication and outbox recovery. */
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Database, RefreshCw } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -66,7 +66,9 @@ function DatasetFormModal({
       license: str('license').trim(),
       description: str('description').trim(),
       schemaVersion: str('schemaVersion').trim() || '1.0.0',
-      public: form.get('public') === 'on',
+      ...(!editing || (form.get('public') === 'on') !== (initial?.public === true)
+        ? { public: form.get('public') === 'on' }
+        : {}),
     };
     const licenseUrl = str('licenseUrl').trim();
     if (licenseUrl) payload.licenseUrl = licenseUrl;
@@ -224,9 +226,11 @@ export function DatasetsPage() {
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { new?: string };
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const search = useSearch({ from: '/admin/datasets' });
+  // Filter state is local for typing; the shareable ?q= / ?status= pair syncs
+  // back with replace. The query input is debounced so typing stays smooth.
+  const [query, setQuery] = useState(search.q ?? '');
+  const [statusFilter, setStatusFilter] = useState(search.status ?? '');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DatasetDto | null>(null);
   const [reviewFor, setReviewFor] = useState<DatasetDto | null>(null);
@@ -241,13 +245,41 @@ export function DatasetsPage() {
   const datasets = datasetsQuery.data ?? [];
 
   useEffect(() => {
-    if (search?.new === '1') {
+    if (search.new === '1') {
       setFormOpen(true);
-      void navigate({ to: '/admin/datasets', search: {} as never, replace: true });
+      void navigate({
+        to: '/admin/datasets',
+        search: (prev) => ({ ...prev, new: undefined }),
+        replace: true,
+      });
     }
     // Only react to the explicit ?new=1 marker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search?.new]);
+  }, [search.new]);
+
+  // Status applies immediately; the free-text query is debounced.
+  useEffect(() => {
+    if ((search.status ?? '') === statusFilter) return;
+    void navigate({
+      to: '/admin/datasets',
+      search: (prev) => ({ ...prev, status: statusFilter || undefined }),
+      replace: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter]);
+
+  useEffect(() => {
+    if ((search.q ?? '') === query) return;
+    const timer = window.setTimeout(() => {
+      void navigate({
+        to: '/admin/datasets',
+        search: (prev) => ({ ...prev, q: query || undefined }),
+        replace: true,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -439,7 +471,7 @@ export function DatasetsPage() {
                   <Td>
                     <div className="flex flex-wrap items-center gap-2">
                       {canReadRecords ? (
-                        <a href={`/admin/records?dataset=${encodeURIComponent(dataset.id)}`} data-action="view-records" className="text-xs font-semibold text-blue-700 hover:underline">Records</a>
+                        <Link to="/admin/records" search={{ dataset: dataset.id }} data-action="view-records" className="text-xs font-semibold text-blue-700 hover:underline">Records</Link>
                       ) : null}
                       {canWrite || (canFlush && pendingCount > 0) || canDelete ? (
                         <ActionMenu>

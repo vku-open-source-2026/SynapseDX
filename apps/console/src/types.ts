@@ -140,6 +140,10 @@ export interface AiTransformationSummaryDto {
   counts: AiTransformationCountsDto;
   effortBreakdown: EffortBreakdownDto;
   workflows: EvaluatedWorkflowDto[];
+  /** True when no live backend telemetry exists and the numbers below are
+   * deterministic baseline estimates (older payloads / mocked E2E fixtures).
+   * UI must badge this so estimates are never read as measured values. */
+  baseline?: boolean;
 }
 
 export interface ManagementSummaryDto {

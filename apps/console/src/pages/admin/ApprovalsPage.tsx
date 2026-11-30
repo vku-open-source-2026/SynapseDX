@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Tenant-scoped HITL approvals with requester-cannot-approve enforcement. */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CheckCircle2, XCircle, CheckSquare, Eye } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -30,11 +31,17 @@ import {
   TicketWorkflowStepper,
   type DecisionRouteResult,
 } from '../../components/workspaces/TicketWorkflowTracker';
-import type { ApprovalDto } from '../../types';
+import type { ApprovalDto, TeamDto } from '../../types';
 import { cn } from '../../lib/utils';
 
-const STATUS_TABS = ['pending', 'approved', 'rejected', 'cancelled'] as const;
+const STATUS_TABS = ['pending', 'approved', 'rejected', 'cancelled', 'all'] as const;
 type ApprovalStatus = (typeof STATUS_TABS)[number];
+
+const APPROVAL_ID_PATTERN = /^[A-Za-z0-9_-]{8,120}$/;
+
+function isApprovalStatus(value: unknown): value is ApprovalStatus {
+  return typeof value === 'string' && (STATUS_TABS as readonly string[]).includes(value);
+}
 
 interface ApprovalList {
   items?: ApprovalDto[];
@@ -53,6 +60,12 @@ function NewApprovalModal({
   const push = useToastStore((state) => state.push);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const team = useQuery({
+    queryKey: ['management/team'],
+    queryFn: () => api.get<TeamDto>('/v1/capabilities/management/team'),
+    retry: false,
+    enabled: open,
+  });
 
   useEffect(() => {
     if (open) setError(null);
@@ -78,6 +91,31 @@ function NewApprovalModal({
       return;
     }
     const approverRoles = str('approverRoles').split(',').map((item) => item.trim()).filter(Boolean);
+    if (!approverRoles.length) {
+      setError('Select at least one approver role.');
+      return;
+    }
+    if (team.data) {
+      const known = new Set((team.data.roles || []).flatMap((role) => [role.id, role.slug, role.name].filter(Boolean) as string[]));
+      const unknown = approverRoles.filter((role) => !known.has(role));
+      if (unknown.length) {
+        setError(`Unknown approver role(s): ${unknown.join(', ')}`);
+        return;
+      }
+      const eligible = (team.data.members || []).filter((member) =>
+        (member.roles || []).some((assignment) => {
+          const labels = typeof assignment === 'string'
+            ? [assignment]
+            : [assignment.id, assignment.roleId, assignment.slug, assignment.name].filter(Boolean) as string[];
+          return labels.some((label) => approverRoles.includes(label));
+        }),
+      ).length;
+      const required = Number(str('requiredApprovals') || 1);
+      if (Number.isInteger(required) && required > eligible) {
+        setError(`Only ${eligible} member(s) hold the selected approver role(s); requiredApprovals cannot exceed that.`);
+        return;
+      }
+    }
     const dueAt = str('dueAt').trim();
     setBusy(true);
     setError(null);
@@ -128,8 +166,13 @@ function NewApprovalModal({
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Approver roles" help="Comma-separated; leave empty for any management role.">
-            <input name="approverRoles" className={inputClassName} defaultValue="moderator" placeholder="moderator,admin" />
+          <Field label="Approver roles" help="Comma-separated role slugs. At least one is required; unknown roles are rejected.">
+            <input name="approverRoles" className={inputClassName} defaultValue="moderator" placeholder="moderator,admin" list="approver-role-options" />
+            <datalist id="approver-role-options">
+              {(team.data?.roles || []).map((role) => (
+                <option key={role.id} value={role.slug || role.name || role.id} />
+              ))}
+            </datalist>
           </Field>
           <Field label="Required approvals">
             <input name="requiredApprovals" type="number" min={1} className={inputClassName} defaultValue={1} />
@@ -205,7 +248,7 @@ function DecisionModal({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant={rejecting ? 'danger' : 'primary'} onClick={() => void submit()} disabled={busy}>
+          <Button variant={rejecting ? 'danger' : 'primary'} title={rejecting ? `Reject ${approval.title}` : `Approve ${approval.title}`} onClick={() => void submit()} disabled={busy}>
             {busy ? 'Working…' : rejecting ? 'Reject' : 'Approve'}
           </Button>
         </>
@@ -263,7 +306,16 @@ function DecisionModal({
 export function ApprovalsPage() {
   const context = useAuthStore((state) => state.context);
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<ApprovalStatus>('pending');
+  const search = useSearch({ from: '/admin/approvals' });
+  const navigate = useNavigate();
+  // Router is read once on mount (status + selected approval); afterwards
+  // status writes back with replace while selection pushes so the back
+  // button walks through previously viewed approvals.
+  const initialSearchRef = useRef(search);
+  const initialStatus: ApprovalStatus = isApprovalStatus(initialSearchRef.current.status)
+    ? initialSearchRef.current.status
+    : 'pending';
+  const [status, setStatus] = useState<ApprovalStatus>(initialStatus);
   const [formOpen, setFormOpen] = useState(false);
   const [inspectFor, setInspectFor] = useState<ApprovalDto | null>(null);
   const [decisionFor, setDecisionFor] = useState<ApprovalDto | null>(null);
@@ -275,10 +327,72 @@ export function ApprovalsPage() {
   const list = useQuery({
     queryKey: ['approvals', status],
     enabled: canRead,
-    queryFn: () => api.get<ApprovalList>(`/v1/capabilities/approvals?status=${encodeURIComponent(status)}`),
+    queryFn: () =>
+      api.get<ApprovalList>(
+        status === 'all' ? '/v1/capabilities/approvals' : `/v1/capabilities/approvals?status=${encodeURIComponent(status)}`,
+      ),
     retry: false,
   });
   const items = list.data?.items ?? [];
+
+  // Status writes back with replace so the URL stays shareable.
+  useEffect(() => {
+    if (search.status === status) return;
+    void navigate({
+      to: '/admin/approvals',
+      search: (prev) => ({ ...prev, status }),
+      replace: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  // Selection pushes (replace: false) so back walks approvals.
+  const inspectId = inspectFor?.id;
+  useEffect(() => {
+    if (!inspectId || search.approval === inspectId) return;
+    void navigate({
+      to: '/admin/approvals',
+      search: (prev) => ({ ...prev, approval: inspectId }),
+      replace: false,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspectId]);
+
+  // Deep-link + back/forward: resolve ?approval= against the current lane,
+  // falling back to a single fetch when the id lives in another lane.
+  useEffect(() => {
+    const requested = search.approval;
+    if (!requested || requested === inspectFor?.id) return;
+    if (!APPROVAL_ID_PATTERN.test(requested)) return;
+    const inLane = items.find((item) => item.id === requested);
+    if (inLane) {
+      setInspectFor(inLane);
+      return;
+    }
+    if (!items.length && list.isLoading) return;
+    let cancelled = false;
+    api
+      .get<{ approval?: ApprovalDto }>(`/v1/capabilities/approvals/${encodeURIComponent(requested)}`)
+      .then((response) => {
+        if (!cancelled && response?.approval) setInspectFor(response.approval);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.approval, items]);
+
+  const closeInspect = () => {
+    setInspectFor(null);
+    if (search.approval) {
+      void navigate({
+        to: '/admin/approvals',
+        search: (prev) => ({ ...prev, approval: undefined }),
+        replace: true,
+      });
+    }
+  };
   const currentUser = context?.user?.id;
 
   if (!canRead) {
@@ -390,10 +504,10 @@ export function ApprovalsPage() {
                       </button>
                       {decidable ? (
                         <>
-                          <button type="button" data-action="approval-approve" onClick={() => { setDecisionFor(approval); setDecision('approve'); }} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100">
+                          <button type="button" data-action="approval-approve" title={`Approve ${approval.title}`} onClick={() => { setDecisionFor(approval); setDecision('approve'); }} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100">
                             <CheckCircle2 size={12} /> Approve
                           </button>
-                          <button type="button" data-action="approval-reject" onClick={() => { setDecisionFor(approval); setDecision('reject'); }} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100">
+                          <button type="button" data-action="approval-reject" title={`Reject ${approval.title}`} onClick={() => { setDecisionFor(approval); setDecision('reject'); }} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100">
                             <XCircle size={12} /> Reject
                           </button>
                         </>
@@ -413,19 +527,20 @@ export function ApprovalsPage() {
       <DecisionModal approval={decisionFor} decision={decision} onClose={() => { setDecisionFor(null); setDecision(null); }} onDone={done} />
       <Modal
         open={Boolean(inspectFor)}
-        onClose={() => setInspectFor(null)}
+        onClose={closeInspect}
         title={inspectFor?.title || 'Approval flow'}
         eyebrow={inspectFor ? `${inspectFor.module} · ${inspectFor.action}` : 'APPROVAL'}
         wide
         footer={
           inspectFor && inspectFor.status === 'pending' && canWrite && inspectFor.requester !== currentUser ? (
             <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => setInspectFor(null)}>Đóng</Button>
+              <Button variant="ghost" onClick={closeInspect}>Đóng</Button>
               <Button
                 variant="danger"
+                title={`Reject ${inspectFor.title}`}
                 onClick={() => {
                   const target = inspectFor;
-                  setInspectFor(null);
+                  closeInspect();
                   setDecisionFor(target);
                   setDecision('reject');
                 }}
@@ -434,9 +549,10 @@ export function ApprovalsPage() {
               </Button>
               <Button
                 variant="primary"
+                title={`Approve ${inspectFor.title}`}
                 onClick={() => {
                   const target = inspectFor;
-                  setInspectFor(null);
+                  closeInspect();
                   setDecisionFor(target);
                   setDecision('approve');
                 }}

@@ -50,6 +50,7 @@ export function assessWorkflowTransformation(
     const manualPct = Math.max(0, 100 - aiAssistedPct - workflowAutoPct - hitlGatePct);
     return {
       counts: raw.counts,
+      baseline: false,
       effortBreakdown: {
         ...eb,
         aiAssistedPct,
@@ -210,6 +211,7 @@ export function assessWorkflowTransformation(
       },
       lcdp: { totalPlugins: 0, publishedPlugins: 0, installedPlugins: 0 },
     },
+    baseline: true,
     effortBreakdown: {
       aiAssistedPct,
       workflowAutoPct,

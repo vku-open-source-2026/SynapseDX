@@ -12,13 +12,17 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
-  ClipboardList,
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
 import { api } from "../../lib/api";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   safeCellText,
+  buildWorkspaceRecordHref,
+  isSafeRecordId,
+  isSafeResourceKey,
+  isSafeWidgetId,
   type InstalledPlugin,
   type RuntimeWidget,
   type WorkflowSdkVersions,
@@ -28,10 +32,18 @@ import { MarkdownView } from "./CollectionViews";
 import { Modal } from "../Modal";
 import { Button } from "../ui";
 import { RuntimeWidgetCard } from "./RuntimeWidgetCard";
+import { CommonDashboard } from "./CommonDashboard";
+import {
+  WorkspaceIcon,
+  useWorkspaceIconPreference,
+  useWorkspaceIconUserKey,
+} from "./WorkspaceIcon";
+import { defaultWorkspaceIcon } from "../../lib/workspaceIcons";
 import { StructuredRecordView } from "./StructuredFieldView";
 import { RecordSelection, type SelectedRecord } from "./RecordSelection";
 import { WorkspaceModules } from "./WorkspaceNavigation";
 import { fieldLabel } from "./RecordTable";
+import { useI18n, fill } from "../../lib/i18n-context";
 import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
 import {
   DecisionPreReviewCard,
@@ -39,6 +51,60 @@ import {
   isReviewFormWidget,
   resolveTicketFlow,
 } from "./TicketWorkflowTracker";
+import { IncidentDetailView } from "./IncidentDetailView";
+import { GenericDetailView } from "./GenericDetailView";
+import { FullPageFormView } from "./FullPageFormView";
+import { actionVisualFor } from "./ActionStyle";
+
+function SectionTabButton({
+  active,
+  onSelect,
+  product,
+  page,
+  sectionId,
+  userKey,
+}: {
+  active: boolean;
+  onSelect?: () => void;
+  product: string;
+  page: string;
+  sectionId: string;
+  userKey: string;
+}) {
+  const itemKey = `section:${sectionId}`;
+  const fallback = defaultWorkspaceIcon(itemKey, product);
+  const { icon } = useWorkspaceIconPreference(
+    userKey,
+    product,
+    itemKey,
+    fallback,
+  );
+  return (
+    <Link
+      to="/workspace"
+      search={{
+        product: product as "city" | "sos" | "dx",
+        page,
+        section: sectionId,
+        module: undefined,
+        record: undefined,
+        resource: undefined,
+        widget: undefined,
+      }}
+      role="tab"
+      aria-selected={active}
+      onClick={() => onSelect?.()}
+      className={
+        active
+          ? "inline-flex items-center gap-1.5 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
+          : "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-dx-muted hover:bg-dx-subtle"
+      }
+    >
+      <WorkspaceIcon name={icon} size={13} className="shrink-0" />
+      {formatFieldLabel(sectionId)}
+    </Link>
+  );
+}
 
 export function OperationalPage({
   plugin,
@@ -53,17 +119,78 @@ export function OperationalPage({
   section?: string;
   onSelectSection?: (section: string) => void;
 }) {
+  const iconUserKey = useWorkspaceIconUserKey();
+  const { m } = useI18n();
+  const navigate = useNavigate();
+  const routeSearch = useSearch({ from: "/workspace" }) as unknown as {
+    product?: string;
+    page?: string;
+    section?: string;
+    module?: string;
+    record?: string;
+    resource?: string;
+    widget?: string;
+  };
   const [selected, setSelected] = useState<SelectedRecord | null>(null),
     [details, setDetails] = useState(false),
     [action, setAction] = useState<RuntimeWidget | null>(null),
-    [actionsOpen, setActionsOpen] = useState(false);
+    [actionsOpen, setActionsOpen] = useState(false),
+    [copied, setCopied] = useState(false);
+  const active =
+    section || plugin.widgets.find((widget) => widget.section)?.section;
   const select = useCallback(
     (resource: string, row: Record<string, unknown>, origin?: { widgetId: string; actionId: string }) => {
+      const id = String((row as Record<string, unknown>).id ?? "");
       setSelected({ resource, row, ...origin });
       setDetails(true);
+      setCopied(false);
+      // Push a shareable URL so the task opens in a new page/tab with query
+      // params and the link can be copied. Invalid ids stay modal-only.
+      if (resource && id && isSafeRecordId(id) && isSafeResourceKey(resource)) {
+        void navigate({
+          to: "/workspace",
+          search: {
+            product: plugin.product,
+            page: plugin.slug,
+            section: active,
+            module: undefined,
+            record: id,
+            resource,
+            widget:
+              origin?.widgetId && isSafeWidgetId(origin.widgetId)
+                ? origin.widgetId
+                : undefined,
+          },
+        }).catch(() => {});
+      }
     },
-    [],
+    [navigate, plugin.product, plugin.slug, active],
   );
+  const closeDetails = useCallback(() => {
+    setDetails(false);
+    setCopied(false);
+    void navigate({
+      to: "/workspace",
+      search: (prev: Record<string, unknown>) => {
+        const p = prev as unknown as {
+          product?: "city" | "sos" | "dx";
+          page?: string;
+          section?: string;
+          module?: string;
+        };
+        return {
+          product: (p.product ?? plugin.product) as "city" | "sos" | "dx",
+          page: p.page,
+          section: p.section,
+          module: p.module,
+          record: undefined,
+          resource: undefined,
+          widget: undefined,
+        };
+      },
+      replace: true,
+    }).catch(() => {});
+  }, [navigate, plugin.product]);
   const source = plugin.widgets.find(
     (widget) =>
       widget.id === selected?.widgetId && widget.resource === selected?.resource &&
@@ -95,8 +222,6 @@ export function OperationalPage({
         : null,
     [selected, detail.data],
   );
-  const active =
-    section || plugin.widgets.find((widget) => widget.section)?.section;
   const sections = useMemo(
     () => [
       ...new Set(
@@ -119,7 +244,85 @@ export function OperationalPage({
     setSelected(null);
     setDetails(false);
     setAction(null);
+    setCopied(false);
   }, [plugin.id, active]);
+  // Deep-link: open ?record=&resource=&widget= in a new page/tab with the
+  // details dialog open so the URL can be copied and shared.
+  useEffect(() => {
+    if (selected || details) return;
+    const record = routeSearch.record;
+    const resource = routeSearch.resource;
+    if (!record || !resource) return;
+    if (routeSearch.page && routeSearch.page !== plugin.slug) return;
+    if (routeSearch.product && routeSearch.product !== plugin.product) return;
+    if (!isSafeRecordId(record) || !isSafeResourceKey(resource)) return;
+    const widgetId =
+      routeSearch.widget && isSafeWidgetId(routeSearch.widget)
+        ? routeSearch.widget
+        : undefined;
+    const candidates = plugin.widgets.filter(
+      (w) =>
+        w.resource === resource &&
+        ["table", "list", "map", "kanban", "timeline"].includes(w.type),
+    );
+    if (!candidates.length) return;
+    const sourceWidget =
+      (widgetId && candidates.find((w) => w.id === widgetId)) || candidates[0];
+    setSelected({
+      resource,
+      row: { id: record },
+      widgetId: sourceWidget.id,
+      actionId: sourceWidget.onRowClick || "",
+    });
+    setDetails(true);
+  }, [
+    routeSearch.record,
+    routeSearch.resource,
+    routeSearch.widget,
+    routeSearch.page,
+    routeSearch.product,
+    plugin.id,
+    plugin.slug,
+    plugin.product,
+    selected,
+    details,
+  ]);
+  const sharePath = useMemo(() => {
+    const id = String(selected?.row.id ?? routeSearch.record ?? "");
+    const resource = String(selected?.resource ?? routeSearch.resource ?? "");
+    if (!id || !resource) return null;
+    return buildWorkspaceRecordHref(plugin.product, plugin.slug, {
+      record: id,
+      resource,
+      ...(selected?.widgetId || routeSearch.widget
+        ? { widget: String(selected?.widgetId ?? routeSearch.widget) }
+        : {}),
+      ...(active ? { section: active } : {}),
+    });
+  }, [
+    selected?.row.id,
+    selected?.resource,
+    selected?.widgetId,
+    routeSearch.record,
+    routeSearch.resource,
+    routeSearch.widget,
+    plugin.product,
+    plugin.slug,
+    active,
+  ]);
+  const copyShareLink = useCallback(async () => {
+    if (!sharePath) return;
+    const absolute =
+      typeof window !== "undefined"
+        ? `${window.location.origin}${sharePath}`
+        : sharePath;
+    try {
+      await navigator.clipboard.writeText(absolute);
+      setCopied(true);
+    } catch {
+      window.prompt(m.workspace.copyLinkPrompt, absolute);
+    }
+  }, [sharePath, m.workspace.copyLinkPrompt]);
   const forms = visible.filter(
     (widget) => widget.type === "form" && widget.presentation !== "inline",
   );
@@ -171,9 +374,18 @@ export function OperationalPage({
     return score(b) - score(a);
   });
   const openAction = (widget: RuntimeWidget) => {
+    // Preserve ?record=/resource/widget in the URL: opening the action-form
+    // modal keeps `selected` and never navigates, so Back from the form
+    // returns to the record detail instead of the list.
     setAction(widget);
     setActionsOpen(false);
-    setDetails(false);
+    // Full-page detail for all resources: keep `selected` so closing
+    // the form returns to the detail view instead of the list.
+  };
+  const closeAction = () => {
+    setAction(null);
+    // Return to full-page detail when it launched the form.
+    if (selected) setDetails(true);
   };
   const handleApplyAiSuggestion = (suggestion: "approve" | "reject") => {
     const match =
@@ -225,8 +437,8 @@ export function OperationalPage({
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-teal-600">
                 {plugin.product === "sos"
-                  ? "Emergency operations"
-                  : "Infrastructure operations"}
+                  ? m.workspace.productSos
+                  : m.workspace.productInfra}
               </p>
               <h1 className="mt-2 text-[28px] font-semibold tracking-tight sm:text-3xl">
                 {plugin.name}
@@ -246,18 +458,19 @@ export function OperationalPage({
                   variant="primary"
                 >
                   <Plus size={15} />
-                  New record
+                  {m.workspace.newRecord}
                 </RegisteredOpenButton>
               ) : null}
               {forms.length ? (
                 <button
                   type="button"
-                  aria-label="Actions"
+                  aria-label={m.workspace.actions}
+                  title={m.workspace.availableActions}
                   onClick={() => setActionsOpen(true)}
                   className="flex items-center gap-2 rounded-lg border border-dx-line bg-dx-surface px-3.5 py-2 text-xs font-medium hover:bg-dx-subtle"
                 >
                   <SlidersHorizontal size={14} />
-                  Actions
+                  {m.workspace.actions}
                   <span className="rounded-full bg-dx-subtle px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-dx-muted">
                     {forms.length}
                   </span>
@@ -268,31 +481,112 @@ export function OperationalPage({
           {sections.length > 1 && onSelectSection && !hasInlineSectionNav ? (
             <div
               role="tablist"
-              aria-label="Workspace sections"
+              aria-label={m.workspace.sectionsLabel}
               className="flex flex-wrap gap-1.5 rounded-xl border border-dx-line bg-dx-surface p-1.5"
             >
-              {sections.map((sectionId) => {
-                const isActive = sectionId === active;
-                return (
-                  <button
-                    key={sectionId}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => onSelectSection(sectionId)}
-                    className={
-                      isActive
-                        ? "rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
-                        : "rounded-lg px-3 py-1.5 text-xs font-medium text-dx-muted hover:bg-dx-subtle"
-                    }
-                  >
-                    {formatFieldLabel(sectionId)}
-                  </button>
-                );
-              })}
+              {sections.map((sectionId) => (
+                <SectionTabButton
+                  key={sectionId}
+                  active={sectionId === active}
+                  onSelect={() => onSelectSection(sectionId)}
+                  product={plugin.product}
+                  page={plugin.slug}
+                  sectionId={sectionId}
+                  userKey={iconUserKey}
+                />
+              ))}
             </div>
           ) : null}
+          {active === "tasks" ||
+          (plugin.slug.endsWith("-common-workspace") &&
+            (active === "workspace" || active === "projects")) ? (
+            <CommonDashboard product={plugin.product} />
+          ) : null}
+          {action ? (
+            <FullPageFormView
+              title={action.title}
+              eyebrow={plugin.name}
+              onBack={closeAction}
+              wide
+            >
+              <div className="space-y-4">
+                {current && current.resource === action.resource ? (
+                  <>
+                    <TicketWorkflowStepper
+                      resource={action.resource || selected?.resource}
+                      record={current.row}
+                      compact
+                    />
+                    {isReviewFormWidget(action) ? (
+                      <DecisionPreReviewCard
+                        resource={action.resource || selected?.resource}
+                        record={current.row}
+                        autoEvaluate
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+                {render(action)}
+              </div>
+            </FullPageFormView>
+          ) : details && current && selected?.resource ? (
+            <div className="rounded-2xl border border-dx-line bg-dx-surface/50 p-4 sm:p-6">
+              {detail.isError ? (
+                <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 text-xs text-rose-600">
+                  <span>
+                    {m.workspace.detailsLoadError} {detail.error.message}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void detail.refetch()}
+                    className="rounded-lg border border-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50"
+                  >
+                    {m.workspace.tryAgain}
+                  </button>
+                </div>
+              ) : null}
+              {selected.resource === "incidents" ? (
+                <>
+                  <IncidentDetailView
+                    record={current.row}
+                    resource={selected.resource}
+                    widgets={plugin.widgets}
+                    onBack={closeDetails}
+                    onOpenAction={openAction}
+                    sharePath={sharePath}
+                    onCopyLink={() => void copyShareLink()}
+                    copied={copied}
+                  />
+                  {reviewableResource && current ? (
+                    <div className="mt-4">
+                      <DecisionPreReviewCard
+                        resource={selected?.resource}
+                        record={current.row}
+                        onApplySuggestion={handleApplyAiSuggestion}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <GenericDetailView
+                  record={current.row}
+                  resource={selected.resource}
+                  widgets={plugin.widgets}
+                  onBack={closeDetails}
+                  onOpenAction={openAction}
+                  sharePath={sharePath}
+                  onCopyLink={() => void copyShareLink()}
+                  copied={copied}
+                />
+              )}
+            </div>
+          ) : (
           <div className="grid grid-cols-12 gap-5">
+            {content.length === 0 ? (
+              <div className="col-span-12 rounded-xl border border-dashed border-dx-line p-6 text-center text-sm text-dx-muted">
+                {m.workspace.emptySection}
+              </div>
+            ) : null}
             {content.map((widget) => (
               <div
                 key={widget.id}
@@ -310,39 +604,43 @@ export function OperationalPage({
               </div>
             ))}
           </div>
+          )}
           <Modal
             open={actionsOpen}
             onClose={() => setActionsOpen(false)}
-            title="Available actions"
+            title={m.workspace.availableActions}
             eyebrow={plugin.name}
           >
             <div className="space-y-2">
-              {forms.map((widget) => (
+              {forms.map((widget) => {
+                const { Icon, softButton } = actionVisualFor(widget);
+                return (
                 <RegisteredOpenButton
                   widgets={plugin.widgets}
                   widget={widget}
                   key={widget.id}
-                  className="flex w-full items-center gap-3 rounded-xl border border-dx-line p-4 text-left hover:bg-dx-subtle"
+                  className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left ${softButton}`}
                 >
-                  <ClipboardList size={18} className="text-teal-600" />
+                  <Icon size={18} className="shrink-0" />
                   <span className="flex-1">
                     <span className="block text-sm font-medium">
                       {widget.title}
                     </span>
-                    <span className="mt-1 block text-xs text-dx-muted">
+                    <span className="mt-1 block text-xs opacity-80">
                       {formatEnumLabel(widget.action || "execute")} ·{" "}
-                      {fieldLabel(widget.resource || "Action")}
+                      {fieldLabel(widget.resource || m.workspace.defaultActionTitle)}
                     </span>
                   </span>
                   <ArrowRight size={14} />
                 </RegisteredOpenButton>
-              ))}
+                );
+              })}
             </div>
           </Modal>
           <Modal
-            open={!!action}
-            onClose={() => setAction(null)}
-            title={action?.title || "Action"}
+            open={false}
+            onClose={closeAction}
+            title={action?.title || m.workspace.defaultActionTitle}
             eyebrow={plugin.name}
             wide={Boolean(action && current && (isReviewFormWidget(action) || currentFlow?.supported))}
           >
@@ -369,17 +667,35 @@ export function OperationalPage({
             ) : null}
           </Modal>
           <Modal
-            open={details}
-            onClose={() => setDetails(false)}
+            open={false}
+            onClose={closeDetails}
             title={safeCellText(
               current?.row.name ?? current?.row.title ?? current?.row.id,
             )}
-            eyebrow={fieldLabel(selected?.resource || "Record")}
+            eyebrow={fieldLabel(selected?.resource || m.workspace.recordLabel)}
             wide
             footer={
-              sortedRecordActions.length ? (
-                <div className="flex flex-wrap gap-2">
-                  {sortedRecordActions.map((widget) => {
+              <div className="flex flex-wrap items-center gap-2">
+                {sharePath ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void copyShareLink()}
+                      className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
+                    >
+                      {copied ? m.workspace.copied : m.workspace.copyLink}
+                    </button>
+                    <a
+                      href={sharePath}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
+                    >
+                      {m.workspace.openInNewTab}
+                    </a>
+                  </>
+                ) : null}
+                {sortedRecordActions.map((widget) => {
                     const recommended = isRecommendedAction(widget);
                     const aiSuggested = isAiSuggestedButton(widget);
                     return (
@@ -398,20 +714,28 @@ export function OperationalPage({
                         <span>{widget.title}</span>
                         {aiSuggested ? (
                           <span className="ml-1 rounded bg-white/25 px-1.5 py-0.5 text-[10px] font-bold uppercase">
-                            AI gợi ý
+                            {m.workspace.aiSuggested}
                           </span>
                         ) : null}
                       </RegisteredOpenButton>
                     );
                   })}
-                </div>
-              ) : undefined
+              </div>
             }
           >
             {detail.isError ? (
-              <p role="alert" className="mb-4 text-xs text-rose-600">
-                The full record could not be loaded. {detail.error.message}
-              </p>
+              <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 text-xs text-rose-600">
+                <span>
+                  {m.workspace.detailsLoadError} {detail.error.message}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void detail.refetch()}
+                  className="rounded-lg border border-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50"
+                >
+                  {m.workspace.tryAgain}
+                </button>
+              </div>
             ) : null}
             {current && currentFlow?.supported ? (
               <div className="mb-5 space-y-4">
@@ -471,11 +795,17 @@ function RegisteredOpenButton({
         w.operation?.kind === "openForm" &&
         w.operation.target === widget.id,
     );
+  const { m } = useI18n();
   return (
     <Button
       className={className}
       variant={variant}
       disabled={!open}
+      title={
+        open
+          ? fill(m.workspace.openFormTitle, { title: widget.title })
+          : fill(m.workspace.openFormUnavailable, { title: widget.title })
+      }
       onClick={() => {
         onBefore?.();
         if (open) void actions?.run(open.id).catch(() => {});

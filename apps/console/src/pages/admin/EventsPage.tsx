@@ -34,6 +34,7 @@ export function EventsPage() {
     retry: false,
   });
   const items = feed.data?.items ?? [];
+  const capped = items.length >= 100;
 
   if (!readable) {
     return (
@@ -48,7 +49,7 @@ export function EventsPage() {
       <CardHeader
         eyebrow="EVENT FEED"
         title="Capability events"
-        description={`Stream-backed, at-least-once. Cursor ${feed.data?.nextCursor || '—'}.`}
+        description={`Stream-backed, at-least-once. Cursor ${feed.data?.nextCursor || '—'}.${capped ? ' Showing latest 100 — refine filters.' : ''}`}
         actions={
           <Button variant="ghost" onClick={() => void feed.refetch()} aria-label="Refresh events">
             <RefreshCw size={15} /> Refresh

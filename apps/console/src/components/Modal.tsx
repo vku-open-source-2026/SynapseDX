@@ -14,6 +14,7 @@ export function Modal({
   footer,
   wide,
   studio,
+  describedBy,
 }: {
   open: boolean;
   onClose: () => void;
@@ -23,20 +24,50 @@ export function Modal({
   footer?: React.ReactNode;
   wide?: boolean;
   studio?: boolean;
+  describedBy?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    triggerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const panel = panelRef.current;
+        if (!panel) return;
+        const focusables = panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = originalOverflow;
       document.removeEventListener('keydown', onKey);
+      triggerRef.current?.focus?.();
     };
   }, [open, onClose]);
 
@@ -59,6 +90,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={describedBy}
         className={cn(
           'relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-transparent bg-white shadow-2xl dark:border-[#1f2c40] dark:bg-[#101a2a]',
           studio ? 'max-w-[1400px]' : wide ? 'max-w-5xl' : 'max-w-xl',

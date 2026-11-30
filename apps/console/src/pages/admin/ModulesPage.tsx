@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useEffect, useState } from 'react';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, ArrowRight, ArrowUpRight, LayoutTemplate, Search } from 'lucide-react';
 import { MODULE_CATALOG, CapabilityModule } from '../../components/workspaces/CapabilityModule';
+import { WorkspaceIcon } from '../../components/workspaces/WorkspaceIcon';
 import { Button, Card } from '../../components/ui';
 import { canOpenView, type ConsoleView } from '../../lib/rbac';
 import { useAuthStore } from '../../stores/authStore';
@@ -119,9 +120,17 @@ const CORE_LANE_LINKS: CoreLaneLink[] = [
 
 export function ModulesPage() {
   const context = useAuthStore((state) => state.context);
-  const [active, setActive] = useState(window.location.hash.slice(1));
+  // Read ?module= on mount to preselect the H-D-P-I lane (complements the
+  // route-level hash-sync which writes hash from search; hash stays as-is).
+  const routeSearch = useSearch({ from: '/admin/modules' }) as unknown as { module?: string };
+  const [active, setActive] = useState(() => window.location.hash.slice(1) || routeSearch.module || '');
   const [search, setSearch] = useState('');
   const [targetApp, setTargetApp] = useState('city');
+  useEffect(() => {
+    if (routeSearch.module && !window.location.hash.slice(1)) {
+      setActive(routeSearch.module);
+    }
+  }, [routeSearch.module]);
   useEffect(() => {
     const change = () => setActive(window.location.hash.slice(1));
     window.addEventListener('hashchange', change);
@@ -221,10 +230,11 @@ export function ModulesPage() {
                 aria-current={entry.id === item.id ? 'page' : undefined}
                 className={
                   entry.id === item.id
-                    ? 'shrink-0 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-                    : 'shrink-0 rounded-lg px-3 py-2 text-xs text-dx-muted hover:bg-dx-subtle'
+                    ? 'inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+                    : 'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-dx-muted hover:bg-dx-subtle'
                 }
               >
+                <WorkspaceIcon name={item.icon} size={13} />
                 {item.label}
               </a>
             ))}
@@ -275,7 +285,12 @@ export function ModulesPage() {
                       className="group p-5 transition hover:border-indigo-300 hover:shadow-md"
                     >
                       <div className="flex items-center justify-between">
-                        <h3 className="font-semibold text-dx-fg">{item.label}</h3>
+                        <h3 className="flex items-center gap-2 font-semibold text-dx-fg">
+                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300">
+                            <WorkspaceIcon name={item.icon} size={15} />
+                          </span>
+                          {item.label}
+                        </h3>
                         <ArrowUpRight
                           size={16}
                           className="text-dx-muted group-hover:text-indigo-500"

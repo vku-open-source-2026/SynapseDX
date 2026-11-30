@@ -33,7 +33,7 @@ export function AdminLayout() {
   }, []);
 
   if (!session) {
-    return <Navigate to="/login" search={{ redirect: location.pathname }} />;
+    return <Navigate to="/login" search={{ redirect: location.pathname + location.search + location.hash }} />;
   }
 
   if (status === "unavailable") {
@@ -74,6 +74,9 @@ export function AdminLayout() {
           page: undefined,
           section: undefined,
           module: undefined,
+          record: undefined,
+          resource: undefined,
+          widget: undefined,
         }}
         replace
       />

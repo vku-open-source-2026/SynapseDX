@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Records pipeline: pick a dataset, browse/create/bulk-import/edit/delete records. */
-import React, { useEffect, useMemo, useState } from 'react';
-import { useSearch } from '@tanstack/react-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Upload, RefreshCw, Trash2, Eye, Edit3 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -100,6 +100,7 @@ function RecordFormModal({
         await api.patch(`/v1/capabilities/datasets/${encodeURIComponent(dataset.id)}/records/${encodeURIComponent(initial.id)}`, {
           data,
           ifVersion: initial.version,
+          ...(dataset.status === 'published' ? { publish } : {}),
         });
         push('Record updated.');
       } else {
@@ -129,7 +130,7 @@ function RecordFormModal({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant="primary" form="record-form" type="submit" disabled={busy || !dataset}>
+          <Button variant="primary" form="record-form" type="submit" disabled={busy || !dataset} title={!dataset ? "Select a dataset first" : busy ? "Saving…" : initial ? "Save record" : "Create record"}>
             {busy ? 'Saving…' : initial ? 'Save record' : 'Create record'}
           </Button>
         </>
@@ -141,11 +142,11 @@ function RecordFormModal({
             <input className={inputClassName} value={recordId} onChange={(event) => setRecordId(event.target.value)} placeholder="asset-001" />
           </Field>
         ) : null}
-        <div className="flex items-center gap-2" role="tablist">
-          <Button type="button" variant={tab === 'visual' ? 'primary' : 'ghost'} onClick={() => setTab('visual')}>
+        <div className="flex items-center gap-2" role="group" aria-label="Record editor view">
+          <Button type="button" variant={tab === 'visual' ? 'primary' : 'ghost'} aria-pressed={tab === 'visual'} onClick={() => setTab('visual')}>
             Trực quan &amp; Flow
           </Button>
-          <Button type="button" variant={tab === 'json' ? 'primary' : 'ghost'} onClick={() => setTab('json')}>
+          <Button type="button" variant={tab === 'json' ? 'primary' : 'ghost'} aria-pressed={tab === 'json'} onClick={() => setTab('json')}>
             Chỉnh sửa JSON
           </Button>
         </div>
@@ -238,7 +239,7 @@ function BulkImportModal({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant="primary" form="bulk-form" type="submit" disabled={busy || !dataset}>
+          <Button variant="primary" form="bulk-form" type="submit" disabled={busy || !dataset} title={!dataset ? "Select a dataset first" : busy ? "Importing…" : "Import records"}>
             {busy ? 'Importing…' : 'Import records'}
           </Button>
         </>
@@ -258,7 +259,12 @@ export function RecordsPage() {
   const context = useAuthStore((state) => state.context);
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
-  const search = useSearch({ strict: false }) as { dataset?: string };
+  const search = useSearch({ from: '/admin/records' });
+  const navigate = useNavigate();
+  // Router is read once on mount (dataset + offset); afterwards state writes
+  // back with replace so the URL stays shareable without growing history.
+  const initialSearchRef = useRef(search);
+  const initializedRef = useRef(false);
 
   const readable = can(context, 'records:read');
   const writable = can(context, 'records:write');
@@ -270,13 +276,37 @@ export function RecordsPage() {
     enabled: readable,
   });
   const datasets = datasetsQuery.data ?? [];
-  const [selectedId, setSelectedId] = useState<string>('');
+  const [selectedId, setSelectedId] = useState<string>(initialSearchRef.current.dataset ?? '');
+  const [offset, setOffset] = useState<number>(initialSearchRef.current.offset ?? 0);
 
   useEffect(() => {
-    if (!datasets.length) return;
-    const fromQuery = search?.dataset && datasets.some((dataset) => dataset.id === search.dataset) ? search.dataset : undefined;
-    setSelectedId((current) => current || fromQuery || datasets[0].id);
-  }, [datasets, search?.dataset]);
+    if (!datasets.length || initializedRef.current) return;
+    initializedRef.current = true;
+    const initial = initialSearchRef.current;
+    const fromQuery = initial.dataset && datasets.some((dataset) => dataset.id === initial.dataset)
+      ? initial.dataset
+      : undefined;
+    if (fromQuery) {
+      setSelectedId(fromQuery);
+      setOffset(initial.offset ?? 0);
+    } else {
+      setSelectedId((current) => (current && datasets.some((dataset) => dataset.id === current) ? current : datasets[0].id));
+      setOffset(0);
+    }
+    // Read-once: datasets arriving is the only trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datasets]);
+
+  // Write dataset + offset back to the router with replace.
+  useEffect(() => {
+    if (!initializedRef.current || !selectedId) return;
+    if (search.dataset === selectedId && (search.offset ?? 0) === offset) return;
+    void navigate({
+      to: '/admin/records',
+      search: { dataset: selectedId || undefined, offset: offset || undefined },
+      replace: true,
+    });
+  }, [navigate, search.dataset, search.offset, selectedId, offset]);
 
   const selected = useMemo(
     () => datasets.find((dataset) => dataset.id === selectedId) ?? null,
@@ -284,15 +314,16 @@ export function RecordsPage() {
   );
 
   const recordsQuery = useQuery({
-    queryKey: ['records', selectedId],
+    queryKey: ['records', selectedId, offset],
     enabled: readable && Boolean(selectedId),
     queryFn: () =>
       api.get<{ items?: RecordDto[]; total?: number }>(
-        `/v1/capabilities/datasets/${encodeURIComponent(selectedId)}/records?limit=100&orderBy=updatedAt:desc`,
+        `/v1/capabilities/datasets/${encodeURIComponent(selectedId)}/records?limit=100&offset=${offset}&orderBy=updatedAt:desc`,
       ),
     retry: false,
   });
   const items = recordsQuery.data?.items ?? [];
+  const recordsTotal = recordsQuery.data?.total ?? items.length;
 
   const [recordFormOpen, setRecordFormOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<RecordDto | null>(null);
@@ -325,11 +356,11 @@ export function RecordsPage() {
         actions={
           <div className="flex items-center gap-2">
             {selected ? <Pill tone={selected.status === 'published' ? 'ok' : selected.status === 'revoked' ? 'bad' : 'neutral'}>{selected.status || 'draft'}</Pill> : null}
-            <Button variant="ghost" onClick={() => void recordsQuery.refetch()} aria-label="Refresh records"><RefreshCw size={15} /></Button>
+            <Button variant="ghost" onClick={() => void recordsQuery.refetch()} aria-label="Refresh records" title="Reload records"><RefreshCw size={15} /></Button>
             {writable && selected ? (
               <>
-                <Button variant="ghost" onClick={() => setBulkOpen(true)}><Upload size={15} /> Bulk import</Button>
-                <Button variant="primary" onClick={() => { setEditingRecord(null); setRecordFormOpen(true); }}><Plus size={16} /> New record</Button>
+                <Button variant="ghost" onClick={() => setBulkOpen(true)} title="Import up to 100 records from JSON"><Upload size={15} /> Bulk import</Button>
+                <Button variant="primary" onClick={() => { setEditingRecord(null); setRecordFormOpen(true); }} title="Create a new record"><Plus size={16} /> New record</Button>
               </>
             ) : null}
           </div>
@@ -341,7 +372,7 @@ export function RecordsPage() {
           aria-label="Choose dataset"
           className={`${selectClassName} max-w-sm`}
           value={selectedId}
-          onChange={(event) => setSelectedId(event.target.value)}
+          onChange={(event) => { setSelectedId(event.target.value); setOffset(0); }}
         >
           {datasets.map((dataset) => (
             <option key={dataset.id} value={dataset.id}>
@@ -435,6 +466,7 @@ export function RecordsPage() {
                     <button
                       type="button"
                       onClick={() => setInspectRecord(record)}
+                      title={`Inspect record ${record.id}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <Eye size={12} /> Flow
@@ -444,6 +476,7 @@ export function RecordsPage() {
                         <button
                           type="button"
                           className="text-xs font-semibold text-blue-700 hover:underline"
+                          title={`Edit record ${record.id}`}
                           onClick={() => { setEditingRecord(record); setRecordFormOpen(true); }}
                         >
                           Edit
@@ -451,6 +484,7 @@ export function RecordsPage() {
                         <button
                           type="button"
                           aria-label={`Delete record ${record.id}`}
+                          title={`Delete record ${record.id}`}
                           className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                           onClick={() => setDeleteFor(record)}
                         >
@@ -467,14 +501,29 @@ export function RecordsPage() {
             })}
             {items.length === 0 ? (
               <Tr>
-                <Td colSpan={6} className="px-5 py-6 text-center text-sm text-slate-500">
-                  No records in this dataset yet.
+                <Td colSpan={6} className="px-5 py-6 text-center">
+                  <p className="text-sm text-slate-500">No records in this dataset yet.</p>
+                  {writable && selected ? (
+                    <div className="mt-3 flex items-center justify-center gap-2">
+                      <Button variant="primary" onClick={() => { setEditingRecord(null); setRecordFormOpen(true); }}><Plus size={16} /> New record</Button>
+                      <Button variant="ghost" onClick={() => setBulkOpen(true)}><Upload size={15} /> Bulk import</Button>
+                    </div>
+                  ) : null}
                 </Td>
               </Tr>
             ) : null}
           </tbody>
         </TableShell>
       )}
+      {selected && recordsTotal > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+          <span>Showing {offset + 1}–{Math.min(offset + 100, recordsTotal)} of {recordsTotal}</span>
+          <div className="flex gap-2">
+            <Button variant="ghost" disabled={offset === 0 || recordsQuery.isFetching} title={offset === 0 ? "Already at the first page" : "Previous page"} onClick={() => setOffset((current) => Math.max(0, current - 100))}>Previous</Button>
+            <Button variant="ghost" disabled={offset + 100 >= recordsTotal || recordsQuery.isFetching} title={offset + 100 >= recordsTotal ? "Already at the last page" : "Next page"} onClick={() => setOffset((current) => current + 100)}>Next</Button>
+          </div>
+        </div>
+      ) : null}
 
       <RecordFormModal
         open={recordFormOpen}
@@ -515,6 +564,20 @@ export function RecordsPage() {
       >
         {inspectRecord ? (
           <div className="space-y-4">
+            {recordsQuery.isError ? (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-600">
+                <span>
+                  The record list could not be refreshed. {(recordsQuery.error as Error)?.message}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void recordsQuery.refetch()}
+                  className="rounded-lg border border-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : null}
             <TicketWorkflowStepper
               resource={inferredResource}
               record={(inspectRecord.data as Record<string, unknown>) || {}}

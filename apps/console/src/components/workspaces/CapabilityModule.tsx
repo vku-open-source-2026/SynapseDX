@@ -13,12 +13,14 @@ import { QualityModule } from '../../pages/admin/modules/QualityModule';
 import { OcrModule } from '../../pages/admin/modules/OcrModule';
 import { AgentsModule } from '../../pages/admin/modules/AgentsModule';
 import { AssistantModule } from '../../pages/admin/modules/AssistantModule';
+import type { WorkspaceIconName } from '../../lib/workspaceIcons';
 
 export const MODULE_CATALOG = [
   {
     id: 'inbox',
     label: 'Inbox',
     lane: 'H',
+    icon: 'inbox',
     description: 'Messages and team collaboration',
     component: InboxModule,
   },
@@ -26,6 +28,7 @@ export const MODULE_CATALOG = [
     id: 'workspace',
     label: 'Workspace & wiki',
     lane: 'H',
+    icon: 'book-open',
     description: 'Knowledge, pages and PARA folders',
     component: WorkspaceModule,
   },
@@ -33,6 +36,7 @@ export const MODULE_CATALOG = [
     id: 'tasks',
     label: 'Tasks',
     lane: 'H',
+    icon: 'clipboard-check',
     description: 'Your app team’s task board',
     component: TasksModule,
   },
@@ -40,6 +44,7 @@ export const MODULE_CATALOG = [
     id: 'reports',
     label: 'Reports',
     lane: 'D',
+    icon: 'bar-chart',
     description: 'Reports and business intelligence',
     component: ReportsModule,
   },
@@ -47,6 +52,7 @@ export const MODULE_CATALOG = [
     id: 'quality',
     label: 'Data quality',
     lane: 'D',
+    icon: 'shield-check',
     description: 'Validation, contracts and lineage rules',
     component: QualityModule,
   },
@@ -54,6 +60,7 @@ export const MODULE_CATALOG = [
     id: 'forms',
     label: 'Forms & process',
     lane: 'P',
+    icon: 'file-check',
     description: 'Forms, approvals and processes',
     component: FormsModule,
   },
@@ -61,6 +68,7 @@ export const MODULE_CATALOG = [
     id: 'projects',
     label: 'Projects',
     lane: 'P',
+    icon: 'folder-kanban',
     description: 'Portfolio, milestones and capacity',
     component: ProjectsModule,
   },
@@ -68,6 +76,7 @@ export const MODULE_CATALOG = [
     id: 'people',
     label: 'People & KPIs',
     lane: 'P',
+    icon: 'users',
     description: 'People, goals and performance',
     component: PeopleModule,
   },
@@ -75,6 +84,7 @@ export const MODULE_CATALOG = [
     id: 'assistant',
     label: 'Assistant',
     lane: 'I',
+    icon: 'bot',
     description: 'Ask questions and find knowledge',
     component: AssistantModule,
   },
@@ -82,6 +92,7 @@ export const MODULE_CATALOG = [
     id: 'agents',
     label: 'Agents',
     lane: 'I',
+    icon: 'sparkles',
     description: 'Manage intelligent agents',
     component: AgentsModule,
   },
@@ -89,10 +100,18 @@ export const MODULE_CATALOG = [
     id: 'ocr',
     label: 'OCR queue',
     lane: 'I',
+    icon: 'scan-text',
     description: 'Document extraction and human review',
     component: OcrModule,
   },
-] as const;
+] as const satisfies readonly {
+  id: string;
+  label: string;
+  lane: 'H' | 'D' | 'P' | 'I';
+  icon: WorkspaceIconName;
+  description: string;
+  component: unknown;
+}[];
 export function CapabilityModule({ module, product = 'city' }: { module: string; product?: string }) {
   const client = useMemo(() => new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}}), [product]);
   const entry = MODULE_CATALOG.find((item) => item.id === module);

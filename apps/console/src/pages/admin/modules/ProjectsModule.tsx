@@ -58,7 +58,9 @@ export function ProjectsModule() {
             </Thead>
             <tbody>
               {rows.map((project) => {
-                const gatePending = project.gates?.some((gate) => gate.status !== 'approved');
+                const gates = project.gates ?? [];
+                const gatePending = gates.some((gate) => gate.status !== 'approved');
+                const gateLabel = gates.length === 0 ? 'No gates' : gatePending ? 'HITL pending' : 'Approved';
                 return (
                   <Tr key={project.id}>
                     <Td>
@@ -71,7 +73,7 @@ export function ProjectsModule() {
                       {project.startDate?.slice(0, 10) || '—'} → {project.endDate?.slice(0, 10) || '—'}
                     </Td>
                     <Td>
-                      <Pill tone={gatePending ? 'warn' : 'ok'}>{gatePending ? 'HITL pending' : 'Approved'}</Pill>
+                      <Pill tone={gates.length === 0 ? 'neutral' : gatePending ? 'warn' : 'ok'}>{gateLabel}</Pill>
                     </Td>
                     <Td className="font-mono text-xs">{project.stage || 1}</Td>
                   </Tr>

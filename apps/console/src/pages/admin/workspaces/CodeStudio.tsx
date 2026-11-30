@@ -39,6 +39,7 @@ export function CodeStudio({
   } | null>(null);
   const [logs, setLogs] = useState<StudioLog[]>([]),
     [example, setExample] = useState("interactive");
+  const [view, setView] = useState<"files" | "preview" | "result">("files");
   const inputs = widgets.filter((w) =>
     ["metric", "table", "chart", "list", "map", "kanban", "timeline"].includes(
       w.type,
@@ -199,8 +200,27 @@ export function CodeStudio({
           </div>
         </div>
         {error ? <ModalError message={error} /> : null}
-        <div className="grid gap-5 lg:grid-cols-2">
-          <div className="min-w-0">
+        <div
+          role="tablist"
+          aria-label="Studio panes"
+          className="mb-4 flex gap-1 xl:hidden"
+        >
+          {(["files", "preview", "result"] as const).map((name) => (
+            <button
+              key={name}
+              role="tab"
+              aria-selected={view === name}
+              onClick={() => setView(name)}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${view === name ? "bg-indigo-100 text-indigo-700" : "text-dx-muted"}`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(260px,0.8fr)]">
+          <div
+            className={`max-h-[80vh] min-w-0 overflow-auto ${view === "files" ? "" : "hidden"} xl:block`}
+          >
             <div
               className="mb-2 flex gap-1"
               role="tablist"
@@ -312,7 +332,9 @@ export function CodeStudio({
               </label>
             </details>
           </div>
-          <div className="min-w-0 space-y-3">
+          <div
+            className={`max-h-[80vh] min-w-0 space-y-3 overflow-auto ${view === "preview" ? "" : "hidden"} xl:block`}
+          >
             <div className="flex items-center justify-between text-xs font-semibold">
               <span>Live preview</span>
               <span className="rounded-full bg-teal-50 px-3 py-1 text-teal-700">
@@ -334,6 +356,11 @@ export function CodeStudio({
                 Run preview to test this component.
               </div>
             )}
+          </div>
+          <div
+            className={`max-h-[80vh] min-w-0 space-y-3 overflow-auto ${view === "result" ? "" : "hidden"} xl:block`}
+          >
+            <p className="text-xs font-semibold">Result & console</p>
             <div className="overflow-hidden rounded-xl bg-[#101b2c] text-slate-200">
               <p className="flex items-center gap-2 border-b border-slate-700 px-4 py-3 text-xs font-semibold">
                 <Terminal size={14} />

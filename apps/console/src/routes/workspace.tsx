@@ -15,6 +15,14 @@ export const Route = createFileRoute('/workspace')({
     page: typeof search.page === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(search.page) ? search.page : undefined,
     section:typeof search.section==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(search.section)?search.section:undefined,
     module: typeof search.module === 'string' && (CAPABILITY_MODULES as readonly string[]).includes(search.module) ? search.module : undefined,
+    // Deep-link a single record so a task can be opened in a new page/tab
+    // via a copyable URL such as
+    // `/workspace?product=city&page=city-maintenance-workshop&resource=maintenance&widget=maintenance-table&record=<id>`.
+    // Validation mirrors the Tier-1 record-id contract; invalid values are
+    // dropped instead of breaking the page.
+    record: typeof search.record === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.record) ? search.record : undefined,
+    resource: typeof search.resource === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(search.resource) ? search.resource : undefined,
+    widget: typeof search.widget === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(search.widget) ? search.widget : undefined,
   }),
   component: WorkspacePage,
 });

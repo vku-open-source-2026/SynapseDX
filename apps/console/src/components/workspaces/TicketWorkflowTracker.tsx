@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api } from "../../lib/api";
 import type { RuntimeWidget } from "../../lib/workspaces";
+import { useI18n } from "../../lib/i18n-context";
 import { cn } from "../../lib/utils";
 
 export interface FlowStep {
@@ -1238,6 +1239,7 @@ export function DecisionPreReviewCard({
   onApplySuggestion?: (suggestion: "approve" | "reject", result: DecisionRouteResult) => void;
 }) {
   const row = record || {};
+  const { m } = useI18n();
   const savedTriage = extractAiTriage(row);
   const [live, setLive] = useState<DecisionRouteResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1253,7 +1255,7 @@ export function DecisionPreReviewCard({
       const result = await evaluateWithDecisionModel(resource, row);
       setLive(result);
     } catch (failure) {
-      setError((failure as Error)?.message || "Không thể gọi Synapse Decision Engine");
+      setError((failure as Error)?.message || m.workspace.decisionCallFailed);
     } finally {
       setLoading(false);
     }
@@ -1342,7 +1344,7 @@ export function DecisionPreReviewCard({
           className="inline-flex items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle disabled:opacity-60"
         >
           {loading ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-          {live || savedTriage ? "Đánh giá lại" : "Chạy Decision Model"}
+          {live || savedTriage ? m.workspace.reevaluate : m.workspace.runDecision}
         </button>
       </div>
 
@@ -1400,7 +1402,9 @@ export function DecisionPreReviewCard({
                 )}
               >
                 <Sparkles size={12} />
-                Áp dụng gợi ý AI ({effectiveChoice === "reject" ? "Từ chối" : "Phê duyệt"})
+                {effectiveChoice === "reject"
+                  ? m.workspace.applySuggestionReject
+                  : m.workspace.applySuggestionApprove}
               </button>
             </div>
           ) : null}

@@ -73,6 +73,20 @@ record tables, current-page CSV export, record details and contextual action
 forms. Delete actions require confirmation. Workflow acceptance is displayed as
 pending processing; the UI does not claim asynchronous mutations have completed.
 
+## Shareable task URLs and LCDP page links
+
+Every record row renders a real `href` (`buildWorkspaceRecordHref`) with
+`?record=<id>&resource=<key>&widget=<id>`, so Ctrl/Cmd-click, middle-click and
+long-press copy the link or open it in a new tab. Opening the URL reopens the
+same details dialog via the deep-link effect. The dialog footer offers
+**Copy link** (clipboard plus `window.prompt` fallback) and **Open in new tab**.
+Example: `/workspace?product=city&page=city-maintenance-workshop`
+`&record=69d3ec8c971b714ef1caea32&resource=maintenance`
+`&widget=maintenance-table`. Invalid ids stay modal-only and never navigate.
+Section, module and page targets use the same shareable page `href` pattern.
+Disabled navigation renders as a non-focusable `span` (`tabIndex={-1}`,
+`aria-disabled`), never a focusable link, with the reason in its tooltip.
+
 Map widgets use Leaflet with the configured DX VietMap tiles and real WGS84
 coordinates/GeoJSON. Invalid/missing locations do not become 0,0. Controls include
 fit, zoom, overlays, fullscreen and **Search this area**: the current viewport is
@@ -213,6 +227,23 @@ to screen readers and hover titles. The browser remembers this layout preference
 across pages and reloads. Mobile navigation always opens at its full width.
 Code Studio labels the selected widget ID; Apply code changes only that widget.
 Other widgets and the page's app, roles and workflow bindings stay untouched.
+
+## Sidebar and tab icon personalisation
+
+Every Common workspace sidebar row has a semantic icon: pages, modules and
+sections use curated defaults instead of a generic document glyph.
+SynapseCity and SynapseCitySOS keep distinct defaults (for example Building for
+City, Siren for SOS; company mailbox versus dispatch radio), and section tabs
+follow the selected app.
+
+Members can personalise any sidebar row without editing the published plugin.
+The pencil button on a row opens an icon picker with search and a reset action.
+The choice is stored in browser storage per member, app and item, synchronised
+across open tabs, and shared by every navigation surface that uses the same item
+key (so changing the Inbox icon in the sidebar also updates its Common workspace
+tab). Icon names are checked against a curated registry; stored values can never
+inject markup or components. Preferences are presentation state only and do not
+change business data, plugin drafts or other members' views.
 
 ## Studio header and named actions
 
@@ -433,3 +464,16 @@ outage.
 
 `status` returns `{configured, field, collection, features?, extent?}`; stats
 are best-effort, so `features` may be absent while PostGIS is unreachable.
+
+## Honesty rules (mock vs real)
+
+- Preview fixtures never write: Studio action preview uses declared fixtures and simulated writes only.
+- CodeWidget preview lane serves fixture data with a `preview fixture` log; live calls need an installed widget plus credential.
+- workflowAssessment shows a `Baseline estimates` badge without backend telemetry; those percentages are estimates, not measured values.
+- Assistant dock renders an honest unconfigured state (no mocks, no canned answers); prefill never auto-submits.
+- Prefill clipboard fallback copies values with a "paste into the form yourself" title; nothing is submitted.
+- IoT ingest keeps the caller `sensor_id`; record ids use random UUIDs where collision is negligible.
+- Share links use clipboard with a `window.prompt` fallback; no deprecated copy path is claimed.
+- Common completion is synchronous; workflow requests stay accepted/pending, never claimed complete.
+- Charts label their loaded-page scope; they never claim whole-dataset totals.
+- Advanced legacy screens are not claimed complete; see `WORKSPACE_BUSINESS_AUDIT.md` parity gaps.

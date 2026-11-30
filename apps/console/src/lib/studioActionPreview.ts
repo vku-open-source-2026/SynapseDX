@@ -79,7 +79,7 @@ export async function simulateStudioAction(
           if (!field) throw new Error("Choose a matching reference source");
           const data: any = await query(`${target.id}.${field.name}`, values);
           const items = data.items || data.rows || [];
-          result = { items: items.map((row: any) => ({ value: String(row.value ?? row.id), label: String(row.label ?? row.name ?? row.title ?? row.filename ?? row.id) })), total: data.total, offset: data.offset, limit: data.limit };
+          result = { items: items.map((row: any) => ({ value: String(row.value ?? row.id), label: String(row.label ?? row.full_name ?? row.name ?? row.title ?? row.username ?? row.email ?? row.filename ?? row.id) })), total: data.total, offset: data.offset, limit: data.limit };
         } else result = await query(op.target!, values);
         break;
       }

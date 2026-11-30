@@ -3,12 +3,17 @@
 import { useContext, useMemo, useState } from "react";
 import { ArrowUpDown, Download, Eye } from "lucide-react";
 import {
+  buildWorkspaceRecordHref,
+  isSafeRecordId,
+  isSafeResourceKey,
+  isSafeWidgetId,
   safeCellText,
   type RuntimeWidget,
   type WidgetData,
 } from "../../lib/workspaces";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
+import { useI18n, fill } from "../../lib/i18n-context";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
 import { EmptyState, Skeleton } from "../ui";
 import { SemanticBadge, summarizeCompactValue } from "./StructuredFieldView";
@@ -41,6 +46,7 @@ export function RecordTable({
   // real data without a RecordSelection provider).
   const selection = useContext(RecordSelection);
   const select = selection?.select;
+  const { m } = useI18n();
   const [sort, setSort] = useState<{ field: string; asc: boolean } | null>(
     null,
   );
@@ -74,8 +80,9 @@ export function RecordTable({
   if (preview)
     return (
       <div className="rounded-xl border border-dx-line bg-dx-subtle p-5 text-xs text-dx-muted">
-        Searchable records · {columns.map(fieldLabel).join(" / ")} · Details and
-        actions
+        {fill(m.workspace.searchPreview, {
+          columns: columns.map(fieldLabel).join(" / "),
+        })}
       </div>
     );
   if (loading) return <Skeleton className="h-48 w-full" />;
@@ -88,9 +95,47 @@ export function RecordTable({
   if (!rawRows.length)
     return (
       <EmptyState
-        title="No matching records"
-        message="Try changing your search or filters. New records will appear here after they are saved."
+        title={m.workspace.noMatchingRecords}
+        message={m.workspace.noMatchingHint}
       />
+    );
+  if (!rows.length)
+    return (
+      <div>
+        {filterTabs.length > 0 ? (
+          <div
+            role="tablist"
+            aria-label={m.workspace.stageFiltersLabel}
+            className="mb-3 flex flex-wrap gap-1.5"
+          >
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={stageFilter === tab.key}
+                onClick={() => setStageFilter(tab.key)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-dx-line bg-dx-surface px-3 py-1 text-[11px] font-semibold text-dx-muted"
+              >
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <EmptyState
+          title={m.workspace.noFilterMatch}
+          message={m.workspace.filterHidesRows}
+          action={
+            <button
+              type="button"
+              className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
+              onClick={() => setStageFilter('all')}
+            >
+              {m.workspace.clearFilter}
+            </button>
+          }
+        />
+      </div>
     );
   return (
     <div>
@@ -144,34 +189,54 @@ export function RecordTable({
       <div className="mb-3 flex items-center justify-between text-xs text-dx-muted">
         <span>
           {stageFilter === "all"
-            ? `${data?.total.toLocaleString()} records`
-            : `${rows.length} / ${rawRows.length} loaded`}
+            ? fill(m.workspace.recordsTotal, {
+                total: (data?.total ?? 0).toLocaleString(),
+              })
+            : fill(m.workspace.loadedCount, {
+                shown: String(rows.length),
+                total: String(rawRows.length),
+              })}
         </span>
         <button
           type="button"
-          className="flex items-center gap-1.5 rounded-lg border border-dx-line px-2.5 py-1.5 hover:bg-dx-subtle"
+          className="flex items-center gap-1.5 rounded-lg border border-dx-line px-2.5 py-1.5 hover:bg-dx-subtle disabled:cursor-not-allowed disabled:opacity-60"
           disabled={!widget.onExport}
+          title={
+            widget.onExport
+              ? m.workspace.downloadCsvTitle
+              : m.workspace.exportDisabledHint
+          }
           onClick={() => {
             if (widget.onExport)
               void actions?.run(widget.onExport).catch(() => {});
           }}
         >
           <Download size={13} />
-          Export this page
+          {m.workspace.exportPage}
         </button>
       </div>
-      <div className="overflow-x-auto rounded-xl border border-dx-line">
+      <div className="max-h-[32rem] overflow-auto rounded-xl border border-dx-line">
         <table className="min-w-full text-left text-xs">
-          <thead className="bg-dx-subtle">
+          <thead className="sticky top-0 z-10 bg-dx-subtle">
             <tr>
               {columns.map((column) => (
                 <th
                   key={column}
                   className="whitespace-nowrap px-4 py-3 font-medium text-dx-muted"
+                  aria-sort={
+                    sort?.field === column
+                      ? sort.asc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
                 >
                   <button
                     type="button"
                     className="flex items-center gap-2"
+                    aria-label={fill(m.workspace.sortBy, {
+                      field: fieldLabel(column),
+                    })}
                     onClick={() =>
                       setSort({
                         field: column,
@@ -185,7 +250,7 @@ export function RecordTable({
                 </th>
               ))}
               <th className="px-3">
-                <span className="sr-only">Details</span>
+                <span className="sr-only">{m.workspace.detailsLabel}</span>
               </th>
             </tr>
           </thead>
@@ -203,7 +268,14 @@ export function RecordTable({
                   >
                     {column === "status" &&
                     resolveTicketFlow(widget.resource, row).supported ? (
-                      <TicketStagePill resource={widget.resource} row={row} showProgress />
+                      <span className="inline-flex flex-col gap-1">
+                        <TicketStagePill resource={widget.resource} row={row} showProgress />
+                        {row.assignee || row.assigned_to ? (
+                          <span className="text-[11px] text-dx-muted">
+                            {m.workspace.assigneeLabel} {safeCellText(row.assignee ?? row.assigned_to)}
+                          </span>
+                        ) : null}
+                      </span>
                     ) : /status|severity|priority|stage|phase|tier|risk|ai_verification_status|ai_suggested_action|category/.test(
                         column,
                       ) ? (
@@ -214,15 +286,84 @@ export function RecordTable({
                         {Math.round(Number(row[column]) * 100)}%
                       </span>
                     ) : i === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => select?.(widget.resource || "", row)}
-                        className="font-semibold text-dx-fg hover:text-teal-600"
-                      >
-                        {typeof row[column] === "object"
-                          ? summarizeCompactValue(column, row[column])
-                          : safeCellText(row[column])}
-                      </button>
+                      (() => {
+                        const id = String(row.id ?? "");
+                        const params =
+                          typeof window !== "undefined"
+                            ? new URLSearchParams(window.location.search)
+                            : null;
+                        const product = params?.get("product") || "city";
+                        const page = params?.get("page") || "";
+                        const href =
+                          id &&
+                          widget.resource &&
+                          isSafeRecordId(id) &&
+                          isSafeResourceKey(widget.resource) &&
+                          page
+                            ? buildWorkspaceRecordHref(product, page, {
+                                record: id,
+                                resource: widget.resource,
+                                ...(isSafeWidgetId(widget.id)
+                                  ? { widget: widget.id }
+                                  : {}),
+                              })
+                            : null;
+                        // Hard rule: never show raw IDs as the clickable title.
+                        // Prefer human-friendly fields (title/name/number) when the
+                        // first column value looks like a technical ID.
+                        const rawLabel =
+                          typeof row[column] === "object"
+                            ? summarizeCompactValue(column, row[column])
+                            : safeCellText(row[column]);
+                        const looksLikeId =
+                          /^[a-f0-9]{16,}$/i.test(rawLabel.replace(/-/g, "")) ||
+                          /^[A-Za-z0-9_.:-]{20,}$/.test(rawLabel);
+                        const friendly =
+                          safeCellText(
+                            (row as Record<string, unknown>)["title"] ??
+                              (row as Record<string, unknown>)["name"] ??
+                              (row as Record<string, unknown>)["incident_number"] ??
+                              (row as Record<string, unknown>)["incident_code"] ??
+                              "",
+                          ).trim();
+                        const label = looksLikeId && friendly ? friendly : rawLabel;
+                        const open = () =>
+                          select?.(widget.resource || "", row);
+                        if (!href) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={open}
+                              title={`${m.workspace.openDetails}: ${label}`}
+                              className="font-semibold text-dx-fg hover:text-teal-600"
+                            >
+                              {label}
+                            </button>
+                          );
+                        }
+                        return (
+                          <a
+                            href={href}
+                            onClick={(e) => {
+                              if (
+                                e.ctrlKey ||
+                                e.metaKey ||
+                                e.shiftKey ||
+                                e.altKey ||
+                                e.button !== 0
+                              ) {
+                                return;
+                              }
+                              e.preventDefault();
+                              open();
+                            }}
+                            title={`${m.workspace.openDetails}: ${label} (${m.workspace.copyLink} / ${m.workspace.openInNewTab})`}
+                            className="font-semibold text-dx-fg hover:text-teal-600 hover:underline"
+                          >
+                            {label}
+                          </a>
+                        );
+                      })()
                     ) : (
                       <span className="text-dx-muted">
                         {typeof row[column] === "object"
@@ -233,14 +374,70 @@ export function RecordTable({
                   </td>
                 ))}
                 <td className="px-3">
-                  <button
-                    type="button"
-                    aria-label={`View ${safeCellText(row.name ?? row.title ?? row.id)}`}
-                    className="rounded-lg p-2 text-dx-muted hover:bg-dx-line"
-                    onClick={() => select?.(widget.resource || "", row)}
-                  >
-                    <Eye size={15} />
-                  </button>
+                  {(() => {
+                    const id = String(row.id ?? "");
+                    const params =
+                      typeof window !== "undefined"
+                        ? new URLSearchParams(window.location.search)
+                        : null;
+                    const product = params?.get("product") || "city";
+                    const page = params?.get("page") || "";
+                    const href =
+                      id &&
+                      widget.resource &&
+                      isSafeRecordId(id) &&
+                      isSafeResourceKey(widget.resource) &&
+                      page
+                        ? buildWorkspaceRecordHref(product, page, {
+                            record: id,
+                            resource: widget.resource,
+                            ...(isSafeWidgetId(widget.id)
+                              ? { widget: widget.id }
+                              : {}),
+                          })
+                        : null;
+                    const label = safeCellText(
+                      row.name ?? row.title ?? row.id,
+                    );
+                    const open = () =>
+                      select?.(widget.resource || "", row);
+                    if (!href) {
+                      return (
+                        <button
+                          type="button"
+                          aria-label={fill(m.workspace.viewLabel, { label })}
+                          title={`${m.workspace.openDetails}: ${label} (${m.workspace.copyLink})`}
+                          className="rounded-lg p-2 text-dx-muted hover:bg-dx-line"
+                          onClick={open}
+                        >
+                          <Eye size={15} />
+                        </button>
+                      );
+                    }
+                    return (
+                      <a
+                        href={href}
+                        aria-label={fill(m.workspace.viewLabel, { label })}
+                        title={`${m.workspace.openDetails}: ${label} (${m.workspace.copyLink})`}
+                        className="rounded-lg p-2 text-dx-muted hover:bg-dx-line inline-flex"
+                        onClick={(e) => {
+                          if (
+                            e.ctrlKey ||
+                            e.metaKey ||
+                            e.shiftKey ||
+                            e.altKey ||
+                            e.button !== 0
+                          ) {
+                            return;
+                          }
+                          e.preventDefault();
+                          open();
+                        }}
+                      >
+                        <Eye size={15} />
+                      </a>
+                    );
+                  })()}
                 </td>
               </tr>
             ))}

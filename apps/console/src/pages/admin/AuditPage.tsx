@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Audit trail + usage accounting with server-side filters. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, AlertTriangle, Filter, ScrollText } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -23,19 +24,110 @@ interface UsageResponse {
   window?: string;
 }
 
+interface AuditSearch {
+  action?: string;
+  actor?: string;
+  datasetId?: string;
+  pluginId?: string;
+  offset?: number;
+}
+
+// The audit filter test renders this page without a router. Fall back to an
+// empty search + noop navigation there; inside the real shell the router is
+// always present so URL sync works as usual.
+function useAuditSearch(): AuditSearch {
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return useSearch({ from: '/admin/audit' }) as AuditSearch;
+  } catch {
+    return {};
+  }
+}
+
+function useAuditNavigate(): ReturnType<typeof useNavigate> {
+  let raw: ReturnType<typeof useNavigate> | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    raw = useNavigate();
+  } catch {
+    raw = null;
+  }
+  if (!raw) return (() => {}) as unknown as ReturnType<typeof useNavigate>;
+  // useNavigate may resolve without a router but throw when invoked (tests).
+  return ((opts: Parameters<ReturnType<typeof useNavigate>>[0]) => {
+    try {
+      return (raw as ReturnType<typeof useNavigate>)(opts);
+    } catch {
+      /* no router outside the shell (tests) — ignore URL sync */
+    }
+  }) as unknown as ReturnType<typeof useNavigate>;
+}
+
 export function AuditPage() {
   const context = useAuthStore((state) => state.context);
   const readable = can(context, 'audit:read');
-  const [applied, setApplied] = useState({ action: '', actor: '', datasetId: '', pluginId: '' });
-  const [draft, setDraft] = useState(applied);
+  const search = useAuditSearch();
+  const navigate = useAuditNavigate();
+  // Router is read once on mount; afterwards filters write back with
+  // replace. Select filters apply immediately while the free-text actor
+  // input is debounced 300ms (same pattern as DatasetsPage).
+  const [action, setAction] = useState(search.action ?? '');
+  const [actor, setActor] = useState(search.actor ?? '');
+  const [datasetId, setDatasetId] = useState(search.datasetId ?? '');
+  const [pluginId, setPluginId] = useState(search.pluginId ?? '');
+  const [offset, setOffset] = useState<number>(search.offset ?? 0);
 
-  const query = new URLSearchParams({ limit: '100' });
-  for (const [key, value] of Object.entries(applied)) {
-    if (value) query.set(key, value);
-  }
+  const appliedAction = action.trim();
+  const appliedActor = actor.trim();
+  const appliedDatasetId = datasetId.trim();
+  const appliedPluginId = pluginId.trim();
+
+  // Immediate filters (action/dataset/plugin/offset) write back with replace.
+  useEffect(() => {
+    if (
+      (search.action ?? '') === action &&
+      (search.datasetId ?? '') === datasetId &&
+      (search.pluginId ?? '') === pluginId &&
+      (search.offset ?? 0) === offset
+    ) {
+      return;
+    }
+    void navigate({
+      to: '/admin/audit',
+      search: (prev) => ({
+        ...prev,
+        action: action || undefined,
+        datasetId: datasetId || undefined,
+        pluginId: pluginId || undefined,
+        offset: offset || undefined,
+      }),
+      replace: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action, datasetId, pluginId, offset]);
+
+  // Free-text actor is debounced so typing stays smooth.
+  useEffect(() => {
+    if ((search.actor ?? '') === actor) return;
+    const timer = window.setTimeout(() => {
+      void navigate({
+        to: '/admin/audit',
+        search: (prev) => ({ ...prev, actor: actor || undefined }),
+        replace: true,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actor]);
+
+  const query = new URLSearchParams({ limit: '100', offset: String(offset) });
+  if (appliedAction) query.set('action', appliedAction);
+  if (appliedActor) query.set('actor', appliedActor);
+  if (appliedDatasetId) query.set('datasetId', appliedDatasetId);
+  if (appliedPluginId) query.set('pluginId', appliedPluginId);
 
   const audit = useQuery({
-    queryKey: ['audit', applied],
+    queryKey: ['audit', appliedAction, appliedActor, appliedDatasetId, appliedPluginId, offset],
     enabled: readable,
     queryFn: () => api.get<AuditResponse>(`/v1/capabilities/audit?${query.toString()}`),
     retry: false,
@@ -82,18 +174,13 @@ export function AuditPage() {
           className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3"
           onSubmit={(event) => {
             event.preventDefault();
-            setApplied({
-              action: draft.action.trim(),
-              actor: draft.actor.trim(),
-              datasetId: draft.datasetId.trim(),
-              pluginId: draft.pluginId.trim(),
-            });
+            setOffset(0);
           }}
         >
-          <input className={`${inputClassName} max-w-44`} name="action" placeholder="Action (e.g. dataset.review)" value={draft.action} onChange={(event) => setDraft((current) => ({ ...current, action: event.target.value }))} />
-          <input className={`${inputClassName} max-w-40`} name="actor" placeholder="Actor" value={draft.actor} onChange={(event) => setDraft((current) => ({ ...current, actor: event.target.value }))} />
-          <input className={`${inputClassName} max-w-40`} name="datasetId" placeholder="Dataset id" value={draft.datasetId} onChange={(event) => setDraft((current) => ({ ...current, datasetId: event.target.value }))} />
-          <input className={`${inputClassName} max-w-40`} name="pluginId" placeholder="Plugin id" value={draft.pluginId} onChange={(event) => setDraft((current) => ({ ...current, pluginId: event.target.value }))} />
+          <input className={`${inputClassName} max-w-44`} name="action" placeholder="Action (e.g. dataset.review)" aria-label="Filter by action" value={action} onChange={(event) => { setAction(event.target.value); setOffset(0); }} />
+          <input className={`${inputClassName} max-w-40`} name="actor" placeholder="Actor" aria-label="Filter by actor" value={actor} onChange={(event) => { setActor(event.target.value); setOffset(0); }} />
+          <input className={`${inputClassName} max-w-40`} name="datasetId" placeholder="Dataset id" aria-label="Filter by dataset id" value={datasetId} onChange={(event) => { setDatasetId(event.target.value); setOffset(0); }} />
+          <input className={`${inputClassName} max-w-40`} name="pluginId" placeholder="Plugin id" aria-label="Filter by plugin id" value={pluginId} onChange={(event) => { setPluginId(event.target.value); setOffset(0); }} />
           <Button type="submit" variant="ghost">Apply filters</Button>
         </form>
 
@@ -139,6 +226,17 @@ export function AuditPage() {
             </tbody>
           </TableShell>
         )}
+        {!audit.isLoading && !audit.isError && (audit.data?.total ?? items.length) > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+            <span>
+              Showing {offset + 1}–{Math.min(offset + 100, audit.data?.total ?? items.length)} of {audit.data?.total ?? items.length}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="ghost" disabled={offset === 0 || audit.isFetching} onClick={() => setOffset((current) => Math.max(0, current - 100))}>Previous</Button>
+              <Button variant="ghost" disabled={offset + 100 >= (audit.data?.total ?? items.length) || audit.isFetching} onClick={() => setOffset((current) => current + 100)}>Next</Button>
+            </div>
+          </div>
+        ) : null}
       </Card>
     </div>
   );

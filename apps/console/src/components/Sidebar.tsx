@@ -247,9 +247,11 @@ export function Sidebar() {
                       location.pathname === "/admin/modules" &&
                       location.hash === shortcut.hash;
                     return (
-                      <a
+                      <Link
                         key={shortcut.href}
-                        href={shortcut.href}
+                        to="/admin/modules"
+                        search={{ module: undefined }}
+                        hash={shortcut.hash.replace(/^#/, "")}
                         onClick={() => setIsMobileOpen(false)}
                         title={shortcut.label}
                         aria-label={shortcut.label}
@@ -265,7 +267,7 @@ export function Sidebar() {
                         <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
                           {shortcut.label}
                         </span>
-                      </a>
+                      </Link>
                     );
                   })
                 : section.items.map((item) => {
@@ -292,9 +294,9 @@ export function Sidebar() {
                         : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
                     );
                     return item.href ? (
-                      <a
+                      <Link
                         key={item.view}
-                        href={item.href}
+                        to={to}
                         onClick={() => setIsMobileOpen(false)}
                         title={m.shell.nav[item.view] ?? item.label}
                         aria-label={m.shell.nav[item.view] ?? item.label}
@@ -303,7 +305,7 @@ export function Sidebar() {
                         className={className}
                       >
                         {content}
-                      </a>
+                      </Link>
                     ) : (
                       <Link
                         key={item.view}
@@ -322,33 +324,34 @@ export function Sidebar() {
             </div>
           ))}
           <div className="mt-3 border-t border-slate-800 pt-3 dark:border-[#1a2638]">
-            <a
-              href="/workspace"
+            <Link
+              to="/workspace"
+              search={{ product: 'dx', page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
               className={secondaryClass}
               aria-label={m.shell.workspaceLink}
               title={m.shell.workspaceLink}
             >
               <Briefcase size={15} className="shrink-0" aria-hidden="true" />{" "}
               <span className={labelClass}>{m.shell.workspaceLink}</span>
-            </a>
-            <a
-              href="/"
+            </Link>
+            <Link
+              to="/"
               className={secondaryClass}
               aria-label={m.shell.publicCatalog}
               title={m.shell.publicCatalog}
             >
               <Globe size={15} className="shrink-0" aria-hidden="true" />{" "}
               <span className={labelClass}>{m.shell.publicCatalog}</span>
-            </a>
-            <a
-              href="/docs"
+            </Link>
+            <Link
+              to="/docs"
               className={secondaryClass}
               aria-label={m.shell.apiRef}
               title={m.shell.apiRef}
             >
               <BookOpen size={15} className="shrink-0" aria-hidden="true" />{" "}
               <span className={labelClass}>{m.shell.apiRef}</span>
-            </a>
+            </Link>
           </div>
         </nav>
 

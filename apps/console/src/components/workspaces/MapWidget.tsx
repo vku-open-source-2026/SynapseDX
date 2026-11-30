@@ -10,18 +10,18 @@ import { RecordSelection } from './RecordSelection';
 
 import { recordGeometry } from '../../lib/mapGeometry';
 
-export function MapWidget({widget,data,preview,onSpatialSearch}:{widget:RuntimeWidget;data?:WidgetData;preview?:boolean;onSpatialSearch?:(bbox:string)=>void}) {
+export function MapWidget({widget,data,preview,onSpatialSearch,onRetry}:{widget:RuntimeWidget;data?:WidgetData;preview?:boolean;onSpatialSearch?:(bbox:string)=>void;onRetry?:()=>void}) {
   const node = useRef<HTMLDivElement>(null), mapRef = useRef<L.Map | null>(null);
   // Null-safe outside the member runtime (admin builder preview).
   const selection = useContext(RecordSelection);
   const select = selection?.select;
-  const [tilesFailed,setTilesFailed] = useState(false), [showLayer,setShowLayer] = useState(true);
+  const [tilesFailed,setTilesFailed] = useState(false), [showLayer,setShowLayer] = useState(true), [retryKey,setRetryKey] = useState(0);
   const rows = data?.rows ?? [];
   const located = rows.map(row=>({row,geometry:recordGeometry(row)})).filter(item=>item.geometry);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
   useEffect(()=>{
     if (!node.current) return;
-    const map=L.map(node.current,{scrollWheelZoom:false,zoomControl:false}).setView([16.06,108.22],6);
+    const map=L.map(node.current,{scrollWheelZoom:true,zoomControl:false}).setView([16.06,108.22],6);
     mapRef.current=map;L.control.zoom({position:'bottomright'}).addTo(map);
     const tileUrls=new Map<HTMLImageElement,string>();
     class Tiles extends L.TileLayer {
@@ -40,14 +40,20 @@ export function MapWidget({widget,data,preview,onSpatialSearch}:{widget:RuntimeW
     if(!preview) new Tiles('',{maxZoom:18,attribution:'Map data © VietMap',keepBuffer:1}).on('tileunload',(event:L.TileEvent)=>{const tile=(event as L.TileEvent).tile as HTMLImageElement;const url=tileUrls.get(tile);if(url)URL.revokeObjectURL(url);tileUrls.delete(tile);}).addTo(map);
     const observer=new ResizeObserver(()=>map.invalidateSize());observer.observe(node.current);
     return ()=>{observer.disconnect();mapRef.current=null;map.remove();tileUrls.forEach(url=>URL.revokeObjectURL(url));};
-  },[preview]);
+  },[preview,retryKey]);
   useEffect(()=>{
     const map=mapRef.current;if(!map)return;
     const group=L.featureGroup();
     for(const {row,geometry} of located){
       try{
-        const color=['critical','high','active','in_progress'].includes(String(row.severity??row.status))?'#e46d47':'#13a89e';
-        const layer=L.geoJSON(geometry as GeoJSON.Geometry,{style:{color,weight:2,fillOpacity:.12},pointToLayer:(_,latlng)=>L.circleMarker(latlng,{radius:7,color:'#fff',weight:2,fillColor:color,fillOpacity:1})});
+        // Incidents must stand out in red (user request). Severity tunes the shade:
+        // critical/high -> deep red, others -> vivid red. Non-incidents stay teal.
+        const isIncident = String(widget.resource || "").toLowerCase().includes("incident");
+        const sev = String(row.severity ?? "").toLowerCase();
+        const color = isIncident
+          ? (["critical", "high"].includes(sev) ? "#dc2626" : "#ef4444")
+          : (['critical','high','active','in_progress'].includes(String(row.severity??row.status))?'#e46d47':'#13a89e');
+        const layer=L.geoJSON(geometry as GeoJSON.Geometry,{style:{color,weight:2,fillOpacity:.12},pointToLayer:(_,latlng)=>L.circleMarker(latlng,{radius:8,color:'#fff',weight:2,fillColor:color,fillOpacity:1})});
         const popup=document.createElement('div');const title=document.createElement('strong');title.textContent=safeCellText(row.name??row.title??row.id);popup.append(title);
         const info=document.createElement('p');info.textContent=[row.status,row.address,row.district].filter(Boolean).join(' · ');popup.append(info);
         const open=document.createElement('button');open.textContent='View details';open.className='mt-2 font-semibold text-teal-700';open.onclick=()=>select?.(widget.resource||'',row);popup.append(open);
@@ -69,7 +75,7 @@ export function MapWidget({widget,data,preview,onSpatialSearch}:{widget:RuntimeW
       </div>
       <div className="absolute bottom-4 left-3 z-[401] rounded-lg bg-white/95 px-3 py-2 text-[11px] font-medium text-slate-600 shadow-sm"><span className="mr-2 inline-block h-2 w-2 rounded-full bg-teal-500"/>{located.length} located · {rows.length-located.length} without location{preview?' · Layout preview':''}</div>
     </div>
-    {tilesFailed?<p role="status" className="text-xs text-amber-700">The basemap is unavailable. Your record locations are still displayed.</p>:null}
+    {tilesFailed?<p role="status" className="flex flex-wrap items-center gap-2 text-xs text-amber-700"><span>The basemap is unavailable. Your record locations are still displayed.</span><button type="button" onClick={()=>{setTilesFailed(false);setRetryKey(key=>key+1);onRetry?.();}} className="rounded-lg border border-amber-300 px-2 py-0.5 font-semibold hover:bg-amber-50">Retry</button></p>:null}
     {!preview&&located.length===0?<p className="flex items-center gap-2 text-xs text-dx-muted"><MapPin size={14}/>Records appear here when valid coordinates or GeoJSON are available.</p>:null}
   </div>;
 }

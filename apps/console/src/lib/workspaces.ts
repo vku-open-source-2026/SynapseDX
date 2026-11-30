@@ -127,9 +127,13 @@ export interface WorkspaceField {
   label: string;
   type: WorkspaceFieldType;
   required?: boolean;
+  readOnly?: boolean;
   options?: string[];
   optionsResource?: string;
   optionsAction?: string;
+  /** Server-enforced filters for reference options (e.g. technician/operator only). */
+  optionRole?: string;
+  optionStatus?: string;
   uploadAction?: string;
   editor?: "json" | "schema" | "query" | "geometry";
   selectionPath?: string;
@@ -878,9 +882,12 @@ export function validateWidget(
               "label",
               "type",
               "required",
+              "readOnly",
               "options",
               "optionsResource",
               "optionsAction",
+              "optionRole",
+              "optionStatus",
               "uploadAction",
               "editor",
               "selectionPath",
@@ -932,9 +939,15 @@ export function validateWidget(
         if (
           field.optionsResource !== undefined &&
           (typeof field.optionsResource !== "string" ||
-            !/^common[A-Z][a-zA-Z]*$/.test(field.optionsResource))
+            !/^(common[A-Z][a-zA-Z]*|[a-z][a-zA-Z0-9]*)$/.test(field.optionsResource))
         )
-          push(`${fieldPath}.optionsResource`, "choose a Common capability");
+          push(`${fieldPath}.optionsResource`, "choose a Common or catalog resource");
+        for (const key of ["optionRole", "optionStatus"] as const)
+          if (
+            field[key] !== undefined &&
+            (field.type !== "select" || typeof field[key] !== "string" || field[key].length > 64)
+          )
+            push(`${fieldPath}.${key}`, "choose a reference filter for a select field");
         if (["uploadAction", "accept", "maxBytes"].some(key => field[key] !== undefined) && field.type !== "file") push(fieldPath, "Upload settings require a file field");
         if (field.uploadAction !== undefined && (typeof field.uploadAction !== "string" || !isSafeWidgetId(field.uploadAction))) push(fieldPath, "Choose an upload action");
         if (field.accept !== undefined && (typeof field.accept !== "string" || field.accept.length > 300 || !field.accept.split(",").every(type => /^[a-z0-9!#$&^_.+-]+\/(?:[a-z0-9!#$&^_.+-]+|\*)$/.test(type.trim())))) push(fieldPath, "Choose valid MIME types");
@@ -958,6 +971,12 @@ export function validateWidget(
           typeof field.required !== "boolean"
         ) {
           push(`${fieldPath}.required`, "required must be a boolean");
+        }
+        if (
+          field.readOnly !== undefined &&
+          typeof field.readOnly !== "boolean"
+        ) {
+          push(`${fieldPath}.readOnly`, "readOnly must be a boolean");
         }
       });
     }
@@ -1859,6 +1878,51 @@ function requireVersion(node: Record<string, unknown>, key: string): number {
   return Math.floor(value);
 }
 
+function parseWorkflowArtifactRef(value: unknown): WorkflowArtifactRef {
+  if (!isRecord(value))
+    throw new Error(
+      "The capability service returned an invalid workflowRef.",
+    );
+  if (
+    Object.keys(value).some(
+      (key) => !["name", "slug", "checksum"].includes(key),
+    )
+  ) {
+    throw new Error(
+      "The capability service returned an invalid workflowRef.",
+    );
+  }
+  const name = value.name;
+  if (typeof name !== "string" || !name.trim() || !isSafePlainText(name, 160))
+    throw new Error(
+      "The capability service returned an invalid workflowRef name.",
+    );
+  const slug = value.slug;
+  if (slug !== undefined && (typeof slug !== "string" || !isSafeSlug(slug)))
+    throw new Error(
+      "The capability service returned an invalid workflowRef slug.",
+    );
+  let checksum: string | undefined;
+  if (value.checksum !== undefined) {
+    if (typeof value.checksum !== "string")
+      throw new Error(
+        "The capability service returned an invalid workflowRef checksum.",
+      );
+    checksum = value.checksum.startsWith("sha256:")
+      ? value.checksum.slice(7)
+      : value.checksum;
+    if (!/^[a-f0-9]{64}$/.test(checksum))
+      throw new Error(
+        "The capability service returned an invalid workflowRef checksum.",
+      );
+  }
+  return {
+    name: name.trim(),
+    ...(slug ? { slug } : {}),
+    ...(checksum ? { checksum } : {}),
+  };
+}
+
 function parseWidget(input: unknown): RuntimeWidget {
   if (!isRecord(input) || !isWorkspaceWidgetType(input.type)) {
     throw new Error(
@@ -1872,8 +1936,10 @@ function parseWidget(input: unknown): RuntimeWidget {
         ![
           "canSubmit",
           "canSubmitReason",
+          "workflowRef",
           "workflowArtifactRevision",
           "workflowArtifactChecksum",
+          "workflowArtifactPortableChecksum",
         ].includes(key),
     ),
   );
@@ -1992,12 +2058,18 @@ function parseWidget(input: unknown): RuntimeWidget {
         ...(typeof field.optionsResource === "string"
           ? { optionsResource: field.optionsResource }
           : {}),
+        ...(typeof field.optionRole === "string" ? { optionRole: field.optionRole } : {}),
+        ...(typeof field.optionStatus === "string" ? { optionStatus: field.optionStatus } : {}),
         ...(typeof field.defaultValue === "string"
           ? { defaultValue: field.defaultValue }
           : {}),
         ...(field.required === true ? { required: true } : {}),
+        ...(field.readOnly === true ? { readOnly: true } : {}),
       };
     });
+    if (input.workflowRef !== undefined) {
+      widget.workflowRef = parseWorkflowArtifactRef(input.workflowRef);
+    }
     if (input.workflowArtifactId !== undefined) {
       if (
         typeof input.workflowArtifactId !== "string" ||
@@ -2320,4 +2392,85 @@ export function tokenStatus(
   const time = new Date(token.expiresAt).getTime();
   if (Number.isFinite(time) && time <= Date.now()) return "expired";
   return "active";
+}
+
+// ---------------------------------------------------------------------------
+// shareable workspace URLs (LCDP page + record deep-links)
+// ---------------------------------------------------------------------------
+
+export const RECORD_ID_PATTERN = /^[A-Za-z0-9_@.:+-]{1,256}$/;
+
+export function isSafeRecordId(value: unknown): value is string {
+  return typeof value === "string" && RECORD_ID_PATTERN.test(value);
+}
+
+/**
+ * Build a copyable member-workspace URL for a `page:` / `section:` / `module:`
+ * navigation target. Returns null for unsupported targets. Section links stay
+ * on the current page; module links resolve to that app's Common workspace —
+ * the same contract the `navigate` runtime action enforces.
+ */
+export function buildWorkspacePageHref(
+  product: string,
+  target: string,
+  currentPage?: string,
+): string | null {
+  if (typeof product !== "string" || !product) return null;
+  if (typeof target !== "string" || !target) return null;
+  if (target.startsWith("page:")) {
+    const slug = target.slice(5);
+    if (!isSafeSlug(slug)) return null;
+    return `/workspace?product=${encodeURIComponent(product)}&page=${encodeURIComponent(slug)}`;
+  }
+  if (target.startsWith("section:")) {
+    const section = target.slice(8);
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(section)) return null;
+    const page = currentPage && isSafeSlug(currentPage) ? currentPage : null;
+    if (!page) return null;
+    return `/workspace?product=${encodeURIComponent(product)}&page=${encodeURIComponent(page)}&section=${encodeURIComponent(section)}`;
+  }
+  if (target.startsWith("module:")) {
+    const module = target.slice(7);
+    if (!(CAPABILITY_MODULES as readonly string[]).includes(module))
+      return null;
+    return `/workspace?product=${encodeURIComponent(product)}&page=${encodeURIComponent(`${product}-common-workspace`)}&module=${encodeURIComponent(module)}`;
+  }
+  return null;
+}
+
+export interface WorkspaceRecordRef {
+  record: string;
+  resource: string;
+  widget?: string;
+  section?: string;
+  module?: string;
+}
+
+/**
+ * Build a copyable URL that opens one record (task / work order / incident)
+ * in a new page/tab with the details dialog open. Validation mirrors the
+ * route: invalid ids return null instead of producing a broken link.
+ */
+export function buildWorkspaceRecordHref(
+  product: string,
+  page: string,
+  ref: WorkspaceRecordRef,
+): string | null {
+  if (!isWorkspaceProduct(product as never) && product !== "dx") return null;
+  if (!isSafeSlug(page)) return null;
+  if (!isSafeRecordId(ref.record)) return null;
+  if (!isSafeResourceKey(ref.resource)) return null;
+  if (ref.widget !== undefined && !isSafeWidgetId(ref.widget)) return null;
+  if (ref.section !== undefined && !/^[a-z][a-z0-9-]{0,63}$/.test(ref.section))
+    return null;
+  const params = new URLSearchParams({
+    product,
+    page,
+    record: ref.record,
+    resource: ref.resource,
+  });
+  if (ref.widget) params.set("widget", ref.widget);
+  if (ref.section) params.set("section", ref.section);
+  else if (ref.module) params.set("module", ref.module);
+  return `/workspace?${params.toString()}`;
 }

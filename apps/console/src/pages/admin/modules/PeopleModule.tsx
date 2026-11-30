@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** People lane: directory linked to verified IAM subjects and KPI progress. */
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Card, EmptyState, Pill, TableShell, Thead, Th, Td, Tr, CardHeader } from '../../../components/ui';
+import { CalendarDays, Search, Sparkles, Users } from 'lucide-react';
+import { Card, EmptyState, Pill, TableShell, Thead, Th, Td, Tr, CardHeader, Button, selectClassName } from '../../../components/ui';
+import { ScheduleTimeline } from '../../../components/ScheduleTimeline';
 import { api } from '../../../lib/api';
+import {
+  assigneeLabel,
+  buildOperatorOptions,
+  groupTasksByAssignee,
+  matchesAssignee,
+  roleLabel,
+  summarizeAssignees,
+  type CityUserRecord,
+  type DirectoryPerson,
+} from '../../../lib/operatorDirectory';
 
-interface Person {
-  id?: string;
-  name: string;
-  email?: string;
-  subject?: string;
-  manager?: string;
-  title?: string;
-}
 interface Kpi {
   id?: string;
   name: string;
@@ -21,11 +26,60 @@ interface Kpi {
   latestValue?: number | null;
   target?: number;
 }
+interface TaskHistoryEntry {
+  at: string;
+  by: string;
+  action: string;
+  from?: string;
+  to?: string;
+  note?: string;
+}
+interface Task {
+  id: string;
+  projectId?: string;
+  title: string;
+  status: string;
+  assignee?: string;
+  incidentId?: string;
+  assetId?: string;
+  assetName?: string;
+  location?: string;
+  latitude?: number;
+  longitude?: number;
+  startDate?: string;
+  endDate?: string;
+  estimateHours?: number;
+  history?: TaskHistoryEntry[];
+}
+interface SuggestResponse {
+  suggestions: Array<{
+    assignee: string;
+    label: string;
+    score: number;
+    active: number;
+    todo: number;
+    doing: number;
+    hours: number;
+    overdue: number;
+    reason: string;
+  }>;
+  totalCandidates: number;
+  model: string;
+  note: string;
+}
+
+function taskContext(task: Task): string {
+  return [
+    task.incidentId ? `Incident ${task.incidentId}` : '',
+    task.assetName || task.assetId ? `Tài sản: ${task.assetName || task.assetId}` : '',
+    task.location || '',
+  ].filter(Boolean).join(' · ');
+}
 
 export function PeopleModule() {
   const people = useQuery({
     queryKey: ['people'],
-    queryFn: () => api.get<{ items?: Person[] }>('/v1/capabilities/people'),
+    queryFn: () => api.get<{ items?: DirectoryPerson[] }>('/v1/capabilities/people'),
     retry: false,
   });
   const kpis = useQuery({
@@ -33,9 +87,78 @@ export function PeopleModule() {
     queryFn: () => api.get<{ items?: Kpi[] }>('/v1/capabilities/kpis'),
     retry: false,
   });
+  const [query, setQuery] = useState('');
 
-  const personRows = (people.data?.items ?? []).slice(0, 50);
+  const personRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (people.data?.items ?? [])
+      .filter((person) => !person.role || !['citizen', 'viewer'].includes(person.role.toLowerCase()))
+      .filter((person) =>
+        q ? `${person.name || ''} ${person.email || ''} ${person.subject || ''} ${person.title || ''} ${person.role || ''} ${person.manager || ''}`.toLowerCase().includes(q) : true,
+      )
+      .slice(0, 50);
+  }, [people.data, query]);
   const kpiRows = (kpis.data?.items ?? []).slice(0, 50);
+
+  const tasks = useQuery({
+    queryKey: ['people-member-tasks'],
+    queryFn: () =>
+      api.get<{ items: Task[]; total: number }>('/v1/capabilities/project-tasks?limit=200&offset=0'),
+    retry: false,
+    staleTime: 30_000,
+  });
+  // SynapseCity operators (city-users) — same directory the assign dropdowns use.
+  const cityOperators = useQuery({
+    queryKey: ['people-city-operators'],
+    queryFn: () =>
+      api.get<{ items: CityUserRecord[] }>(
+        '/v1/capabilities/datasets/city-users/records?limit=200',
+      ),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const [scheduleMember, setScheduleMember] = useState('all');
+  const [expandedTask, setExpandedTask] = useState<string | null>(null);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestResult, setSuggestResult] = useState<SuggestResponse | null>(null);
+  const [suggestBusy, setSuggestBusy] = useState(false);
+
+  const operatorOptions = useMemo(
+    () => buildOperatorOptions(people.data?.items ?? [], cityOperators.data?.items ?? []),
+    [people.data, cityOperators.data],
+  );
+  const memberStats = useMemo(
+    () => summarizeAssignees(tasks.data?.items ?? [], operatorOptions),
+    [tasks.data, operatorOptions],
+  );
+
+  const scheduleTasks = useMemo(() => {
+    const items = (scheduleMember === 'all' ? (tasks.data?.items ?? []) : (tasks.data?.items ?? []).filter((t) => matchesAssignee(t.assignee || '', memberStats.find((entry) => entry.value === scheduleMember)?.aliases || [scheduleMember]))).filter((t) => t.startDate || t.endDate);
+    const times = items.flatMap((t) => [t.startDate, t.endDate].filter(Boolean).map((v) => Date.parse(v as string))).filter(Number.isFinite);
+    if (!times.length) return { items: [], min: 0, max: 0 };
+    const min = Math.min(...times);
+    return { items: [...items].sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || ''))), min, max: Math.max(...times, min + 86400000) };
+  }, [tasks.data, scheduleMember, memberStats]);
+
+  const scheduleGroups = useMemo(
+    () => groupTasksByAssignee(scheduleTasks.items, operatorOptions),
+    [scheduleTasks, operatorOptions],
+  );
+
+  const runSuggest = async () => {
+    setSuggestBusy(true);
+    setSuggestResult(null);
+    try {
+      const result = await api.post<SuggestResponse>('/v1/capabilities/tasks/suggest-operator', {
+        candidates: operatorOptions.map((option) => option.value),
+      });
+      setSuggestResult(result);
+    } catch {
+      setSuggestResult(null);
+    } finally {
+      setSuggestBusy(false);
+    }
+  };
 
   return (
     <section className="space-y-4">
@@ -43,21 +166,42 @@ export function PeopleModule() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
         <h2 className="text-lg font-semibold tracking-tight text-slate-900">People, goals and timesheets</h2>
         <p className="text-sm text-slate-500">Directory entries link to verified IAM subjects; KPI progress comes only from check-ins.</p>
+        <label className="mt-3 flex max-w-md items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <Search size={15} className="text-slate-400" />
+          <input
+            aria-label="Search people"
+            className="w-full bg-transparent text-sm outline-none"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search name, email, title, manager…"
+          />
+        </label>
       </div>
 
+      {(people.isError || kpis.isError) ? (
+        <Card className="p-5">
+          <p role="alert" className="text-sm text-red-600">
+            {(people.error as Error)?.message || (kpis.error as Error)?.message || 'Không tải được dữ liệu people/KPI.'}
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button variant="primary" onClick={() => { void people.refetch(); void kpis.refetch(); }}>Retry</Button>
+          </div>
+        </Card>
+      ) : null}
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="overflow-hidden">
           <CardHeader eyebrow="DIRECTORY" title="People" />
           {people.isLoading ? (
             <div className="grid gap-3 px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
           ) : personRows.length === 0 ? (
-            <div className="px-5 pb-6"><EmptyState title="No people linked yet" message="Link directory entries to verified Tier-1 IAM subjects." /></div>
+            <div className="px-5 pb-6"><EmptyState title={query ? 'No people match this filter' : 'No people linked yet'} message={query ? 'Try a different search.' : 'Link directory entries to verified Tier-1 IAM subjects.'} action={query ? <Button variant="ghost" onClick={() => setQuery('')}>Clear search</Button> : undefined} /></div>
           ) : (
             <TableShell>
               <Thead>
                 <Th>Person</Th>
                 <Th>Manager</Th>
                 <Th>Title</Th>
+                <Th>Role</Th>
               </Thead>
               <tbody>
                 {personRows.map((person, index) => (
@@ -70,6 +214,7 @@ export function PeopleModule() {
                     </Td>
                     <Td className="font-mono text-xs">{person.manager || '—'}</Td>
                     <Td>{person.title || '—'}</Td>
+                    <Td>{roleLabel(person.role || person.title)}</Td>
                   </Tr>
                 ))}
               </tbody>
@@ -119,6 +264,128 @@ export function PeopleModule() {
           )}
         </Card>
       </div>
+
+      <Card className="p-5">
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
+          <Users size={12} /> Quản lý thành viên · Manager/Admin
+        </p>
+        <h3 className="mt-1 text-base font-semibold">Ai đang làm gì</h3>
+        <p className="mt-1 text-sm text-slate-500">Trạng thái mỗi task luôn kèm assignee; đổi assignee được ghi lịch sử trong chi tiết task.</p>
+        {tasks.isLoading ? (
+          <div className="mt-3 h-12 animate-pulse rounded-xl bg-slate-100" />
+        ) : tasks.isError ? (
+          <p role="alert" className="mt-3 text-sm text-red-600">
+            {(tasks.error as Error).message}
+            <Button variant="ghost" onClick={() => void tasks.refetch()}>Retry</Button>
+          </p>
+        ) : memberStats.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">Chưa có task nào.</p>
+        ) : (
+          <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {memberStats.map((entry) => (
+              <div key={entry.value} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                <div className="flex items-center gap-2">
+                  <p className="truncate text-sm font-semibold text-slate-900">{entry.label}</p>
+                  <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                    {roleLabel(entry.role)}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {entry.total} tasks · {entry.todo} todo · {entry.doing} doing · {entry.done} done · ~{entry.hours}h{entry.overdue ? ` · ${entry.overdue} quá hạn` : ''}
+                </p>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                  <div className="h-full rounded-full bg-gradient-to-r from-amber-500 via-sky-500 to-emerald-500" style={{ width: `${entry.total ? Math.round((entry.done / entry.total) * 100) : 0}%` }} />
+                </div>
+                <div className="mt-2 space-y-1">
+                  {entry.tasks.slice(0, 5).map((task) => (
+                    <div key={task.id}>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedTask(expandedTask === task.id ? null : task.id)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-white"
+                      >
+                        <span className="truncate font-medium">{task.title}</span>
+                        <span className="shrink-0 font-mono text-[11px] text-slate-500">{task.status} · {assigneeLabel(task.assignee, operatorOptions)}</span>
+                      </button>
+                      {expandedTask === task.id ? (
+                        <div className="ml-2 rounded-lg border-l-2 border-teal-300 bg-white p-2 text-[11px]">
+                          {taskContext(task) ? <p className="mb-1 text-teal-700">{taskContext(task)}</p> : null}
+                          {(task.history || []).length === 0 ? (
+                            <p className="text-slate-500">Chưa có lịch sử.</p>
+                          ) : (
+                            <ol className="space-y-1">
+                              {[...(task.history || [])].reverse().map((h, i) => (
+                                <li key={`${h.at}-${i}`} className="text-slate-600">
+                                  <span className="font-semibold">{h.action === 'assignee' ? `Đổi assignee: ${assigneeLabel(h.from, operatorOptions)} → ${assigneeLabel(h.to, operatorOptions)}` : h.action === 'status' ? `Đổi trạng thái: ${h.from} → ${h.to}` : h.action === 'create' ? `Tạo task${h.note ? ` · ${h.note}` : ''}` : 'Cập nhật'}</span>
+                                  <span className="block font-mono text-[10px] text-slate-400">{h.at} · {h.by}</span>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-5">
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
+          <CalendarDays size={12} /> Lịch operator
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Chọn thành viên xem lịch"
+            className={`${selectClassName} w-56`}
+            value={scheduleMember}
+            onChange={(e) => setScheduleMember(e.target.value)}
+          >
+            <option value="all">Tất cả thành viên</option>
+            {memberStats.map((entry) => (
+              <option key={entry.value} value={entry.value}>{entry.label} · {roleLabel(entry.role)}</option>
+            ))}
+          </select>
+          <span className="text-xs text-slate-500">Mỗi hàng một operator, cột là ngày; task trùng thời gian xếp thành nhiều làn.</span>
+        </div>
+        <ScheduleTimeline groups={scheduleGroups} />
+      </Card>
+
+      <Card className="p-5">
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
+          <Sparkles size={12} /> AI gợi ý operator
+        </p>
+        <h3 className="mt-1 text-base font-semibold">Phân tích tải và đề xuất người nhận task</h3>
+        <p className="mt-1 text-sm text-slate-500">Ưu tiên người ít việc active, ít giờ ước tính, không quá hạn. Manager/admin quyết định cuối.</p>
+        <div className="mt-3">
+          {!suggestOpen ? (
+            <Button variant="primary" onClick={() => { setSuggestOpen(true); void runSuggest(); }}>
+              <Sparkles size={14} /> Phân tích & gợi ý
+            </Button>
+          ) : suggestBusy ? (
+            <p role="status" className="text-sm">Đang phân tích…</p>
+          ) : suggestResult ? (
+            <div className="space-y-2">
+              {suggestResult.suggestions.map((suggestion, index) => (
+                <div key={suggestion.assignee} className="rounded-xl border border-slate-200 p-3">
+                  <p className="text-sm font-semibold">#{index + 1} {suggestion.label} <span className="font-mono text-xs text-slate-400">({suggestion.assignee})</span></p>
+                  <p className="mt-1 text-xs text-slate-500">{suggestion.reason} · score {suggestion.score}</p>
+                </div>
+              ))}
+              <p className="text-[11px] text-slate-400">{suggestResult.note} · model {suggestResult.model}</p>
+              <Button variant="ghost" onClick={() => { setSuggestOpen(false); setSuggestResult(null); }}>Đóng</Button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <Button variant="primary" onClick={() => void runSuggest()}>Phân tích lại</Button>
+              <Button variant="ghost" onClick={() => setSuggestOpen(false)}>Đóng</Button>
+            </div>
+          )}
+        </div>
+      </Card>
     </section>
   );
 }

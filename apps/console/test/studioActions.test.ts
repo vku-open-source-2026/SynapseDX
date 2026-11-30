@@ -73,6 +73,46 @@ it("each catalog template authors only actions whose targets survive its section
     expect(widgets.filter(w => w.type !== "action").every(w => !w.section || w.section === section)).toBe(true);
   }
 });
+
+it("keeps Common wiki queries on the supported pagination/search contract", () => {
+  const widgets = commonTemplateForSection("workspace");
+  for (const [id, source] of [["wiki-spaces", "commonWorkspaces"], ["wiki-pages", "commonPages"]] as const) {
+    const widget = widgets.find((item) => item.id === id)!;
+    const query = widgets.find((item) => item.id === widget.onLoad)!;
+    expect(query.operation).toMatchObject({ kind: "query", target: id, source });
+    expect(query.operation?.mappings.map((mapping) => mapping.field)).toEqual([
+      "limit",
+      "offset",
+      "search",
+    ]);
+    expect(
+      resolveActionValues(
+        query.operation!,
+        {
+          widgets: {},
+          selected: null,
+          event: {
+            limit: 50,
+            offset: 25,
+            search: "road",
+            bbox: "108,16,109,17",
+            mine: 1,
+            category: "private",
+          },
+        },
+        widgets,
+      ),
+    ).toEqual({ limit: 50, offset: 25, search: "road" });
+  }
+
+  const invalid = structuredClone(widgets);
+  const query = invalid.find((item) => item.id === "wiki-spaces")!;
+  const action = invalid.find((item) => item.id === query.onLoad)!;
+  action.operation!.mappings.push({ field: "category", source: "literal", value: "private" });
+  expect(actionGovernanceErrors(invalid).join(" ")).toContain(
+    "Query mappings support pagination, search, status and sorting",
+  );
+});
 describe("Studio actions", () => {
   it("maps typed form inputs, a matching selected record and static JSON without interpreting expressions", () => {
     const context = {

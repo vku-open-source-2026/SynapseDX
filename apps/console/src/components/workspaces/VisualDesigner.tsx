@@ -92,6 +92,13 @@ export function VisualDesigner({
   const [panel, setPanel] = useState<"components" | "layers" | "actions">(
     "components",
   );
+  const [announce, setAnnounce] = useState("");
+  const handleMove = (from: number, to: number) => {
+    if (to < 0 || to >= widgets.length || from === to) return;
+    const title = widgets[from]?.title ?? `widget ${from + 1}`;
+    onMove(from, to);
+    setAnnounce(`Moved ${title} to position ${to + 1} of ${widgets.length}.`);
+  };
   const [mobile, setMobile] = useState(false);
   const [over, setOver] = useState<number | null>(null);
   const drop = (event: DragEvent, index: number) => {
@@ -113,6 +120,9 @@ export function VisualDesigner({
       <div className="flex flex-wrap items-center gap-2 border-b border-dx-line px-4 py-2.5">
         <MousePointer2 size={14} className="text-indigo-500" />
         <span className="mr-auto text-xs font-semibold">Design canvas</span>
+        <p role="status" aria-live="polite" className="sr-only">
+          {announce}
+        </p>
         <button
           type="button"
           className="designer-tool"
@@ -172,8 +182,8 @@ export function VisualDesigner({
           <Smartphone size={15} />
         </button>
       </div>
-      <div className="grid xl:h-[calc(100dvh-340px)] xl:min-h-[640px] xl:max-h-[1200px] xl:grid-cols-[184px_minmax(0,1fr)_280px]">
-        <aside className="overflow-y-auto border-b border-dx-line bg-dx-surface xl:border-b-0 xl:border-r">
+      <div className="grid xl:h-[calc(100dvh-340px)] xl:min-h-[640px] xl:max-h-[1200px] xl:grid-cols-[240px_minmax(0,1fr)_320px]">
+        <aside className="order-1 overflow-y-auto border-b border-dx-line bg-dx-surface xl:border-b-0 xl:border-r">
           <div className="grid grid-cols-3 border-b border-dx-line p-1">
             {(["components", "layers", "actions"] as const).map((value) => (
               <button
@@ -341,6 +351,7 @@ export function VisualDesigner({
                       onDragOver={(event) => event.preventDefault()}
                       onDrop={(event) => drop(event, index)}
                       onClick={() => onSelect(widget.id)}
+                      title="Drag or use arrow buttons"
                       className={cn(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs",
                         selected === widget.id
@@ -358,7 +369,7 @@ export function VisualDesigner({
         </aside>
         <div
           aria-label="Widget design canvas"
-          className="min-w-0 overflow-auto bg-dx-subtle p-3 sm:p-4"
+          className="order-2 min-w-0 overflow-auto bg-dx-subtle p-3 sm:p-4"
           style={{
             backgroundImage:
               "radial-gradient(var(--color-dx-line, #dbe1eb) 1px, transparent 1px)",
@@ -403,6 +414,7 @@ export function VisualDesigner({
                     }}
                     onDrop={(event) => drop(event, index)}
                     onClick={() => onSelect(widget.id)}
+                    title="Drag or use arrow buttons"
                     tabIndex={0}
                     role="group"
                     aria-label={`${widget.title}, ${widget.type}`}
@@ -414,11 +426,11 @@ export function VisualDesigner({
                       }
                       if (event.altKey && event.key === "ArrowUp") {
                         event.preventDefault();
-                        onMove(index, index - 1);
+                        handleMove(index, index - 1);
                       }
                       if (event.altKey && event.key === "ArrowDown") {
                         event.preventDefault();
-                        onMove(index, index + 1);
+                        handleMove(index, index + 1);
                       }
                       // Undo/redo shortcuts: Ctrl/Cmd+Z reverts the last edit,
                       // +Shift (or Ctrl/Cmd+Y) re-applies it. The buttons stay
@@ -472,8 +484,9 @@ export function VisualDesigner({
                           type="button"
                           className="designer-tool"
                           aria-label="Move up"
+                          title="Move up (or Alt+ArrowUp on canvas)"
                           disabled={index === 0}
-                          onClick={() => onMove(index, index - 1)}
+                          onClick={() => handleMove(index, index - 1)}
                         >
                           <ArrowUp size={12} />
                         </button>
@@ -481,8 +494,9 @@ export function VisualDesigner({
                           type="button"
                           className="designer-tool"
                           aria-label="Move down"
+                          title="Move down (or Alt+ArrowDown on canvas)"
                           disabled={index === widgets.length - 1}
-                          onClick={() => onMove(index, index + 1)}
+                          onClick={() => handleMove(index, index + 1)}
                         >
                           <ArrowDown size={12} />
                         </button>
@@ -534,18 +548,30 @@ export function VisualDesigner({
               >
                 <div>
                   <Plus size={20} className="mx-auto mb-2 text-indigo-400" />
+                  {widgets.filter((w) => w.type !== "action").length === 0 ? (
+                    <p className="text-xs font-semibold text-dx-fg">
+                      Start with an empty canvas
+                    </p>
+                  ) : null}
                   <p className="text-xs">Drop a component here</p>
-                  <p className="mt-1 text-[10px]">
+                  <p className="mt-1 text-[10px] tabular-nums">
                     Or choose one from the library ·{" "}
                     {widgets.filter((w) => w.type !== "action").length}/
                     {MAX_WIDGETS}
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setPanel("components")}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    <Plus size={13} /> Add component
+                  </button>
                 </div>
               </div>
             </div>
           </div>
         </div>
-        <aside className="overflow-y-auto border-t border-dx-line bg-dx-surface xl:border-l xl:border-t-0">
+        <aside className="order-3 overflow-y-auto border-t border-dx-line bg-dx-surface xl:border-l xl:border-t-0">
           <div className="border-b border-dx-line px-4 py-3">
             <p className="text-xs font-semibold">
               {widgets.find((w) => w.id === selected)?.type === "action"

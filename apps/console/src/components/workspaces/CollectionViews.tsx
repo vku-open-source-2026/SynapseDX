@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -9,8 +9,15 @@ import {
   Workflow,
 } from "lucide-react";
 import type { RuntimeWidget, WidgetData } from "../../lib/workspaces";
-import { safeCellText } from "../../lib/workspaces";
+import {
+  buildWorkspaceRecordHref,
+  isSafeRecordId,
+  isSafeResourceKey,
+  isSafeWidgetId,
+  safeCellText,
+} from "../../lib/workspaces";
 import { formatEnumLabel } from "../../lib/lcdpFormat";
+import { useI18n, fill } from "../../lib/i18n-context";
 import { RecordSelection } from "./RecordSelection";
 import {
   TicketStagePill,
@@ -28,6 +35,51 @@ export const BoardActions = createContext<{
   ) => Promise<void>;
 }>({ canMove: () => false, move: async () => {} });
 
+function recordShareHref(
+  widget: RuntimeWidget,
+  row: Record<string, unknown>,
+): string | null {
+  const id = String(row.id ?? "");
+  const params =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search)
+      : null;
+  const product = params?.get("product") || "city";
+  const page = params?.get("page") || "";
+  if (
+    !id ||
+    !widget.resource ||
+    !isSafeRecordId(id) ||
+    !isSafeResourceKey(widget.resource) ||
+    !page
+  )
+    return null;
+  return buildWorkspaceRecordHref(product, page, {
+    record: id,
+    resource: widget.resource,
+    ...(isSafeWidgetId(widget.id) ? { widget: widget.id } : {}),
+  });
+}
+
+function openSharedRecord(
+  event: ReactMouseEvent,
+  select: ((resource: string, row: Record<string, unknown>) => void) | undefined,
+  widget: RuntimeWidget,
+  row: Record<string, unknown>,
+) {
+  if (
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.altKey ||
+    event.button !== 0
+  ) {
+    return;
+  }
+  event.preventDefault();
+  select?.(widget.resource || "", row);
+}
+
 export function KanbanView({
   widget,
   data,
@@ -39,6 +91,7 @@ export function KanbanView({
   const selection = useContext(RecordSelection);
   const select = selection?.select;
   const actions = useContext(BoardActions);
+  const { m } = useI18n();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [over, setOver] = useState("");
@@ -47,7 +100,7 @@ export function KanbanView({
   const groups = [
     ...new Set([
       ...(widget.groups || []),
-      ...rows.map((row) => String(row[group] ?? "Unassigned")),
+      ...rows.map((row) => String(row[group] ?? m.workspace.unassignedGroup)),
     ]),
   ];
   const writable = actions.canMove(widget);
@@ -58,7 +111,7 @@ export function KanbanView({
     try {
       await actions.move(widget, row, status);
     } catch (failure) {
-      setError((failure as Error).message || "Status could not be updated.");
+      setError((failure as Error).message || m.workspace.statusUpdateFailed);
     } finally {
       setBusy(false);
       setOver("");
@@ -66,6 +119,9 @@ export function KanbanView({
   };
   return (
     <div aria-busy={busy}>
+      <div role="status" aria-live="polite" className="sr-only">
+        {busy ? m.workspace.updatingStatus : null}
+      </div>
       {error ? (
         <p
           role="alert"
@@ -76,14 +132,14 @@ export function KanbanView({
       ) : null}
       {writable ? (
         <p className="mb-3 text-xs text-dx-muted">
-          Drag a card to change its status, or use the status menu on each card.
+          {m.workspace.kanbanHint}
         </p>
       ) : null}
       {groups.length > 0 ? (
         <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-dx-line bg-dx-subtle/60 p-2">
           {groups.map((status, idx) => {
             const count = rows.filter(
-              (row) => String(row[group] ?? "Unassigned") === status,
+              (row) => String(row[group] ?? m.workspace.unassignedGroup) === status,
             ).length;
             const colTheme = getStageColorClasses(
               status,
@@ -122,7 +178,7 @@ export function KanbanView({
             /reject|cancel|failed/.test(status.toLowerCase()),
           );
           const colRows = rows.filter(
-            (row) => String(row[group] ?? "Unassigned") === status,
+            (row) => String(row[group] ?? m.workspace.unassignedGroup) === status,
           );
           return (
           <section
@@ -163,6 +219,11 @@ export function KanbanView({
                 {colRows.map((row) => (
                   <article
                     key={String(row.id)}
+                    aria-label={fill(m.workspace.taskInColumn, {
+                      label: safeCellText(row[widget.columns?.[0] || "title"]),
+                      status,
+                    })}
+                    title={m.workspace.dragHint}
                     draggable={writable && !busy}
                     onDragStart={(event) => {
                       event.dataTransfer.setData(
@@ -182,12 +243,31 @@ export function KanbanView({
                             : "border-l-sky-500",
                     )}
                   >
-                    <button
-                      onClick={() => select?.(widget.resource || "", row)}
-                      className="block w-full text-left text-sm font-semibold text-dx-fg hover:text-teal-600"
-                    >
-                      {safeCellText(row[widget.columns?.[0] || "title"])}
-                    </button>
+                    {(() => {
+                      const href = recordShareHref(widget, row);
+                      const label = safeCellText(row[widget.columns?.[0] || "title"]);
+                      if (!href) {
+                        return (
+                          <button
+                            onClick={() => select?.(widget.resource || "", row)}
+                            title={fill(m.workspace.openCopyable, { label })}
+                            className="block w-full text-left text-sm font-semibold text-dx-fg hover:text-teal-600"
+                          >
+                            {label}
+                          </button>
+                        );
+                      }
+                      return (
+                        <a
+                          href={href}
+                          onClick={(e) => openSharedRecord(e, select, widget, row)}
+                          title={fill(m.workspace.openCopyable, { label })}
+                          className="block w-full text-left text-sm font-semibold text-dx-fg hover:text-teal-600"
+                        >
+                          {label}
+                        </a>
+                      );
+                    })()}
                     {resolveTicketFlow(widget.resource, row).supported ? (
                       <div className="mt-2">
                         <TicketStagePill resource={widget.resource} row={row} showProgress />
@@ -201,18 +281,39 @@ export function KanbanView({
                           .filter((text) => text && text !== "—")
                           .join(" · ") || "—"}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => select?.(widget.resource || "", row)}
-                        className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-teal-600 hover:underline dark:text-teal-400"
-                      >
-                        Flow <ArrowRight size={10} />
-                      </button>
+                      {(() => {
+                        const href = recordShareHref(widget, row);
+                        const label = safeCellText(row[widget.columns?.[0] || "title"]);
+                        if (!href) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => select?.(widget.resource || "", row)}
+                              title={fill(m.workspace.openCopyable, { label })}
+                              className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-teal-600 hover:underline dark:text-teal-400"
+                            >
+                              {m.workspace.flowAction} <ArrowRight size={10} />
+                            </button>
+                          );
+                        }
+                        return (
+                          <a
+                            href={href}
+                            onClick={(e) => openSharedRecord(e, select, widget, row)}
+                            title={fill(m.workspace.openCopyable, { label })}
+                            className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-teal-600 hover:underline dark:text-teal-400"
+                          >
+                            {m.workspace.flowAction} <ArrowRight size={10} />
+                          </a>
+                        );
+                      })()}
                     </div>
                     {writable ? (
                       <select
                         disabled={busy}
-                        aria-label={`Status for ${safeCellText(row[widget.columns?.[0] || "title"])}`}
+                        aria-label={fill(m.workspace.statusFor, {
+                          label: safeCellText(row[widget.columns?.[0] || "title"]),
+                        })}
                         value={String(row[group])}
                         onChange={(event) => void move(row, event.target.value)}
                         className="mt-3 w-full rounded-md border border-dx-line bg-dx-surface px-2 py-1.5 text-[11px]"
@@ -233,7 +334,7 @@ export function KanbanView({
         })}
       </div>
       {!groups.length ? (
-        <p className="p-6 text-sm text-dx-muted">No records yet.</p>
+        <p className="p-6 text-sm text-dx-muted">{m.workspace.noRecordsYet}</p>
       ) : null}
     </div>
   );
@@ -249,6 +350,7 @@ export function TimelineView({
   const selection = useContext(RecordSelection);
   const select = selection?.select;
   const date = widget.columns?.[1] || "createdAt";
+  const { m } = useI18n();
   const rows = [...(data?.rows || [])].sort((a, b) =>
     String(a[date] || "").localeCompare(String(b[date] || "")),
   );
@@ -267,13 +369,32 @@ export function TimelineView({
         return (
         <li key={String(row.id)} className="relative">
           <span className={cn("absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-dx-surface", dotColor)} />
-          <p className="text-[10px] text-dx-muted">{safeCellText(row[date])}</p>
-          <button
-            className="mt-1 text-sm font-semibold hover:text-teal-600"
-            onClick={() => select?.(widget.resource || "", row)}
-          >
-            {safeCellText(row[widget.columns?.[0] || "title"])}
-          </button>
+          <p className="text-[10px] text-dx-muted" aria-label={safeCellText(row[date])}>{safeCellText(row[date])}</p>
+          {(() => {
+            const href = recordShareHref(widget, row);
+            const label = safeCellText(row[widget.columns?.[0] || "title"]);
+            if (!href) {
+              return (
+                <button
+                  className="mt-1 text-sm font-semibold hover:text-teal-600"
+                  title={fill(m.workspace.openCopyable, { label })}
+                  onClick={() => select?.(widget.resource || "", row)}
+                >
+                  {label}
+                </button>
+              );
+            }
+            return (
+              <a
+                href={href}
+                className="mt-1 inline-block text-sm font-semibold hover:text-teal-600"
+                title={fill(m.workspace.openCopyable, { label })}
+                onClick={(e) => openSharedRecord(e, select, widget, row)}
+              >
+                {label}
+              </a>
+            );
+          })()}
           {flow.supported ? (
             <div className="mt-1.5">
               <TicketStagePill resource={widget.resource} row={row} showProgress />
@@ -289,7 +410,7 @@ export function TimelineView({
         );
       })}
       {!rows.length ? (
-        <li className="text-sm text-dx-muted">No timeline entries yet.</li>
+        <li className="text-sm text-dx-muted">{m.workspace.timelineEmpty}</li>
       ) : null}
     </ol>
   );
@@ -358,7 +479,7 @@ function parseStepSpec(raw: string): WorkflowBlockStep | null {
 
 export function parseWorkflowBlock(raw: string): ParsedWorkflowBlock {
   const lines = raw.replace(/\r/g, "").split("\n");
-  let title = "Quy trình Workflow";
+  let title = "";
   let subtitle: string | undefined;
   const steps: WorkflowBlockStep[] = [];
   let branch: WorkflowBlockStep | undefined;
@@ -449,12 +570,14 @@ const WORKFLOW_CARD_STYLES: Record<
 
 function WorkflowFlowDiagram({ raw }: { raw: string }) {
   const parsed = parseWorkflowBlock(raw);
+  const { m } = useI18n();
+  const title = parsed.title || m.workspace.workflowDefaultTitle;
   return (
     <div className="my-4 overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dx-line bg-gradient-to-r from-amber-50/80 via-sky-50/70 to-emerald-50/80 px-4 py-2.5 dark:from-amber-950/30 dark:via-sky-950/25 dark:to-emerald-950/30">
         <div className="flex items-center gap-2">
           <Workflow size={15} className="text-teal-600" />
-          <span className="text-xs font-bold text-dx-fg">{parsed.title}</span>
+          <span className="text-xs font-bold text-dx-fg">{title}</span>
         </div>
         {parsed.subtitle ? (
           <span className="rounded-full border border-dx-line bg-white/80 px-2.5 py-0.5 text-[10px] font-semibold text-dx-muted dark:bg-slate-900/80">
@@ -487,7 +610,7 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
                         )}
                       >
                         <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} />
-                        Bước {index + 1}
+                        {fill(m.workspace.workflowStep, { index: String(index + 1) })}
                       </span>
                       {isAi ? (
                         <Sparkles size={13} className="text-violet-600 dark:text-violet-300" />
@@ -520,7 +643,7 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
         <div className="flex items-start gap-2 border-t border-rose-200/80 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/35 dark:text-rose-200">
           <ShieldAlert size={14} className="mt-0.5 shrink-0 text-rose-600" />
           <span>
-            <strong className="font-bold">Nhánh ngoại lệ · {parsed.branch.label}:</strong>{" "}
+            <strong className="font-bold">{fill(m.workspace.workflowBranch, { label: parsed.branch.label })}</strong>{" "}
             {parsed.branch.description}
           </span>
         </div>

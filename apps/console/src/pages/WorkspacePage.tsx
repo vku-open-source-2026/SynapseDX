@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useState } from "react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearch, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
-  Building2,
   ChevronDown,
   ChevronRight,
   CircleHelp,
-  Compass,
-  FileText,
-  LayoutGrid,
   LogOut,
   Menu,
   RefreshCw,
@@ -22,22 +18,51 @@ import { BrandMark } from "../components/BrandMark";
 import { SiteToggles } from "../components/SiteToggles";
 import { Toaster } from "../components/Toaster";
 import { WorkspaceNavigation } from "../components/workspaces/WorkspaceNavigation";
+import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
+import {
+  WorkspaceIcon,
+  WorkspaceIconDialog,
+  useWorkspaceIconUserKey,
+  type WorkspaceIconEditorTarget,
+} from "../components/workspaces/WorkspaceIcon";
+import { WorkspaceSidebarItem } from "../components/workspaces/WorkspaceSidebarItem";
+import {
+  APP_WORKSPACE_ICONS,
+  defaultWorkspaceIcon,
+  type WorkspaceIconName,
+} from "../lib/workspaceIcons";
+import {
+  resetWorkspaceIconPreference,
+  setWorkspaceIconPreference,
+} from "../lib/workspaceIconPreferences";
 import {
   CapabilityModule,
   MODULE_CATALOG,
 } from "../components/workspaces/CapabilityModule";
 import { Card, EmptyState, Skeleton } from "../components/ui";
 import { useAuthStore } from "../stores/authStore";
+import { useToastStore } from "../stores/toastStore";
 import { fetchInstalled, fetchWorkspaceAccess } from "../lib/workspacesApi";
 import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
 
-const APPS = {
+const APPS: Record<
+  "city" | "sos",
+  {
+    name: string;
+    label: string;
+    icon: WorkspaceIconName;
+    color: string;
+    ink: string;
+    intro: string;
+    description: string;
+  }
+> = {
   city: {
     name: "SynapseCity",
     label: "Infrastructure operations",
-    short: "C",
+    icon: APP_WORKSPACE_ICONS.city,
     color: "bg-teal-500",
     ink: "text-teal-600",
     intro: "A city that keeps moving.",
@@ -47,7 +72,7 @@ const APPS = {
   sos: {
     name: "SynapseCity SOS",
     label: "Emergency operations",
-    short: "S",
+    icon: APP_WORKSPACE_ICONS.sos,
     color: "bg-orange-500",
     ink: "text-orange-600",
     intro: "Every decision, coordinated.",
@@ -63,7 +88,13 @@ export function WorkspacePage() {
     fetchContext = useAuthStore((state) => state.fetchContext),
     logout = useAuthStore((state) => state.logout);
   const [mobile, setMobile] = useState(false),
-    [switcher, setSwitcher] = useState(false);
+    [switcher, setSwitcher] = useState(false),
+    [iconEditor, setIconEditor] = useState<WorkspaceIconEditorTarget | null>(
+      null,
+    );
+  const pushToast = useToastStore((state) => state.push);
+  const warnedInvalidRecord = useRef(false);
+  const iconUserKey = useWorkspaceIconUserKey();
   const scope = session?.obtainedAt || "anonymous";
   const access = useQuery({
     queryKey: ["workspace-access", scope],
@@ -88,7 +119,7 @@ export function WorkspacePage() {
   const apps = (access.data?.products || []).filter(
     (app): app is "city" | "sos" => app === "city" || app === "sos",
   );
-  const app =
+  const app: "city" | "sos" =
     search.product === "city" || search.product === "sos"
       ? search.product
       : apps[0];
@@ -118,18 +149,63 @@ export function WorkspacePage() {
     ? modules.find((module) => module.id === (search.section || search.module))
     : undefined;
   const theme = app ? APPS[app] : APPS.city;
-  const go = (product: "city" | "sos", slug?: string, module?: string) => {
+  const go = (product: "city" | "sos", slug?: string, module?: string, replace = false) => {
     setMobile(false);
     setSwitcher(false);
     void navigate({
       to: "/workspace",
-      search: { product, page: slug, module, section: module },
+      // Page/section navigation always drops a stale record deep-link so a
+      // shared task URL never leaks into the next page.
+      search: {
+        product,
+        page: slug,
+        module,
+        section: module,
+        record: undefined,
+        resource: undefined,
+        widget: undefined,
+      },
+      ...(replace ? { replace: true } : {}),
     });
   };
   useEffect(() => {
     if (search.product !== app && app && granted)
-      go(app, search.page, search.section || search.module);
+      go(app, search.page, search.section || search.module, true);
   }, [search.product, app, granted]);
+
+  useEffect(() => {
+    if (!session && !access.isLoading) {
+      const redirect = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/workspace";
+      void navigate({ to: "/login", search: { redirect }, replace: true });
+    }
+  }, [session, access.isLoading]);
+  useEffect(() => {
+    if (!mobile || typeof document === "undefined") return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobile(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const focusTimer = window.setTimeout(() => {
+      document
+        .querySelector<HTMLElement>("aside nav a, aside nav button")
+        ?.focus?.();
+    }, 0);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      window.clearTimeout(focusTimer);
+    };
+  }, [mobile]);
+  useEffect(() => {
+    if (warnedInvalidRecord.current || typeof window === "undefined") return;
+    const rawRecord = new URLSearchParams(window.location.search).get("record");
+    if (rawRecord && !search.record && search.page) {
+      warnedInvalidRecord.current = true;
+      pushToast("Shared task link was invalid — showing page", "warn");
+    }
+  }, [search.record, search.page, pushToast]);
   if (access.isLoading || (granted && installed.isLoading))
     return (
       <main className="mx-auto max-w-6xl space-y-4 p-8">
@@ -144,12 +220,11 @@ export function WorkspacePage() {
           title="Workspace unavailable"
           message={access.error.message}
         />
-        <button
-          className="mt-4 text-sm text-teal-600"
-          onClick={() => void access.refetch()}
-        >
-          Try again
-        </button>
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+          <button className="text-teal-600" onClick={() => void access.refetch()}>Try again</button>
+          <button className="text-teal-600" onClick={() => void logout().then(() => navigate({ to: "/login" }))}>Sign in again</button>
+          <a className="text-dx-muted" href="/">Back to catalog</a>
+        </div>
       </main>
     );
   if (!granted)
@@ -213,11 +288,11 @@ export function WorkspacePage() {
           >
             <span
               className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-xl text-base font-bold text-white",
+                "flex h-9 w-9 items-center justify-center rounded-xl text-white",
                 theme.color,
               )}
             >
-              {theme.short}
+              <WorkspaceIcon name={theme.icon} size={18} strokeWidth={2.2} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">{theme.name}</span>
@@ -232,9 +307,14 @@ export function WorkspacePage() {
               {apps.map((item) => (
                 <button
                   key={item}
-                  className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-dx-subtle"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-dx-subtle"
                   onClick={() => go(item)}
                 >
+                  <WorkspaceIcon
+                    name={APPS[item].icon}
+                    size={14}
+                    className="text-dx-muted"
+                  />
                   {APPS[item].name}
                 </button>
               ))}
@@ -248,69 +328,71 @@ export function WorkspacePage() {
           <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
             Operations
           </p>
-          <button
-            onClick={() => go(app)}
-            className={cn(
-              "workspace-nav-item",
-              !search.page && "workspace-nav-active",
-            )}
-          >
-            <LayoutGrid size={15} />
-            Overview
-          </button>
+          <WorkspaceSidebarItem
+            active={!search.page}
+            href={`/workspace?product=${encodeURIComponent(app)}`}
+            icon={defaultWorkspaceIcon("view:overview", app)}
+            itemKey="view:overview"
+            label="Overview"
+            onEditIcon={(target) => setIconEditor(target)}
+            onSelect={() => go(app)}
+            product={app}
+            userKey={iconUserKey}
+          />
           {pages
             .filter(
               (item) =>
                 item.id !== common?.id &&
                 !/operations-overview|command-overview/.test(item.slug),
             )
-            .map((item) => (
-              <button
-                key={item.id}
-                aria-current={page?.id === item.id ? "page" : undefined}
-                onClick={() => go(app, item.slug)}
-                className={cn(
-                  "workspace-nav-item",
-                  page?.id === item.id && "workspace-nav-active",
-                )}
-              >
-                <FileText size={14} />
-                <span className="truncate">
-                  {formatWorkspaceNavLabel(item.name)}
-                </span>
-              </button>
-            ))}
+            .map((item) => {
+              const label = formatWorkspaceNavLabel(item.name);
+              return (
+                <WorkspaceSidebarItem
+                  key={item.id}
+                  active={page?.id === item.id}
+                  href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(item.slug)}`}
+                  icon={defaultWorkspaceIcon(`page:${item.slug}`, app)}
+                  itemKey={`page:${item.slug}`}
+                  label={label}
+                  onEditIcon={(target) => setIconEditor(target)}
+                  onSelect={() => go(app, item.slug)}
+                  product={app}
+                  userKey={iconUserKey}
+                />
+              );
+            })}
           {common ? (
             <>
               <div className="mx-3 my-5 border-t border-dx-line" />
               <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
                 Team collaboration
               </p>
-              <button
-                aria-current={isCommon && !selectedModule ? "page" : undefined}
-                onClick={() => go(app, common.slug)}
-                className={cn(
-                  "workspace-nav-item",
-                  isCommon && !selectedModule && "workspace-nav-active",
-                )}
-              >
-                <Compass size={15} />
-                Common workspace
-              </button>
+              <WorkspaceSidebarItem
+                active={isCommon && !selectedModule}
+                href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(common.slug)}`}
+                icon={defaultWorkspaceIcon(`page:${common.slug}`, app)}
+                itemKey={`page:${common.slug}`}
+                label="Common workspace"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(app, common.slug)}
+                product={app}
+                userKey={iconUserKey}
+              />
               {modules.map((module) => (
-                <button
+                <WorkspaceSidebarItem
                   key={module.id}
-                  onClick={() => go(app, common.slug, module.id)}
-                  aria-current={
-                    selectedModule?.id === module.id ? "page" : undefined
-                  }
-                  className={cn(
-                    "workspace-nav-item pl-9",
-                    selectedModule?.id === module.id && "workspace-nav-active",
-                  )}
-                >
-                  {module.label}
-                </button>
+                  active={selectedModule?.id === module.id}
+                  href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(common.slug)}&section=${encodeURIComponent(module.id)}`}
+                  icon={defaultWorkspaceIcon(`section:${module.id}`, app)}
+                  indent
+                  itemKey={`section:${module.id}`}
+                  label={module.label}
+                  onEditIcon={(target) => setIconEditor(target)}
+                  onSelect={() => go(app, common.slug, module.id)}
+                  product={app}
+                  userKey={iconUserKey}
+                />
               ))}
             </>
           ) : null}
@@ -324,20 +406,21 @@ export function WorkspacePage() {
                 <ArrowUpRight size={12} className="ml-auto" />
               </a>
               {page ? (
-                <a
-                  href={`/admin/workspaces?product=${page.product}&plugin=${encodeURIComponent(page.id)}`}
+                <Link
+                  to="/admin/workspaces"
+                  search={{ product: page.product as "city" | "sos" | "dx", plugin: page.id, tab: undefined }}
                   className="workspace-nav-item"
                 >
                   <ArrowUpRight size={15} />
                   Edit in Studio
-                </a>
+                </Link>
               ) : null}
             </>
           ) : null}
-          <a href="/docs" className="workspace-nav-item">
+          <Link to="/docs" className="workspace-nav-item">
             <CircleHelp size={15} />
             Help & documentation
-          </a>
+          </Link>
           <div className="mt-2 flex items-center gap-2 rounded-xl bg-dx-subtle/70 p-3">
             <span
               className={cn(
@@ -379,7 +462,11 @@ export function WorkspacePage() {
           >
             <Menu size={20} />
           </button>
-          <Building2 size={14} className="hidden text-dx-muted sm:block" />
+          <WorkspaceIcon
+            name={theme.icon}
+            size={14}
+            className="hidden text-dx-muted sm:block"
+          />
           <span className="text-xs text-dx-muted">{theme.name}</span>
           <ChevronRight size={12} className="text-dx-muted" />
           <span className="truncate text-xs font-medium">
@@ -479,6 +566,15 @@ export function WorkspacePage() {
                   go(app, page.slug, nextSection)
                 }
               />
+              <AiAssistantDock
+                product={app}
+                pageSlug={page.slug}
+                widgets={page.widgets}
+                installedId={page.id}
+                role={(access.data?.productRoles[app] || [])
+                  .map(formatEnumLabel)
+                  .join(" · ")}
+              />
             </WorkspaceNavigation.Provider>
           ) : (
             <>
@@ -499,13 +595,31 @@ export function WorkspacePage() {
               </section>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {pages.map((item) => (
-                  <button
+                  <a
                     key={item.id}
-                    onClick={() => go(app, item.slug)}
+                    href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(item.slug)}`}
+                    onClick={(e) => {
+                      if (
+                        e.ctrlKey ||
+                        e.metaKey ||
+                        e.shiftKey ||
+                        e.altKey ||
+                        e.button !== 0
+                      ) {
+                        return;
+                      }
+                      e.preventDefault();
+                      go(app, item.slug);
+                    }}
+                    title={`Open ${item.name} — copy link or open in new tab`}
                     className="group rounded-xl border border-dx-line bg-dx-surface p-5 text-left shadow-sm transition hover:border-teal-400"
                   >
                     <span className="flex items-center justify-between">
-                      <FileText size={18} className={theme.ink} />
+                      <WorkspaceIcon
+                        name={defaultWorkspaceIcon(`page:${item.slug}`, app)}
+                        size={18}
+                        className={theme.ink}
+                      />
                       <ArrowUpRight size={15} className="text-dx-muted" />
                     </span>
                     <h2 className="mt-5 text-sm font-semibold">{item.name}</h2>
@@ -513,7 +627,7 @@ export function WorkspacePage() {
                       {item.widgets.find((widget) => widget.type === "heading")
                         ?.text || "Open your team’s operational workspace."}
                     </p>
-                  </button>
+                  </a>
                 ))}
               </div>
               {!pages.length ? (
@@ -529,6 +643,30 @@ export function WorkspacePage() {
           {theme.name} · Organization workspace
         </footer>
       </div>
+      <WorkspaceIconDialog
+        open={!!iconEditor}
+        onClose={() => setIconEditor(null)}
+        itemLabel={iconEditor?.label}
+        value={iconEditor?.current ?? "file-text"}
+        fallback={iconEditor?.fallback ?? "file-text"}
+        onSelect={(icon) => {
+          if (iconEditor) {
+            setWorkspaceIconPreference(
+              iconUserKey,
+              app,
+              iconEditor.key,
+              icon,
+            );
+          }
+          setIconEditor(null);
+        }}
+        onReset={() => {
+          if (iconEditor) {
+            resetWorkspaceIconPreference(iconUserKey, app, iconEditor.key);
+          }
+          setIconEditor(null);
+        }}
+      />
       <Toaster />
     </div>
   );

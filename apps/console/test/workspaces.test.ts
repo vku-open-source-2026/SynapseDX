@@ -3,6 +3,8 @@
 import commonTemplate from "../src/lib/commonTemplate.json";
 import { describe, expect, it } from "vitest";
 import {
+  buildWorkspacePageHref,
+  buildWorkspaceRecordHref,
   catalogMutation,
   catalogResources,
   catalogRoles,
@@ -13,6 +15,7 @@ import {
   installedWidgetExecutePath,
   isFormWritable,
   isSafePlainText,
+  isSafeRecordId,
   isSafeWorkflowArtifactId,
   moveItem,
   parseInstalledList,
@@ -40,7 +43,7 @@ const catalogPayload = {
   products: [
     {
       product: "city",
-      roles: ["admin", "manager", "technician", "volunteer"],
+      roles: ["admin", "manager", "operator", "technician", "volunteer"],
       publicRoles: ["citizen"],
       resources: [
         { key: "assets", path: "/v1/assets", dataset: "city-assets" },
@@ -347,6 +350,7 @@ describe("catalog and strict response parsing", () => {
     expect(catalogRoles(catalog, "city")).toEqual([
       "admin",
       "manager",
+      "operator",
       "technician",
       "volunteer",
     ]);
@@ -442,6 +446,65 @@ describe("catalog and strict response parsing", () => {
     );
     expect(() =>
       parseInstalledList({ items: [{ ...installed[0], id: undefined }] }),
+    ).toThrow();
+  });
+
+  it("accepts a portable workflowRef alongside the installed artifact binding", () => {
+    const checksum = "c".repeat(64);
+    const [installed] = parseInstalledList({
+      items: [
+        {
+          id: "plugin-1",
+          product: "city",
+          name: "City team page",
+          slug: "city-team",
+          audience: "member",
+          roles: ["volunteer"],
+          widgets: [
+            {
+              ...formWidget,
+              workflowRef: {
+                name: "Create asset",
+                slug: "create-asset",
+                checksum: `sha256:${checksum}`,
+              },
+              workflowArtifactPortableChecksum: `sha256:${checksum}`,
+              canSubmit: true,
+            },
+          ],
+          version: 2,
+          publishedVersion: 2,
+          publishedAt: "2026-11-14T01:00:00Z",
+          checksum: `sha256:${"b".repeat(64)}`,
+          installationRoles: ["volunteer"],
+        },
+      ],
+    });
+    expect(installed.widgets[0].workflowRef).toEqual({
+      name: "Create asset",
+      slug: "create-asset",
+      checksum,
+    });
+    expect(
+      installed.widgets[0].workflowArtifactPortableChecksum,
+    ).toBeUndefined();
+    expect(() =>
+      parseInstalledList({
+        items: [
+          {
+            ...installed,
+            widgets: [
+              {
+                ...formWidget,
+                workflowRef: {
+                  name: "Create asset",
+                  checksum: "not-a-checksum",
+                },
+              },
+            ],
+          },
+        ],
+      }),
     ).toThrow();
   });
 
@@ -748,4 +811,34 @@ it('keeps Studio code through API parsing and draft serialization while validati
   expect(validateWidget({...widget,code:{...code,token:'secret'}}).length).toBeGreaterThan(0);
   expect(validateWidget({...widget,code:{...code,height:0}}).length).toBeGreaterThan(0);
   expect(validateWidget({...widget,code:{...code,javascript:'x'.repeat(32769)}}).length).toBeGreaterThan(0);
+});
+
+it('builds shareable page and record URLs for LCDP navigation', () => {
+  expect(buildWorkspacePageHref('city', 'page:city-maintenance-workshop')).toBe(
+    '/workspace?product=city&page=city-maintenance-workshop',
+  );
+  expect(
+    buildWorkspacePageHref('city', 'section:tasks', 'city-maintenance-workshop'),
+  ).toBe('/workspace?product=city&page=city-maintenance-workshop&section=tasks');
+  expect(buildWorkspacePageHref('city', 'module:tasks')).toBe(
+    '/workspace?product=city&page=city-common-workspace&module=tasks',
+  );
+  expect(buildWorkspacePageHref('city', 'page:../escape')).toBeNull();
+  expect(buildWorkspacePageHref('city', 'section:tasks')).toBeNull();
+  const record = buildWorkspaceRecordHref('city', 'city-maintenance-workshop', {
+    record: '69d3ec8c971b714ef1caea32',
+    resource: 'maintenance',
+    widget: 'maintenance-table',
+  });
+  expect(record).toBe(
+    '/workspace?product=city&page=city-maintenance-workshop&record=69d3ec8c971b714ef1caea32&resource=maintenance&widget=maintenance-table',
+  );
+  expect(
+    buildWorkspaceRecordHref('city', 'city-maintenance-workshop', {
+      record: '../evil',
+      resource: 'maintenance',
+    }),
+  ).toBeNull();
+  expect(isSafeRecordId('69d3ec8c971b714ef1caea32')).toBe(true);
+  expect(isSafeRecordId('../evil')).toBe(false);
 });

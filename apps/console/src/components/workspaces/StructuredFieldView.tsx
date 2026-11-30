@@ -365,7 +365,11 @@ export function StructuredValue({
   const key = fieldKey.toLowerCase();
 
   if (value === null || value === undefined || value === "") {
-    return <span className="text-xs text-dx-muted">—</span>;
+    return (
+      <span className="rounded-md border border-dashed border-dx-line bg-dx-subtle/50 px-2 py-0.5 text-xs italic text-dx-muted">
+        Trống
+      </span>
+    );
   }
 
   if (typeof value === "boolean") {
@@ -569,9 +573,29 @@ export function StructuredRecordView({
     );
   }
 
+  // Hard rule: never show raw technical IDs to users. They clutter UI and
+  // have zero human value — always prefer title/name/number. Only the JSON
+  // toggle (for technicians) keeps them.
+  const TECHNICAL_ID_KEYS = new Set([
+    "id",
+    "record_id",
+    "recordid",
+    "incident_id",
+    "incidentid",
+    "task_id",
+    "project_id",
+    "file_id",
+    "user_id",
+    "version",
+    "tenant",
+    "createdby",
+    "updatedby",
+  ]);
   const hidden = new Set(hiddenKeys);
+  // Redmine-style: never hide empty fields — show "Trống" so operators
+  // can see what is missing (e.g. chưa phân công). Only hide technical keys.
   const allEntries = Object.entries(record).filter(
-    ([key, val]) => !hidden.has(key) && val !== undefined && val !== null && val !== "",
+    ([key]) => !hidden.has(key) && !TECHNICAL_ID_KEYS.has(key),
   );
 
   const badges = allEntries.filter(

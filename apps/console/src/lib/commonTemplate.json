@@ -45,6 +45,10 @@
         "target": "section:ocr"
       },
       {
+        "label": "Members",
+        "target": "module:people"
+      },
+      {
         "label": "Assistant",
         "target": "section:assistant"
       }
@@ -157,7 +161,10 @@
       {
         "name": "assignee",
         "label": "Assignee",
-        "type": "text"
+        "type": "select",
+        "optionsResource": "commonPeople",
+        "optionRole": "operator,technician",
+        "optionStatus": "active"
       },
       {
         "name": "status",
@@ -210,7 +217,10 @@
       {
         "name": "assignee",
         "label": "Assignee",
-        "type": "text"
+        "type": "select",
+        "optionsResource": "commonPeople",
+        "optionRole": "operator,technician",
+        "optionStatus": "active"
       },
       {
         "name": "estimateHours",
@@ -373,6 +383,38 @@
       "visibility",
       "description"
     ],
+    "onLoad": "act-wiki-spaces-load",
+    "section": "workspace"
+  },
+  {
+    "id": "act-wiki-spaces-load",
+    "type": "action",
+    "title": "Read knowledge spaces",
+    "operation": {
+      "kind": "query",
+      "target": "wiki-spaces",
+      "source": "commonWorkspaces",
+      "mappings": [
+        {
+          "field": "limit",
+          "source": "event",
+          "value": "limit"
+        },
+        {
+          "field": "offset",
+          "source": "event",
+          "value": "offset"
+        },
+        {
+          "field": "search",
+          "source": "event",
+          "value": "search"
+        }
+      ],
+      "javascript": "",
+      "inputs": [],
+      "actions": []
+    },
     "section": "workspace"
   },
   {
@@ -387,6 +429,38 @@
       "updatedAt",
       "tags"
     ],
+    "onLoad": "act-wiki-pages-load",
+    "section": "workspace"
+  },
+  {
+    "id": "act-wiki-pages-load",
+    "type": "action",
+    "title": "Read wiki pages",
+    "operation": {
+      "kind": "query",
+      "target": "wiki-pages",
+      "source": "commonPages",
+      "mappings": [
+        {
+          "field": "limit",
+          "source": "event",
+          "value": "limit"
+        },
+        {
+          "field": "offset",
+          "source": "event",
+          "value": "offset"
+        },
+        {
+          "field": "search",
+          "source": "event",
+          "value": "search"
+        }
+      ],
+      "javascript": "",
+      "inputs": [],
+      "actions": []
+    },
     "section": "workspace"
   },
   {

@@ -85,6 +85,7 @@ export function ActionEditor({
     ),
   );
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"files" | "preview" | "result">("files");
   const [run, setRun] = useState<{
     id: number;
     code: StudioCode;
@@ -719,8 +720,27 @@ export function ActionEditor({
             <Play size={13} /> Run action preview
           </Button>
         </div>
+        <div
+          role="tablist"
+          aria-label="Studio panes"
+          className="mb-4 flex gap-1 xl:hidden"
+        >
+          {(["files", "preview", "result"] as const).map((name) => (
+            <button
+              key={name}
+              role="tab"
+              aria-selected={view === name}
+              onClick={() => setView(name)}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${view === name ? "bg-indigo-100 text-indigo-700" : "text-dx-muted"}`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
         <div className="grid gap-5 xl:grid-cols-[280px_minmax(0,1fr)_minmax(260px,0.7fr)]">
-          <div className="max-h-[65vh] space-y-3 overflow-auto pr-2">
+          <div
+            className={`max-h-[80vh] space-y-3 overflow-auto pr-2 ${view === "files" ? "" : "hidden"} xl:block`}
+          >
             <Field label="Action name">
               <input
                 className={inputClassName}
@@ -730,7 +750,9 @@ export function ActionEditor({
             </Field>
             {settings}
           </div>
-          <div className="min-w-0 space-y-3">
+          <div
+            className={`max-h-[80vh] min-w-0 space-y-3 overflow-auto ${view === "files" || view === "preview" ? "" : "hidden"} xl:block`}
+          >
             <div
               role="tablist"
               aria-label="Action files"
@@ -793,7 +815,9 @@ export function ActionEditor({
               worker.
             </p>
           </div>
-          <div className="min-w-0 space-y-3">
+          <div
+            className={`max-h-[80vh] min-w-0 space-y-3 overflow-auto ${view === "result" ? "" : "hidden"} xl:block`}
+          >
             <p className="text-xs font-semibold">Result & console</p>
             {error && <ModalError message={error} />}
             {run && (

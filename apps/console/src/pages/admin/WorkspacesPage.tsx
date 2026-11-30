@@ -17,6 +17,7 @@ import { Button, Card, Pill, Skeleton } from "../../components/ui";
 import { ModalError } from "../../components/Modal";
 import { BuilderPanel } from "./workspaces/BuilderPanel";
 import { McpConnectCard } from "./workspaces/McpConnectCard";
+import { WorkspaceManager } from "./workspaces/WorkspaceManager";
 import { InstallPanel } from "./workspaces/InstallPanel";
 import { MembersPanel } from "./workspaces/MembersPanel";
 import { TokensPanel } from "./workspaces/TokensPanel";
@@ -43,14 +44,31 @@ export function WorkspacesPage() {
   const [dirty, setDirty] = useState(false);
   const canLeave = () =>
     !dirty || window.confirm("Discard unsaved changes to this draft?");
-  const [tab, setTab] = useState<Tab>("builder");
   const search = useSearch({ from: "/admin/workspaces" });
   const navigate = useNavigate();
   const product: WorkspaceProduct = search.product ?? "city";
+  // Studio tab lives in ?tab= so sections are shareable and survive reload.
+  // Validation happens in the route; an absent tab is the builder default.
+  const tab: Tab = search.tab ?? "builder";
+  const setTab = (value: Tab) => {
+    if (value === tab) return;
+    if (canLeave()) {
+      setDirty(false);
+      void navigate({
+        to: "/admin/workspaces",
+        search: {
+          product,
+          plugin: search.plugin,
+          tab: value === "builder" ? undefined : value,
+        },
+        replace: true,
+      });
+    }
+  };
   const setProduct = (value: WorkspaceProduct) =>
     void navigate({
       to: "/admin/workspaces",
-      search: { product: value, plugin: undefined },
+      search: { product: value, plugin: undefined, tab: search.tab },
     });
 
   // Guard against silent draft loss: switching Studio tabs or the workspace
@@ -59,8 +77,14 @@ export function WorkspacesPage() {
   // (page/plugin selection) are the builder's own navigation and stay unblocked.
   const blocker = useBlocker({
     withResolver: true,
-    shouldBlockFn: ({ current, next }) =>
-      dirty && current.pathname !== next.pathname,
+    shouldBlockFn: ({ current, next }) => {
+      if (!dirty) return false;
+      if (current.pathname !== next.pathname) return true;
+      const currentSearch = current.search as Record<string, unknown>;
+      const nextSearch = next.search as Record<string, unknown>;
+      return currentSearch.product !== nextSearch.product ||
+        (Boolean(currentSearch.plugin) && !nextSearch.plugin);
+    },
   });
   useEffect(() => {
     if (blocker.status !== "blocked") return;
@@ -108,7 +132,7 @@ export function WorkspacesPage() {
             Workspace Studio
           </h1>
           <div
-            className="flex flex-wrap gap-1"
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
             role="tablist"
             aria-label="Studio sections"
           >
@@ -118,16 +142,11 @@ export function WorkspacesPage() {
                 type="button"
                 role="tab"
                 aria-selected={tab === item.id}
-                onClick={() => {
-                  if (item.id === tab || canLeave()) {
-                    setDirty(false);
-                    setTab(item.id);
-                  }
-                }}
+                onClick={() => setTab(item.id)}
                 className={
                   tab === item.id
-                    ? "rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
-                    : "rounded-lg px-3 py-2 text-xs text-dx-muted hover:bg-dx-subtle"
+                    ? "shrink-0 whitespace-nowrap rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                    : "shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs text-dx-muted hover:bg-dx-subtle"
                 }
               >
                 {item.label}
@@ -157,6 +176,30 @@ export function WorkspacesPage() {
               ))}
             </select>
           </label>
+          <details className="relative xl:hidden">
+            <summary className="cursor-pointer list-none rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-300 [&::-webkit-details-marker]:hidden">
+              More
+            </summary>
+            <div className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-dx-line bg-dx-surface p-1 shadow-lg">
+              <a
+                href="/admin/workflows"
+                className="block rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#1a2840]"
+              >
+                {catalog
+                  ? catalog.workflowExecution?.ready &&
+                    catalog.workflowOrgReadiness?.ready
+                    ? 'Workflows Ready'
+                    : 'Workflow Gate Closed'
+                  : 'Workflows'}
+              </a>
+              <a
+                href="/admin/modules"
+                className="block rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1a2840]"
+              >
+                H-D-P-I catalog
+              </a>
+            </div>
+          </details>
           <a
             href="/admin/workflows"
             className={
@@ -313,13 +356,28 @@ export function WorkspacesPage() {
         ) : catalogQuery.isLoading || pluginsQuery.isLoading ? (
           <Skeleton className="h-[420px] w-full" />
         ) : (
+          <>
+          <WorkspaceManager
+            product={product}
+            plugins={pluginsQuery.data ?? []}
+            roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
+            selectedId={search.plugin}
+            onOpen={(id) =>
+              void navigate({
+                to: "/admin/workspaces",
+                search: { product, plugin: id || undefined, tab: search.tab },
+                replace: true,
+              })
+            }
+            onChanged={() => void pluginsQuery.refetch()}
+          />
           <BuilderPanel
             key={product}
             requestedPluginId={search.plugin}
             onSelected={(id) =>
               void navigate({
                 to: "/admin/workspaces",
-                search: { product, plugin: id || undefined },
+                search: { product, plugin: id || undefined, tab: search.tab },
                 replace: true,
               })
             }
@@ -332,6 +390,7 @@ export function WorkspacesPage() {
               void pluginsQuery.refetch();
             }}
           />
+          </>
           )}
         </>
       ) : null}

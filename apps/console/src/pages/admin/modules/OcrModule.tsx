@@ -172,8 +172,16 @@ export function OcrModule() {
               title={job.fileId}
               description={`${job.redacted ? 'PII redacted' : 'PII not redacted'} · ${job.fields?.length ?? 0} fields${job.engine ? ` · ${job.engine.name} ${job.engine.languages} · ${job.engine.durationMs} ms` : ''}`}
               actions={
-                <Button variant="ghost" onClick={() => redact.mutate(job.id)} disabled={redact.isPending}>
-                  <ShieldCheck size={15} /> Redact PII
+                <Button
+                  variant="ghost"
+                  disabled={redact.isPending || job.redacted}
+                  onClick={() => {
+                    if (job.redacted) return;
+                    if (!window.confirm('Redact PII across every page and extracted field? This permanently replaces the text and cannot be undone.')) return;
+                    redact.mutate(job.id);
+                  }}
+                >
+                  <ShieldCheck size={15} /> {job.redacted ? 'PII redacted' : 'Redact PII'}
                 </Button>
               }
             />

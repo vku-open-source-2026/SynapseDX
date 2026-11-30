@@ -124,11 +124,16 @@ export function TeamPage() {
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const [accountId, setAccountId] = useState<string>('');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() =>
+    typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('q') ?? '',
+  );
   const [newRoleOpen, setNewRoleOpen] = useState(false);
   const [assignSelections, setAssignSelections] = useState<Record<string, string>>({});
+  const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [memberLimit, setMemberLimit] = useState(20);
 
   const readable = can(context, 'users:read');
+  const writable = can(context, 'users:write') || context?.isOrganizationAdmin === true;
 
   const teamQuery = useQuery({
     queryKey: ['management/team', accountId || 'default'],
@@ -152,6 +157,17 @@ export function TeamPage() {
     if (data?.account && !accountId) setAccountId(data.account);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.account]);
+
+  // Keep the member search shareable: ?q= mirrors the input via replaceState.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    const current = url.searchParams.get('q') ?? '';
+    if (current === query) return;
+    if (query) url.searchParams.set('q', query);
+    else url.searchParams.delete('q');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [query]);
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['management/team'] });
 
@@ -178,12 +194,23 @@ export function TeamPage() {
   const filteredMembers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return members.filter((member) => {
+      if (roleFilter === 'no-roles') {
+        if ((member.roles ?? []).length > 0) return false;
+      } else if (roleFilter !== 'all') {
+        const slugs = (member.roles ?? []).map((assignment) =>
+          assignmentRoleLabel(assignment as RoleAssignment).toLowerCase(),
+        );
+        const ids = (member.roles ?? []).map((assignment) =>
+          assignmentRoleId(assignment as RoleAssignment).toLowerCase(),
+        );
+        if (!slugs.includes(roleFilter.toLowerCase()) && !ids.includes(roleFilter.toLowerCase())) return false;
+      }
       if (!q) return true;
       const haystack = `${member.displayName || ''} ${member.email || ''} ${member.id || ''}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [members, query]);
-  const visibleMembers = filteredMembers.slice(0, query.trim() ? 50 : 20);
+  }, [members, query, roleFilter]);
+  const visibleMembers = filteredMembers.slice(0, query.trim() ? 50 : memberLimit);
 
   if (!readable) {
     return (
@@ -219,10 +246,12 @@ export function TeamPage() {
                   ))}
                 </select>
               ) : null}
-              <Button variant="primary" data-action="new-role" onClick={() => setNewRoleOpen(true)}>
-                <UserCog size={16} /> New role
-              </Button>
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+              {writable ? (
+                <Button variant="primary" data-action="new-role" onClick={() => setNewRoleOpen(true)}>
+                  <UserCog size={16} /> New role
+                </Button>
+              ) : null}
+              <span aria-live="polite" className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
                 {members.length} member{members.length === 1 ? '' : 's'}
               </span>
             </>
@@ -241,7 +270,21 @@ export function TeamPage() {
               className={`${inputClassName} pl-9`}
             />
           </div>
-          <span className="text-xs text-slate-500">Showing {visibleMembers.length} of {filteredMembers.length}</span>
+          <select
+            aria-label="Filter by role"
+            className={`${selectClassName} w-40`}
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value)}
+          >
+            <option value="all">All roles</option>
+            <option value="no-roles">No roles</option>
+            {roles.map((role) => (
+              <option key={role.id} value={roleSlug(role)}>
+                {roleSlug(role)}
+              </option>
+            ))}
+          </select>
+          <span aria-live="polite" className="text-xs text-slate-500">Showing {visibleMembers.length} of {filteredMembers.length}</span>
         </div>
 
         {teamQuery.isLoading ? (
@@ -263,6 +306,7 @@ export function TeamPage() {
             <EmptyState icon={<Users size={26} />} title="No members are visible for this tenant" message="Grant membership in the Tier-1 IAM organization, or switch account." />
           </div>
         ) : (
+          <>
           <TableShell>
             <Thead>
               <Th>Member</Th>
@@ -290,21 +334,29 @@ export function TeamPage() {
                           return (
                             <span key={`${roleId}-${index}`} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-slate-600">
                               {label}
-                              <button
-                                type="button"
-                                aria-label={`Remove ${label}`}
-                                className="rounded-full p-0.5 text-slate-400 hover:bg-red-100 hover:text-red-600"
-                                onClick={() => removeMutation.mutate({ userId: member.id, roleId })}
-                              >
-                                <Trash2 size={11} />
-                              </button>
+                              {writable ? (
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${label}`}
+                                  className="rounded-full p-0.5 text-slate-400 hover:bg-red-100 hover:text-red-600 disabled:opacity-40"
+                                  disabled={removeMutation.isPending}
+                                  onClick={() => {
+                                    if (!window.confirm(`Remove role "${label}" from ${member.displayName || member.email || member.id}?`)) return;
+                                    removeMutation.mutate({ userId: member.id, roleId });
+                                  }}
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              ) : null}
                             </span>
                           );
                         })}
                       </div>
                     </Td>
                     <Td>
-                      {roles.length > 0 ? (
+                      {!writable ? (
+                        <span className="text-xs text-slate-400">Read only</span>
+                      ) : roles.length > 0 ? (
                         <div className="flex items-center gap-2">
                           <select
                             className={`${selectClassName} w-36`}
@@ -320,7 +372,8 @@ export function TeamPage() {
                           <button
                             type="button"
                             data-action="assign-role"
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+                            disabled={assignMutation.isPending}
                             onClick={() => {
                               if (!selectedRole) {
                                 push('Choose a role first.', 'warn');
@@ -329,7 +382,7 @@ export function TeamPage() {
                               assignMutation.mutate({ userId: member.id, roleId: selectedRole });
                             }}
                           >
-                            Assign
+                            {assignMutation.isPending ? 'Assigning…' : 'Assign'}
                           </button>
                         </div>
                       ) : (
@@ -341,6 +394,14 @@ export function TeamPage() {
               })}
             </tbody>
           </TableShell>
+          {filteredMembers.length > visibleMembers.length ? (
+            <div className="flex justify-center border-t border-slate-100 px-5 py-3">
+              <Button variant="ghost" onClick={() => setMemberLimit((current) => current + 20)}>
+                Show {Math.min(20, filteredMembers.length - visibleMembers.length)} more
+              </Button>
+            </div>
+          ) : null}
+          </>
         )}
       </Card>
 

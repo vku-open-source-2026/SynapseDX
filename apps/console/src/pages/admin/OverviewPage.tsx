@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useState } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
@@ -51,8 +51,35 @@ const STATUS_META: Record<EvaluatedWorkflowDto['status'], { label: string; tone:
 
 export function OverviewPage() {
   const navigate = useNavigate();
+  const search = useSearch({ from: '/admin/' }) as unknown as { category?: string };
   const context = useAuthStore((state) => state.context);
-  const [category, setCategory] = useState<WorkflowCategoryFilter>('All');
+  const initialCategory: WorkflowCategoryFilter = (
+    search.category && (WORKFLOW_CATEGORIES as readonly string[]).includes(search.category)
+      ? search.category
+      : 'All'
+  ) as WorkflowCategoryFilter;
+  const [category, setCategory] = useState<WorkflowCategoryFilter>(initialCategory);
+  // Sync ?category= with replace so the filter is shareable; 'All' clears the param.
+  const selectCategory = (item: WorkflowCategoryFilter) => {
+    setCategory(item);
+    const current = search.category ?? 'All';
+    if (current === item) return;
+    void navigate({
+      to: '/admin',
+      search: { category: item === 'All' ? undefined : item } as never,
+      replace: true,
+    });
+  };
+  // Back/forward restores the filter shown for that URL.
+  useEffect(() => {
+    const next = search.category ?? 'All';
+    if (next !== category && (WORKFLOW_CATEGORIES as readonly string[]).includes(next)) {
+      setCategory(next as WorkflowCategoryFilter);
+    } else if (!search.category && category !== 'All') {
+      setCategory('All');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.category]);
   const summary = useQuery({
     queryKey: ['management/summary'],
     queryFn: () => api.get<ManagementSummaryDto>('/v1/capabilities/management/summary'),
@@ -96,7 +123,8 @@ export function OverviewPage() {
       title: 'Human & Teams',
       summary: `${formatNumber(counts.ticketsAndPlans.totalTasks)} tasks · ${formatNumber(counts.ticketsAndPlans.totalProjects)} projects`,
       detail: 'Collaborate in Inbox, PARA Wiki, Kanban boards, and RBAC directories.',
-      href: '/admin/modules#inbox',
+      to: '/admin/modules',
+      module: 'inbox',
       cta: 'Open H modules',
       icon: Users,
     },
@@ -160,7 +188,7 @@ export function OverviewPage() {
                   New dataset <ArrowRight size={16} />
                 </Button>
               ) : null}
-              <Link to="/admin/modules" className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/95 underline-offset-4 hover:underline">
+              <Link to="/admin/modules" search={{ module: undefined }} className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/95 underline-offset-4 hover:underline">
                 Explore H-D-P-I flow <ArrowRight size={14} />
               </Link>
               <Link to="/admin/audit" className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/90 underline-offset-4 hover:underline">
@@ -199,6 +227,7 @@ export function OverviewPage() {
             </div>
             <Link
               to="/admin/modules"
+              search={{ module: undefined }}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-600 dark:text-sky-300"
             >
               Open full capability catalog <ArrowRight size={13} />
@@ -233,12 +262,22 @@ export function OverviewPage() {
                     <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Step {index + 1} of 4
                     </span>
-                    <a
-                      href={stage.href}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-600 dark:text-sky-300"
-                    >
-                      {stage.cta} <ArrowRight size={12} />
-                    </a>
+                    {'module' in stage && stage.module ? (
+                      <Link
+                        to={stage.to}
+                        search={{ module: stage.module }}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-600 dark:text-sky-300"
+                      >
+                        {stage.cta} <ArrowRight size={12} />
+                      </Link>
+                    ) : (
+                      <a
+                        href={stage.href}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-600 dark:text-sky-300"
+                      >
+                        {stage.cta} <ArrowRight size={12} />
+                      </a>
+                    )}
                   </div>
                 </div>
               );
@@ -266,6 +305,13 @@ export function OverviewPage() {
               <Pill tone={effortBreakdown.readinessScore >= 60 ? 'ok' : 'neutral'}>
                 {effortBreakdown.maturityStage} · {effortBreakdown.readinessScore}/100
               </Pill>
+              {assessment.baseline ? (
+                <span title="No live backend telemetry — these percentages are deterministic baseline estimates, not measured values">
+                  <Pill tone="warn">
+                    Baseline estimates
+                  </Pill>
+                </span>
+              ) : null}
             </div>
           </div>
 
@@ -389,7 +435,7 @@ export function OverviewPage() {
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  onClick={() => setCategory(item)}
+                  onClick={() => selectCategory(item)}
                   className={
                     selected
                       ? 'rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white'
