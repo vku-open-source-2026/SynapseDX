@@ -1561,27 +1561,49 @@ export function BuilderPanel({
   const publish = async () => {
     if (!draft?.id || busy) return;
     if (isDirty) {
-      setError("Save the draft before publishing.");
+      const msg = "Save the draft before publishing.";
+      setError(msg);
+      toast(msg, "warn");
       return;
     }
     if (allIssues.length > 0) {
       setIssues(allIssues);
+      toast("Fix validation issues before publishing.", "warn");
       return;
     }
     const governance = actionGovernanceErrors(draft.widgets);
     if (governance.length) {
-      setError(governance.join("; "));
+      const msg = governance.join("; ");
+      setError(msg);
+      toast(msg, "bad");
       return;
     }
     setBusy("publish");
     setError(null);
     try {
-      const published = await publishPlugin(draft.id, draft.version);
+      let target = draft;
+      // Immutable snapshot versions cannot be overwritten when bound workflow
+      // revisions advance; save a fresh draft version before publishing.
+      if (draft.status === "published" && draft.publishedVersion === draft.version) {
+        const body = {
+          name: draft.name.trim(),
+          slug: draft.slug.trim(),
+          audience: draft.audience,
+          roles: draft.roles,
+          widgets: draft.widgets.map(toWriteWidget),
+          version: draft.version,
+        };
+        target = await updatePlugin(draft.id, body);
+        loadPlugin(target);
+      }
+      const published = await publishPlugin(target.id!, target.version);
       loadPlugin(published);
-      toast("Published immutable snapshot.");
+      toast(`Published immutable snapshot v${published.publishedVersion ?? published.version}.`);
       onChanged();
     } catch (failure) {
-      setError(errorText(failure));
+      const msg = errorText(failure);
+      setError(msg);
+      toast(msg, "bad");
     } finally {
       setBusy(null);
     }
