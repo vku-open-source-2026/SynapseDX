@@ -29,6 +29,28 @@ import { cn } from "../../lib/utils";
 export function fieldLabel(name: string) {
   return formatFieldLabel(name);
 }
+
+function formatCompactCell(column: string, raw: unknown): string {
+  if (raw === null || raw === undefined || raw === "") return "—";
+  if (typeof raw === "object") return summarizeCompactValue(column, raw);
+  const text = safeCellText(raw);
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text.trim())) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleString("vi-VN", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+  }
+  if (/^[a-f0-9]{24}$/i.test(text.trim())) {
+    return `#…${text.trim().slice(-6)}`;
+  }
+  return text;
+}
 export function RecordTable({
   widget,
   data,
@@ -272,16 +294,23 @@ export function RecordTable({
                 {columns.map((column, i) => (
                   <td
                     key={column}
-                    className="max-w-[19rem] truncate px-4 py-3.5"
+                    className={cn(
+                      "px-4 py-3.5",
+                      column === "status"
+                        ? "min-w-[175px] whitespace-normal"
+                        : "max-w-[19rem] truncate",
+                    )}
                     title={safeCellText(row[column])}
                   >
                     {column === "status" &&
                     resolveTicketFlow(widget.resource, row).supported ? (
                       <span className="inline-flex flex-col gap-1">
                         <TicketStagePill resource={widget.resource} row={row} showProgress />
-                        {row.assignee || row.assigned_to ? (
+                        {!columns.includes("assigned_to") &&
+                        !columns.includes("assignee") &&
+                        (row.assignee || row.assigned_to) ? (
                           <span className="text-[11px] text-dx-muted">
-                            {m.workspace.assigneeLabel} {safeCellText(row.assignee ?? row.assigned_to)}
+                            {m.workspace.assigneeLabel} {formatCompactCell("assigned_to", row.assignee ?? row.assigned_to)}
                           </span>
                         ) : null}
                       </span>
@@ -375,9 +404,7 @@ export function RecordTable({
                       })()
                     ) : (
                       <span className="text-dx-muted">
-                        {typeof row[column] === "object"
-                          ? summarizeCompactValue(column, row[column])
-                          : safeCellText(row[column])}
+                        {formatCompactCell(column, row[column])}
                       </span>
                     )}
                   </td>

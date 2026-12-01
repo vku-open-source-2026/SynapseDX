@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import {
   Archive,
-  ArrowRight,
   CheckCircle2,
   Clock,
   Loader2,
@@ -1172,8 +1171,19 @@ export function TicketWorkflowStepper({
             "Quy trình đã kết thúc ở trạng thái từ chối / hủy."}
         </p>
       ) : (
-        <div className="mt-4 overflow-x-auto pb-1">
-          <ol className="flex min-w-max items-stretch gap-2">
+        <div className="mt-4">
+          <ol
+            className={cn(
+              "grid gap-2",
+              flow.steps.length >= 6
+                ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
+                : flow.steps.length === 5
+                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-5"
+                  : flow.steps.length === 4
+                    ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+                    : "grid-cols-1 sm:grid-cols-3",
+            )}
+          >
             {flow.steps.map((step, index) => {
               const Icon = stepIcon(step.key);
               const done = index < flow.currentIndex;
@@ -1185,10 +1195,10 @@ export function TicketWorkflowStepper({
                 false,
               );
               return (
-                <li key={step.key} className="flex items-center gap-2">
+                <li key={step.key} className="min-w-0">
                   <div
                     className={cn(
-                      "w-44 rounded-xl border p-2.5 transition sm:w-48",
+                      "h-full rounded-xl border p-2.5 transition",
                       current
                         ? stepColor.cardCurrent
                         : done
@@ -1196,7 +1206,7 @@ export function TicketWorkflowStepper({
                           : stepColor.cardPending,
                     )}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-start justify-between gap-1.5">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
                           className={cn(
@@ -1210,13 +1220,13 @@ export function TicketWorkflowStepper({
                         >
                           {done ? <CheckCircle2 size={13} /> : <Icon size={13} />}
                         </span>
-                        <span className="truncate text-xs font-bold text-dx-fg">
+                        <span className="text-xs font-bold leading-tight text-dx-fg">
                           {step.label}
                         </span>
                       </div>
                       {current ? (
                         <span className="shrink-0 rounded-full bg-white/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-dx-fg shadow-2xs dark:bg-slate-900">
-                          Đang ở đây
+                          Hiện tại
                         </span>
                       ) : null}
                     </div>
@@ -1231,18 +1241,6 @@ export function TicketWorkflowStepper({
                       </p>
                     ) : null}
                   </div>
-                  {index < flow.steps.length - 1 ? (
-                    <div
-                      className={cn(
-                        "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border",
-                        done
-                          ? "border-emerald-300 bg-emerald-100 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "border-dashed border-dx-line bg-dx-surface text-dx-muted",
-                      )}
-                    >
-                      <ArrowRight size={12} />
-                    </div>
-                  ) : null}
                 </li>
               );
             })}

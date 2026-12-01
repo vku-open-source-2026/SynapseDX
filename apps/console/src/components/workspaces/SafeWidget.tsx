@@ -125,17 +125,19 @@ function WidgetShell({
 }) {
   const { m } = useI18n();
   const Icon = ICONS[widget.type] ?? TypeIcon;
+  const isMetric = widget.type === "metric";
   return (
     <Card
       className={cn(
-        "flex flex-1 flex-col p-4",
+        "flex flex-1 flex-col",
+        isMetric ? "p-3.5" : "p-4",
         widget.width === "full" ? "sm:col-span-2" : "",
       )}
     >
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+      <div className={cn("flex items-start justify-between gap-2", isMetric ? "mb-1.5" : "mb-3")}>
+        <h3 className={cn("flex min-w-0 items-center gap-2 font-semibold text-slate-900 dark:text-slate-100", isMetric ? "text-xs text-slate-600 dark:text-slate-300" : "text-sm")}>
           <Icon
-            size={16}
+            size={isMetric ? 14 : 16}
             className="shrink-0 text-sky-600 dark:text-sky-400"
             aria-hidden="true"
           />
@@ -229,16 +231,13 @@ function MetricWidget({
       </div>
     );
   }
-  if (loading) return <DataLoading title={widget.title} className="h-14 w-32" />;
+  if (loading) return <DataLoading title={widget.title} className="h-9 w-24" />;
   if (error)
     return <WidgetFeedback tone="bad" message={fill(m.workspace.dataUnavailable, { error })} />;
   return (
     <div>
-      <p className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums dark:text-slate-100">
+      <p className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-slate-100">
         {formatNumber(data?.total ?? 0)}
-      </p>
-      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        {m.workspace.currentTotal}
       </p>
     </div>
   );
@@ -267,11 +266,29 @@ function FormWidget({
   const writable = isFormWritable(widget);
   const editedFields = useRef(new Set<string>());
   const selectedKey = useRef<string | null>(null);
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const base = Object.fromEntries(
       fields.map((field) => [field.name, field.defaultValue || ""]),
-    ),
-  );
+    );
+    if (typeof window !== "undefined" && widget.action === "create") {
+      try {
+        const key = `synapsedx.prefill.${widget.id}`;
+        const raw = window.sessionStorage.getItem(key);
+        if (raw) {
+          window.sessionStorage.removeItem(key);
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          for (const field of fields) {
+            if (parsed[field.name] !== undefined && parsed[field.name] !== null) {
+              base[field.name] = String(parsed[field.name]);
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed session prefill
+      }
+    }
+    return base;
+  });
   useEffect(() => {
     if (preview || !pageActions) return;
     const payload = Object.fromEntries(

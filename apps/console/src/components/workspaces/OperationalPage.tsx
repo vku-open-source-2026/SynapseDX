@@ -245,7 +245,23 @@ export function OperationalPage({
     setDetails(false);
     setAction(null);
     setCopied(false);
-  }, [plugin.id, active]);
+    if (typeof window !== "undefined") {
+      try {
+        const pendingFormId = window.sessionStorage.getItem("synapsedx.openForm");
+        if (pendingFormId) {
+          const match = plugin.widgets.find(
+            (w) => w.type === "form" && w.id === pendingFormId,
+          );
+          if (match) {
+            window.sessionStorage.removeItem("synapsedx.openForm");
+            setAction(match);
+          }
+        }
+      } catch {
+        // Ignore sessionStorage errors
+      }
+    }
+  }, [plugin.id, active, plugin.widgets]);
   // Deep-link: open ?record=&resource=&widget= in a new page/tab with the
   // details dialog open so the URL can be copied and shared.
   useEffect(() => {
@@ -546,27 +562,60 @@ export function OperationalPage({
                 </div>
               ) : null}
               {selected.resource === "incidents" ? (
-                <>
-                  <IncidentDetailView
-                    record={current.row}
-                    resource={selected.resource}
-                    widgets={plugin.widgets}
-                    onBack={closeDetails}
-                    onOpenAction={openAction}
-                    sharePath={sharePath}
-                    onCopyLink={() => void copyShareLink()}
-                    copied={copied}
-                  />
-                  {reviewableResource && current ? (
-                    <div className="mt-4">
+                <IncidentDetailView
+                  record={current.row}
+                  resource={selected.resource}
+                  widgets={plugin.widgets}
+                  onBack={closeDetails}
+                  onOpenAction={openAction}
+                  sharePath={sharePath}
+                  onCopyLink={() => void copyShareLink()}
+                  copied={copied}
+                  onCreateMaintenance={
+                    plugin.product === "city"
+                      ? () => {
+                          try {
+                            const assetId = String(current.row.asset_id ?? "").trim();
+                            const title = String(current.row.title ?? "").trim();
+                            const desc = String(current.row.description ?? "").trim();
+                            const code = String(current.row.incident_number ?? current.row.id ?? "").trim();
+                            window.sessionStorage.setItem(
+                              "synapsedx.prefill.maintenance-create",
+                              JSON.stringify({
+                                ...(assetId ? { asset_id: assetId } : {}),
+                                title: title ? `[Bảo trì từ ${code}] ${title}` : "",
+                                description: desc,
+                              }),
+                            );
+                            window.sessionStorage.setItem("synapsedx.openForm", "maintenance-create");
+                          } catch {
+                            // Ignore storage failure
+                          }
+                          void navigate({
+                            to: "/workspace",
+                            search: {
+                              product: "city",
+                              page: "city-maintenance-workshop",
+                              section: undefined,
+                              module: undefined,
+                              record: undefined,
+                              resource: undefined,
+                              widget: undefined,
+                            },
+                          });
+                        }
+                      : undefined
+                  }
+                  preReviewSlot={
+                    reviewableResource && current ? (
                       <DecisionPreReviewCard
                         resource={selected?.resource}
                         record={current.row}
                         onApplySuggestion={handleApplyAiSuggestion}
                       />
-                    </div>
-                  ) : null}
-                </>
+                    ) : null
+                  }
+                />
               ) : (
                 <GenericDetailView
                   record={current.row}
@@ -581,28 +630,33 @@ export function OperationalPage({
               )}
             </div>
           ) : (
-          <div className="grid grid-cols-12 gap-5">
+          <div className="grid grid-cols-12 gap-4">
             {content.length === 0 ? (
               <div className="col-span-12 rounded-xl border border-dashed border-dx-line p-6 text-center text-sm text-dx-muted">
                 {m.workspace.emptySection}
               </div>
             ) : null}
-            {content.map((widget) => (
-              <div
-                key={widget.id}
-                className={
-                  widget.width === "quarter"
+            {content.map((widget) => {
+              const colClass =
+                widget.type === "metric"
+                  ? "col-span-12 sm:col-span-6 xl:col-span-3"
+                  : widget.width === "quarter"
                     ? "col-span-12 sm:col-span-6 xl:col-span-3"
                     : widget.width === "third"
                       ? "col-span-12 lg:col-span-4"
                       : widget.width === "half"
                         ? "col-span-12 lg:col-span-6"
-                        : "col-span-12"
-                }
-              >
-                {render(widget)}
-              </div>
-            ))}
+                        : "col-span-12";
+              const hideRedundantQuickNav =
+                widget.id === "workspace-navigation" && widget.type === "navigation"
+                  ? "lg:hidden"
+                  : "";
+              return (
+                <div key={widget.id} className={`${colClass} ${hideRedundantQuickNav}`.trim()}>
+                  {render(widget)}
+                </div>
+              );
+            })}
           </div>
           )}
           <Modal

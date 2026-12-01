@@ -107,9 +107,8 @@ export function WorkspaceSidebarItem({
         title="Change icon"
         className={cn(
           "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md",
-          "text-dx-muted opacity-60 transition hover:bg-dx-surface hover:text-teal-600 hover:opacity-100",
+          "text-dx-muted opacity-0 transition group-hover:opacity-100 hover:bg-dx-surface hover:text-teal-600",
           "focus-visible:bg-dx-surface focus-visible:text-teal-600 focus-visible:opacity-100",
-          active && "opacity-80",
         )}
       >
         <Pencil size={11} aria-hidden="true" />

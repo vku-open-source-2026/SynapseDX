@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Redmine-style full-page incident detail: header + sidebar + tracking + inline comment. */
 import { useContext, useMemo, useState } from "react";
-import { ArrowLeft, MapPin, MessageSquare, Send } from "lucide-react";
+import { ArrowLeft, ChevronDown, MapPin, MessageSquare, Send, Sparkles, Wrench } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
 import { actionVisualFor } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
@@ -44,6 +44,8 @@ export function IncidentDetailView({
   sharePath,
   onCopyLink,
   copied,
+  preReviewSlot,
+  onCreateMaintenance,
 }: {
   record: Record<string, unknown>;
   resource: string;
@@ -53,6 +55,8 @@ export function IncidentDetailView({
   sharePath: string | null;
   onCopyLink: () => void;
   copied: boolean;
+  preReviewSlot?: React.ReactNode;
+  onCreateMaintenance?: () => void;
 }) {
   const actions = useContext(WorkspaceActions);
   const [comment, setComment] = useState("");
@@ -141,12 +145,15 @@ export function IncidentDetailView({
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg">
             {safeCellText(record.title ?? record.name ?? record.id)}
           </h1>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <StructuredValue fieldKey="status" value={record.status} />
             <StructuredValue fieldKey="severity" value={record.severity} />
             <StructuredValue fieldKey="category" value={record.category} />
             {typeof record.ai_confidence_score === "number" ? (
-              <StructuredValue fieldKey="ai_confidence_score" value={record.ai_confidence_score} />
+              <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200">
+                <Sparkles size={11} />
+                AI: {Math.round(record.ai_confidence_score * 100)}%
+              </span>
             ) : null}
           </div>
         </div>
@@ -180,27 +187,75 @@ export function IncidentDetailView({
         </div>
       ) : null}
 
-      {/* All actions visible with distinct icons/colors — no hidden dropdown */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
-        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
-          Thao tác:
-        </span>
-        {recordActions.map((w) => {
-          const { Icon, button } = actionVisualFor(w);
-          return (
-            <button
-              key={w.id}
-              type="button"
-              onClick={() => onOpenAction(w)}
-              title={w.title}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}
-            >
-              <Icon size={14} />
-              {w.title}
-            </button>
-          );
-        })}
-      </div>
+      {/* Primary actions for current lifecycle stage + secondary dropdown + 1-click Maintenance bridge */}
+      {(() => {
+        const primary = recordActions.filter((w) => {
+          const hay = `${w.id} ${w.title}`.toLowerCase();
+          return flow.recommendedFormKeywords.some((kw) => hay.includes(kw));
+        }).slice(0, 3);
+        const primarySet = new Set(primary.map((w) => w.id));
+        const shownPrimary = primary.length > 0 ? primary : recordActions.slice(0, 3);
+        const secondary = recordActions.filter((w) => !primarySet.has(w.id) && !shownPrimary.some((p) => p.id === w.id));
+        return (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
+              Thao tác bước hiện tại:
+            </span>
+            {shownPrimary.map((w) => {
+              const { Icon, button } = actionVisualFor(w);
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => onOpenAction(w)}
+                  title={w.title}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}
+                >
+                  <Icon size={14} />
+                  {w.title}
+                </button>
+              );
+            })}
+            {onCreateMaintenance ? (
+              <button
+                type="button"
+                onClick={onCreateMaintenance}
+                title="Chuyển sang Xưởng bảo trì với thông tin tài sản và sự cố được điền sẵn"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 shadow-sm hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
+              >
+                <Wrench size={14} />
+                Tạo lệnh bảo trì ↗
+              </button>
+            ) : null}
+            {secondary.length > 0 ? (
+              <details className="relative ml-auto">
+                <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
+                  Thao tác khác ({secondary.length})
+                  <ChevronDown size={13} />
+                </summary>
+                <div className="absolute right-0 z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
+                  {secondary.map((w) => {
+                    const { Icon } = actionVisualFor(w);
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => onOpenAction(w)}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+                      >
+                        <Icon size={13} className="shrink-0 text-dx-muted" />
+                        <span className="truncate">{w.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            ) : null}
+          </div>
+        );
+      })()}
+
+      {preReviewSlot}
 
       <div className="grid grid-cols-12 gap-5">
         {/* Main column */}
@@ -340,31 +395,43 @@ export function IncidentDetailView({
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
             <h2 className="text-sm font-semibold">Thông tin ticket</h2>
             <dl className="mt-3 space-y-3">
-              {sidebarFields.map(({ key, label }) => (
-                <div key={key} className="flex items-start justify-between gap-3 border-b border-dx-line/60 pb-2 last:border-0 last:pb-0">
-                  <dt className="w-32 shrink-0 text-[11px] font-medium uppercase tracking-wide text-dx-muted">{label}</dt>
-                  <dd className="min-w-0 flex-1 text-right text-xs">
-                    {isEmpty(record[key]) ? <Empty /> : <StructuredValue fieldKey={key} value={record[key]} />}
-                  </dd>
-                </div>
-              ))}
+              {sidebarFields.map(({ key, label }) => {
+                const rawVal = record[key];
+                const isHexId =
+                  key === "asset_id" &&
+                  typeof rawVal === "string" &&
+                  /^[a-f0-9]{20,}$/i.test(rawVal.trim());
+                const assetName = String(
+                  (record as Record<string, unknown>).asset_name ?? "",
+                ).trim();
+                return (
+                  <div key={key} className="flex items-start justify-between gap-3 border-b border-dx-line/60 pb-2 last:border-0 last:pb-0">
+                    <dt className="w-32 shrink-0 text-[11px] font-medium uppercase tracking-wide text-dx-muted">{label}</dt>
+                    <dd className="min-w-0 flex-1 text-right text-xs">
+                      {isEmpty(rawVal) ? (
+                        <Empty />
+                      ) : isHexId ? (
+                        <span
+                          title={String(rawVal)}
+                          className="inline-flex items-center rounded-md border border-dx-line bg-dx-subtle/60 px-2 py-0.5 font-mono text-[11px] text-dx-fg"
+                        >
+                          {assetName || `#…${String(rawVal).slice(-6)}`}
+                        </span>
+                      ) : (
+                        <StructuredValue fieldKey={key} value={rawVal} />
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
           </div>
-          <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-            <h2 className="text-sm font-semibold">AI & kiểm chứng</h2>
-            <div className="mt-3 space-y-3">
-              <Field label="AI xác minh">
-                {isEmpty(record.ai_verified) && isEmpty(record.ai_verification_status) ? <Empty /> : <StructuredValue fieldKey="ai_verification_status" value={record.ai_verification_status ?? record.ai_verified} />}
-              </Field>
-              <Field label="Độ tin cậy">
-                {isEmpty(record.confidence_score) && isEmpty(record.ai_confidence_score) ? <Empty /> : <StructuredValue fieldKey="ai_confidence_score" value={record.ai_confidence_score ?? record.confidence_score} />}
-              </Field>
-              {typeof (record as Record<string, unknown>).markdown === "string" &&
-              String((record as Record<string, unknown>).markdown).trim() ? (
-                <MarkdownView text={String((record as Record<string, unknown>).markdown)} />
-              ) : null}
+          {typeof (record as Record<string, unknown>).markdown === "string" &&
+          String((record as Record<string, unknown>).markdown).trim() ? (
+            <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
+              <MarkdownView text={String((record as Record<string, unknown>).markdown)} />
             </div>
-          </div>
+          ) : null}
         </div>
       </div>
       {mapPoint ? (

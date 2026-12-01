@@ -126,13 +126,13 @@ export function WorkspacesPage() {
   return (
     <div className="space-y-4">
       <div className="sticky top-0 z-20 rounded-2xl border border-dx-line bg-dx-surface shadow-sm">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-          <LayoutTemplate size={20} className="text-indigo-500" />
-          <h1 className="mr-2 text-sm font-semibold text-dx-fg">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+          <LayoutTemplate size={18} className="shrink-0 text-indigo-500" />
+          <h1 className="mr-1 text-sm font-semibold text-dx-fg">
             Workspace Studio
           </h1>
           <div
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            className="flex flex-wrap items-center gap-1"
             role="tablist"
             aria-label="Studio sections"
           >
@@ -145,18 +145,18 @@ export function WorkspacesPage() {
                 onClick={() => setTab(item.id)}
                 className={
                   tab === item.id
-                    ? "shrink-0 whitespace-nowrap rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
-                    : "shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs text-dx-muted hover:bg-dx-subtle"
+                    ? "shrink-0 whitespace-nowrap rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                    : "shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs text-dx-muted hover:bg-dx-subtle"
                 }
               >
                 {item.label}
               </button>
             ))}
           </div>
-          <label className="ml-auto flex items-center gap-2 text-xs text-dx-muted">
+          <label className="ml-auto flex items-center gap-1.5 text-xs text-dx-muted">
             Workspace
             <select
-              className="rounded-lg border border-dx-line bg-dx-subtle px-3 py-2 text-xs font-medium text-dx-fg"
+              className="rounded-lg border border-dx-line bg-dx-subtle px-2.5 py-1.5 text-xs font-medium text-dx-fg"
               value={product}
               onChange={(event) => {
                 if (canLeave()) {
@@ -357,20 +357,44 @@ export function WorkspacesPage() {
           <Skeleton className="h-[420px] w-full" />
         ) : (
           <>
-          <WorkspaceManager
-            product={product}
-            plugins={pluginsQuery.data ?? []}
-            roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
-            selectedId={search.plugin}
-            onOpen={(id) =>
-              void navigate({
-                to: "/admin/workspaces",
-                search: { product, plugin: id || undefined, tab: search.tab },
-                replace: true,
-              })
-            }
-            onChanged={() => void pluginsQuery.refetch()}
-          />
+          {search.plugin ? (
+            <details className="rounded-xl border border-dx-line bg-dx-surface">
+              <summary className="cursor-pointer px-4 py-2.5 text-xs font-semibold text-dx-muted hover:text-dx-fg">
+                All workspace pages ({(pluginsQuery.data ?? []).length}) — click to switch, duplicate or create
+              </summary>
+              <div className="p-3 pt-0">
+                <WorkspaceManager
+                  product={product}
+                  plugins={pluginsQuery.data ?? []}
+                  roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
+                  selectedId={search.plugin}
+                  onOpen={(id) =>
+                    void navigate({
+                      to: "/admin/workspaces",
+                      search: { product, plugin: id || undefined, tab: search.tab },
+                      replace: true,
+                    })
+                  }
+                  onChanged={() => void pluginsQuery.refetch()}
+                />
+              </div>
+            </details>
+          ) : (
+            <WorkspaceManager
+              product={product}
+              plugins={pluginsQuery.data ?? []}
+              roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
+              selectedId={search.plugin}
+              onOpen={(id) =>
+                void navigate({
+                  to: "/admin/workspaces",
+                  search: { product, plugin: id || undefined, tab: search.tab },
+                  replace: true,
+                })
+              }
+              onChanged={() => void pluginsQuery.refetch()}
+            />
+          )}
           <BuilderPanel
             key={product}
             requestedPluginId={search.plugin}

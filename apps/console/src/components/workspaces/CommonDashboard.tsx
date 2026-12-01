@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "../../lib/api";
+import { useI18n } from "../../lib/i18n-context";
 import { Card, Button } from "../ui";
 import { cn } from "../../lib/utils";
 
@@ -100,6 +101,8 @@ function Stat({
 }
 
 export function CommonDashboard({ product }: { product?: string }) {
+  const { lang } = useI18n();
+  const isVi = lang === "vi";
   const client = useQueryClient();
   const [seeding, setSeeding] = useState(false);
   const [seedMessage, setSeedMessage] = useState("");
@@ -122,9 +125,18 @@ export function CommonDashboard({ product }: { product?: string }) {
         tasks?: number;
       }>("/v1/capabilities/workspace-overview/seed", {});
       if (result.seeded) {
-        setSeedMessage(`Đã seed ${result.tasks ?? 0} tasks mẫu.`);
+        setSeedMessage(
+          isVi
+            ? `Đã seed ${result.tasks ?? 0} tasks mẫu.`
+            : `Seeded ${result.tasks ?? 0} sample tasks.`,
+        );
       } else {
-        setSeedMessage(result.reason || "Đã có dữ liệu, không cần seed.");
+        setSeedMessage(
+          result.reason ||
+            (isVi
+              ? "Đã có dữ liệu, không cần seed."
+              : "Data already exists; no seeding needed."),
+        );
       }
       await client.invalidateQueries({ queryKey: ["common-overview"] });
       await client.invalidateQueries({ queryKey: ["workspace-widget"] });
@@ -181,11 +193,12 @@ export function CommonDashboard({ product }: { product?: string }) {
               Common workspace · Dashboard
             </p>
             <h2 className="mt-1.5 text-xl font-semibold tracking-tight">
-              Hiệu quả &amp; tự động hoá
+              {isVi ? "Hiệu quả & tự động hoá" : "Efficiency & automation"}
             </h2>
             <p className="mt-1 max-w-2xl text-sm text-dx-muted">
-              Tỉ lệ hoàn thành tasks, tiến độ quy trình, phê duyệt và OCR tự
-              động — tính theo thời gian thực trên app{" "}
+              {isVi
+                ? "Tỉ lệ hoàn thành tasks, tiến độ quy trình, phê duyệt và OCR tự động — tính theo thời gian thực trên app "
+                : "Task completion rate, workflow progress, HITL approvals and automated OCR — calculated in real time on "}
               <span className="font-mono">{product || "city"}</span>.
             </p>
           </div>
@@ -200,16 +213,24 @@ export function CommonDashboard({ product }: { product?: string }) {
                 size={14}
                 className={overview.isFetching ? "animate-spin" : ""}
               />
-              Làm mới
+              {isVi ? "Làm mới" : "Refresh"}
             </Button>
-            <Button
-              variant="primary"
-              disabled={seeding}
-              onClick={() => void seed()}
-            >
-              <Database size={14} />
-              {seeding ? "Đang seed…" : "Seed dữ liệu mẫu"}
-            </Button>
+            {isEmpty ? (
+              <Button
+                variant="primary"
+                disabled={seeding}
+                onClick={() => void seed()}
+              >
+                <Database size={14} />
+                {seeding
+                  ? isVi
+                    ? "Đang seed…"
+                    : "Seeding…"
+                  : isVi
+                    ? "Seed dữ liệu mẫu"
+                    : "Seed sample data"}
+              </Button>
+            ) : null}
           </div>
         </div>
 
@@ -230,7 +251,8 @@ export function CommonDashboard({ product }: { product?: string }) {
           </div>
         ) : overview.isError ? (
           <p role="alert" className="mt-4 text-sm text-rose-600">
-            Không tải được dashboard: {(overview.error as Error).message}
+            {isVi ? "Không tải được dashboard: " : "Failed to load dashboard: "}
+            {(overview.error as Error).message}
           </p>
         ) : (
           <>
@@ -238,7 +260,7 @@ export function CommonDashboard({ product }: { product?: string }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="flex items-center gap-2 text-sm font-semibold text-teal-900 dark:text-teal-100">
                   <Bot size={16} />
-                  Tỉ lệ tự động hoá chung
+                  {isVi ? "Tỉ lệ tự động hoá chung" : "Overall automation rate"}
                 </p>
                 <p className="text-2xl font-bold tabular-nums text-teal-700 dark:text-teal-300">
                   {data?.automation.overallPct ?? 0}%
@@ -249,45 +271,64 @@ export function CommonDashboard({ product }: { product?: string }) {
                 tone="bg-teal-500"
               />
               <p className="mt-2 text-xs text-teal-800 dark:text-teal-200">
-                {data?.tasks.done ?? 0}/{data?.tasks.total ?? 0} tasks done ·{" "}
+                {data?.tasks.done ?? 0}/{data?.tasks.total ?? 0}{" "}
+                {isVi ? "tasks xong" : "tasks done"} ·{" "}
                 {data?.processes.completed ?? 0}/
-                {data?.processes.instances ?? 0} quy trình hoàn thành ·{" "}
+                {data?.processes.instances ?? 0}{" "}
+                {isVi ? "quy trình hoàn thành" : "processes completed"} ·{" "}
                 {data?.approvals.decided ?? 0}/{data?.approvals.total ?? 0}{" "}
-                phê duyệt đã xử lý · {data?.ocr.autoFields ?? 0}/
-                {data?.ocr.fields ?? 0} trường OCR tự động
+                {isVi ? "phê duyệt đã xử lý" : "approvals decided"} ·{" "}
+                {data?.ocr.autoFields ?? 0}/{data?.ocr.fields ?? 0}{" "}
+                {isVi ? "trường OCR tự động" : "OCR fields automated"}
               </p>
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <Stat
                 icon={CheckCircle2}
-                label="Tasks"
+                label={isVi ? "Công việc" : "Tasks"}
                 value={`${data?.tasks.done ?? 0}/${data?.tasks.total ?? 0}`}
-                sub={`${data?.tasks.mine ?? 0} việc của bạn · ${data?.tasks.doing ?? 0} đang làm`}
+                sub={
+                  isVi
+                    ? `${data?.tasks.mine ?? 0} việc của bạn · ${data?.tasks.doing ?? 0} đang làm`
+                    : `${data?.tasks.mine ?? 0} yours · ${data?.tasks.doing ?? 0} in progress`
+                }
                 pct={data?.automation.taskCompletionPct ?? 0}
                 tone="bg-indigo-500"
               />
               <Stat
                 icon={BarChart3}
-                label="Quy trình"
+                label={isVi ? "Quy trình" : "Processes"}
                 value={`${data?.processes.completed ?? 0}/${data?.processes.instances ?? 0}`}
-                sub={`${data?.processes.running ?? 0} đang chạy · ${data?.projects.total ?? 0} dự án`}
+                sub={
+                  isVi
+                    ? `${data?.processes.running ?? 0} đang chạy · ${data?.projects.total ?? 0} dự án`
+                    : `${data?.processes.running ?? 0} running · ${data?.projects.total ?? 0} projects`
+                }
                 pct={data?.automation.processCompletionPct ?? 0}
                 tone="bg-amber-500"
               />
               <Stat
                 icon={FileCheck}
-                label="Phê duyệt"
+                label={isVi ? "Phê duyệt" : "Approvals"}
                 value={`${data?.approvals.decided ?? 0}/${data?.approvals.total ?? 0}`}
-                sub={`${data?.approvals.pending ?? 0} đang chờ duyệt`}
+                sub={
+                  isVi
+                    ? `${data?.approvals.pending ?? 0} đang chờ duyệt`
+                    : `${data?.approvals.pending ?? 0} pending review`
+                }
                 pct={data?.automation.approvalThroughputPct ?? 0}
                 tone="bg-emerald-500"
               />
               <Stat
                 icon={Inbox}
-                label="OCR tự động"
+                label={isVi ? "OCR tự động" : "Automated OCR"}
                 value={`${data?.ocr.autoFields ?? 0}/${data?.ocr.fields ?? 0}`}
-                sub={`${data?.ocr.jobs ?? 0} jobs · ${data?.inbox.unread ?? 0} inbox chưa đọc`}
+                sub={
+                  isVi
+                    ? `${data?.ocr.jobs ?? 0} jobs · ${data?.inbox.unread ?? 0} inbox chưa đọc`
+                    : `${data?.ocr.jobs ?? 0} jobs · ${data?.inbox.unread ?? 0} unread inbox`
+                }
                 pct={data?.automation.ocrAutoPct ?? 0}
                 tone="bg-sky-500"
               />
@@ -295,9 +336,13 @@ export function CommonDashboard({ product }: { product?: string }) {
 
             {isEmpty ? (
               <p className="mt-4 rounded-xl border border-dashed border-dx-line p-4 text-sm text-dx-muted">
-                Workspace chưa có dữ liệu. Bấm{" "}
-                <span className="font-semibold">“Seed dữ liệu mẫu”</span> để tạo
-                dự án, tasks, wiki và quy trình mẫu cho app này.
+                {isVi ? "Workspace chưa có dữ liệu. Bấm " : "This workspace has no records yet. Click "}
+                <span className="font-semibold">
+                  {isVi ? "“Seed dữ liệu mẫu”" : "“Seed sample data”"}
+                </span>{" "}
+                {isVi
+                  ? "để tạo dự án, tasks, wiki và quy trình mẫu cho app này."
+                  : "to populate sample projects, tasks, wiki pages and workflows."}
               </p>
             ) : null}
           </>

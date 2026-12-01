@@ -235,7 +235,7 @@ export function Sidebar() {
         <nav
           id="primary-nav"
           aria-label={m.shell.sections}
-          className="flex-1 space-y-0.5 overflow-y-auto px-3 py-3 scrollbar-thin"
+          className="flex-1 space-y-0.5 overflow-y-auto px-3 py-2 scrollbar-thin"
         >
           {orderedSections.map((section, sectionIndex) => (
             <div key={section.group} className="space-y-0.5">
@@ -256,14 +256,14 @@ export function Sidebar() {
                         title={shortcut.label}
                         aria-label={shortcut.label}
                         className={cn(
-                          "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                          "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
                           collapsed && "lg:justify-center lg:px-0",
                           active
                             ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
                             : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
                         )}
                       >
-                        <Icon size={16} className="shrink-0" />
+                        <Icon size={15} className="shrink-0" />
                         <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
                           {shortcut.label}
                         </span>
@@ -280,14 +280,14 @@ export function Sidebar() {
                         : location.pathname.startsWith(to);
                     const content = (
                       <>
-                        <Icon size={17} className="shrink-0" />
+                        <Icon size={16} className="shrink-0" />
                         <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
                           {m.shell.nav[item.view] ?? item.label}
                         </span>
                       </>
                     );
                     const className = cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                      "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
                       collapsed && "lg:justify-center lg:px-0",
                       active
                         ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"

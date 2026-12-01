@@ -96,7 +96,7 @@ export function InstallPanel({
                 <RefreshCw size={14} /> Refresh
               </Button>
               <a
-                href="/workspace"
+                href={product === "dx" ? "/workspace" : `/workspace?product=${product}`}
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-200 dark:hover:bg-[#1a2840]"
               >
                 Open member workspace
@@ -104,14 +104,6 @@ export function InstallPanel({
             </>
           }
         />
-        <div className="px-5 py-3 text-xs text-slate-500 dark:text-slate-400">
-          <p>
-            Installation metadata comes from the admin plugin list (<span className="font-mono">installed</span> /
-            <span className="font-mono"> installedRoles</span>). The member list
-            (<span className="font-mono">GET /installed</span>) is role-filtered and is not used to infer organization
-            installation state.
-          </p>
-        </div>
       </Card>
 
       {loading ? (

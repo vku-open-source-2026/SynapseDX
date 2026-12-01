@@ -392,7 +392,7 @@ export function VisualDesigner({
                 Your application
               </span>
             </div>
-            <div className={cn("grid grid-cols-12 gap-4")}>
+            <div className={cn("grid grid-cols-12 gap-4 pt-3")}>
               {widgets.map((widget, index) =>
                 widget.type !== "action" &&
                 (!section || !widget.section || widget.section === section) ? (
@@ -477,7 +477,7 @@ export function VisualDesigner({
                     </div>
                     {selected === widget.id ? (
                       <div
-                        className="absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-indigo-200 bg-dx-surface p-0.5 shadow-sm"
+                        className="absolute right-2 top-1.5 z-10 flex items-center gap-0.5 rounded-lg border border-indigo-200 bg-dx-surface/95 p-0.5 shadow-sm backdrop-blur"
                         onClick={(event) => event.stopPropagation()}
                       >
                         <button

@@ -270,7 +270,7 @@ export function WorkspacePage() {
           mobile ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
         )}
       >
-        <div className="flex h-[76px] items-center justify-between px-6">
+        <div className="flex h-[64px] items-center justify-between px-5">
           <BrandMark />
           <button
             aria-label="Close navigation"
@@ -284,7 +284,7 @@ export function WorkspacePage() {
           <button
             onClick={() => setSwitcher(!switcher)}
             aria-expanded={switcher}
-            className="flex w-full items-center gap-3 rounded-xl border border-dx-line bg-dx-subtle/60 p-3 text-left"
+            className="flex w-full items-center gap-3 rounded-xl border border-dx-line bg-dx-subtle/60 p-2.5 text-left"
           >
             <span
               className={cn(
@@ -323,7 +323,7 @@ export function WorkspacePage() {
         </div>
         <nav
           aria-label="App navigation"
-          className="mt-6 flex-1 space-y-1 overflow-y-auto px-3"
+          className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3"
         >
           <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
             Operations
@@ -364,8 +364,8 @@ export function WorkspacePage() {
             })}
           {common ? (
             <>
-              <div className="mx-3 my-5 border-t border-dx-line" />
-              <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+              <div className="mx-3 my-2.5 border-t border-dx-line" />
+              <p className="px-3 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
                 Team collaboration
               </p>
               <WorkspaceSidebarItem
@@ -502,7 +502,7 @@ export function WorkspacePage() {
             <SiteToggles />
           </div>
         </header>
-        <main className="mx-auto max-w-[1560px] space-y-6 px-4 py-6 sm:px-8 sm:py-8">
+        <main className="mx-auto max-w-[1560px] space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6">
           {installed.isLoading ? (
             <Skeleton className="h-96 w-full" />
           ) : installed.isError ? (
