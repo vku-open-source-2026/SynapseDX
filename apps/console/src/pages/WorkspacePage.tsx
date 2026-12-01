@@ -18,6 +18,7 @@ import { BrandMark } from "../components/BrandMark";
 import { SiteToggles } from "../components/SiteToggles";
 import { Toaster } from "../components/Toaster";
 import { WorkspaceNavigation } from "../components/workspaces/WorkspaceNavigation";
+import { InstalledPluginsContext } from "../components/workspaces/InstalledPluginsContext";
 import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
 import {
@@ -339,34 +340,67 @@ export function WorkspacePage() {
             product={app}
             userKey={iconUserKey}
           />
-          {pages
-            .filter(
+          {(() => {
+            const operationalPages = pages.filter(
               (item) =>
                 item.id !== common?.id &&
                 !/operations-overview|command-overview/.test(item.slug),
-            )
-            .map((item) => {
-              const label = formatWorkspaceNavLabel(item.name);
-              return (
-                <WorkspaceSidebarItem
-                  key={item.id}
-                  active={page?.id === item.id}
-                  href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(item.slug)}`}
-                  icon={defaultWorkspaceIcon(`page:${item.slug}`, app)}
-                  itemKey={`page:${item.slug}`}
-                  label={label}
-                  onEditIcon={(target) => setIconEditor(target)}
-                  onSelect={() => go(app, item.slug)}
-                  product={app}
-                  userKey={iconUserKey}
-                />
-              );
-            })}
+            );
+            const primarySlugs =
+              app === "sos"
+                ? new Set([
+                    "sos-hazard-watch",
+                    "sos-event-command",
+                    "sos-phase-boards",
+                    "sos-eop-console",
+                    "sos-dispatch-board",
+                    "sos-rescue-operations",
+                    "sos-sitrep-desk",
+                    "sos-after-action",
+                  ])
+                : new Set([
+                    "city-incident-desk",
+                    "city-maintenance-workshop",
+                    "city-alert-center",
+                    "city-technician-work",
+                    "city-manager-review",
+                  ]);
+            const primaryPages = operationalPages.filter((p) => primarySlugs.has(p.slug));
+            const secondaryPages = operationalPages.filter((p) => !primarySlugs.has(p.slug));
+            const renderPageItem = (item: (typeof pages)[number]) => (
+              <WorkspaceSidebarItem
+                key={item.id}
+                active={page?.id === item.id}
+                href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(item.slug)}`}
+                icon={defaultWorkspaceIcon(`page:${item.slug}`, app)}
+                itemKey={`page:${item.slug}`}
+                label={formatWorkspaceNavLabel(item.name)}
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(app, item.slug)}
+                product={app}
+                userKey={iconUserKey}
+              />
+            );
+            return (
+              <>
+                {primaryPages.map(renderPageItem)}
+                {secondaryPages.length > 0 ? (
+                  <>
+                    <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+                    <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                      {app === "sos" ? "Hậu cần & Tương trợ" : "Tài sản & Dữ liệu"}
+                    </p>
+                    {secondaryPages.map(renderPageItem)}
+                  </>
+                ) : null}
+              </>
+            );
+          })()}
           {common ? (
             <>
               <div className="mx-2.5 my-1.5 border-t border-dx-line" />
               <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Team collaboration
+                Không gian chung (H-P-D-I)
               </p>
               <WorkspaceSidebarItem
                 active={isCommon && !selectedModule}
@@ -553,29 +587,31 @@ export function WorkspacePage() {
               message="This tool is not part of the Common workspace installed for your app."
             />
           ) : page ? (
-            <WorkspaceNavigation.Provider
-              value={pages.map((item) => item.slug)}
-            >
-              <OperationalPage
-                key={page.id}
-                plugin={page}
-                cacheScope={scope}
-                modules={modules.map((module) => module.id)}
-                section={search.section || search.module}
-                onSelectSection={(nextSection) =>
-                  go(app, page.slug, nextSection)
-                }
-              />
-              <AiAssistantDock
-                product={app}
-                pageSlug={page.slug}
-                widgets={page.widgets}
-                installedId={page.id}
-                role={(access.data?.productRoles[app] || [])
-                  .map(formatEnumLabel)
-                  .join(" · ")}
-              />
-            </WorkspaceNavigation.Provider>
+            <InstalledPluginsContext.Provider value={installed.data || []}>
+              <WorkspaceNavigation.Provider
+                value={pages.map((item) => item.slug)}
+              >
+                <OperationalPage
+                  key={page.id}
+                  plugin={page}
+                  cacheScope={scope}
+                  modules={modules.map((module) => module.id)}
+                  section={search.section || search.module}
+                  onSelectSection={(nextSection) =>
+                    go(app, page.slug, nextSection)
+                  }
+                />
+                <AiAssistantDock
+                  product={app}
+                  pageSlug={page.slug}
+                  widgets={page.widgets}
+                  installedId={page.id}
+                  role={(access.data?.productRoles[app] || [])
+                    .map(formatEnumLabel)
+                    .join(" · ")}
+                />
+              </WorkspaceNavigation.Provider>
+            </InstalledPluginsContext.Provider>
           ) : (
             <>
               <section className="relative overflow-hidden rounded-2xl bg-[#132b35] p-7 text-white sm:p-9">

@@ -13,6 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
   Plus,
+  Siren,
   SlidersHorizontal,
 } from "lucide-react";
 import { api } from "../../lib/api";
@@ -27,7 +28,8 @@ import {
   type RuntimeWidget,
   type WorkflowSdkVersions,
 } from "../../lib/workspaces";
-import { fetchWorkflowReadiness } from "../../lib/workspacesApi";
+import { fetchWidgetData, fetchWorkflowReadiness } from "../../lib/workspacesApi";
+import { useInstalledPlugins } from "./InstalledPluginsContext";
 import { MarkdownView } from "./CollectionViews";
 import { Modal } from "../Modal";
 import { Button } from "../ui";
@@ -103,6 +105,194 @@ function SectionTabButton({
       <WorkspaceIcon name={icon} size={13} className="shrink-0" />
       {formatFieldLabel(sectionId)}
     </Link>
+  );
+}
+
+function SosCampaignBanner({
+  currentSlug,
+  cacheScope,
+  onJump,
+}: {
+  currentSlug: string;
+  cacheScope: string;
+  onJump: (slug: string, formId?: string, prefill?: Record<string, unknown>) => void;
+}) {
+  const installed = useInstalledPlugins();
+  const eventsPlugin = useMemo(
+    () =>
+      installed.find(
+        (p) =>
+          p.product === "sos" &&
+          (p.slug === "sos-event-command" || p.slug === "sos-command-overview"),
+      ),
+    [installed],
+  );
+  const eventsWidget = useMemo(
+    () =>
+      eventsPlugin?.widgets.find(
+        (w) =>
+          w.resource === "events" &&
+          (w.type === "table" || w.type === "list"),
+      ),
+    [eventsPlugin],
+  );
+  const eventsQuery = useQuery({
+    queryKey: ["sos-banner-events", cacheScope, eventsPlugin?.id, eventsWidget?.id],
+    enabled: Boolean(eventsPlugin?.id && eventsWidget?.id),
+    queryFn: () =>
+      fetchWidgetData(eventsPlugin!.id, eventsWidget!, { limit: 25 }),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const rows = eventsQuery.data?.rows || [];
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      const raw = window.sessionStorage.getItem("synapsedx.activeSosEvent");
+      if (raw) return String((JSON.parse(raw) as { id?: string }).id || "");
+    } catch {
+      /* ignore */
+    }
+    return "";
+  });
+
+  const activeRow =
+    rows.find((r) => String(r.id ?? r._id ?? "") === selectedId) || rows[0];
+  const activeId = activeRow ? String(activeRow.id ?? activeRow._id ?? "").trim() : selectedId;
+  const activeLabel = activeRow
+    ? String(activeRow.title ?? activeRow.event_code ?? activeId).trim()
+    : activeId;
+
+  useEffect(() => {
+    if (!activeId || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(
+        "synapsedx.activeSosEvent",
+        JSON.stringify({ id: activeId, label: activeLabel }),
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [activeId, activeLabel]);
+
+  if (!rows.length && !activeId) return null;
+
+  const phases = [
+    { label: "① Canh gác", slug: "sos-hazard-watch", active: currentSlug === "sos-hazard-watch" },
+    { label: "② Chỉ huy & EOP", slug: "sos-eop-console", active: ["sos-event-command", "sos-eop-console", "sos-phase-boards"].includes(currentSlug) },
+    { label: "③ Điều phối 4 mắt", slug: "sos-dispatch-board", active: ["sos-dispatch-board", "sos-rescue-operations"].includes(currentSlug) },
+    { label: "④ SITREP / AAR", slug: "sos-sitrep-desk", active: ["sos-sitrep-desk", "sos-after-action"].includes(currentSlug) },
+  ];
+  const now = new Date();
+  const minus24 = new Date(now.getTime() - 86_400_000);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-200/90 bg-gradient-to-r from-orange-50/90 via-amber-50/70 to-dx-surface px-4 py-2.5 shadow-2xs dark:border-orange-900/70 dark:from-orange-950/35 dark:via-amber-950/20 dark:to-dx-surface">
+      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+          <Siren size={11} />
+          Chiến dịch ghim
+        </span>
+        {rows.length > 0 ? (
+          <select
+            aria-label="Chọn sự kiện khẩn cấp đang ghim"
+            value={activeId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSelectedId(nextId);
+              const found = rows.find((r) => String(r.id ?? r._id ?? "") === nextId);
+              if (found && typeof window !== "undefined") {
+                try {
+                  window.sessionStorage.setItem(
+                    "synapsedx.activeSosEvent",
+                    JSON.stringify({
+                      id: nextId,
+                      label: String(found.title ?? found.event_code ?? nextId),
+                    }),
+                  );
+                } catch {
+                  /* ignore */
+                }
+              }
+            }}
+            className="max-w-xs truncate rounded-lg border border-orange-200 bg-dx-surface px-2.5 py-1 text-xs font-semibold text-dx-fg dark:border-orange-800"
+          >
+            {rows.map((r) => {
+              const id = String(r.id ?? r._id ?? "");
+              const code = String(r.event_code ?? "").trim();
+              const title = String(r.title ?? r.name ?? id).trim();
+              return (
+                <option key={id} value={id}>
+                  {code ? `${code} · ${title}` : title}
+                </option>
+              );
+            })}
+          </select>
+        ) : (
+          <span className="truncate text-xs font-semibold text-dx-fg">{activeLabel}</span>
+        )}
+        <div className="hidden items-center gap-1 xl:flex">
+          {phases.map((phase) => (
+            <button
+              key={phase.slug}
+              type="button"
+              onClick={() => onJump(phase.slug)}
+              className={
+                phase.active
+                  ? "rounded-full bg-orange-600/15 px-2.5 py-0.5 text-[11px] font-bold text-orange-800 ring-1 ring-orange-400/50 dark:text-orange-200"
+                  : "rounded-full px-2.5 py-0.5 text-[11px] font-medium text-dx-muted hover:bg-dx-surface hover:text-dx-fg"
+              }
+            >
+              {phase.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activeId ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              onJump("sos-eop-console", "eop-create", {
+                emergency_event_id: activeId,
+                title: `[EOP] ${activeLabel}`,
+              })
+            }
+            className="rounded-lg border border-orange-200 bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-50 dark:border-orange-800 dark:text-orange-200"
+          >
+            + EOP ↗
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onJump("sos-dispatch-board", "dispatch-create", {
+                emergency_event_id: activeId,
+                task_title: `Điều phối · ${activeLabel}`,
+              })
+            }
+            className="rounded-lg border border-orange-200 bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-50 dark:border-orange-800 dark:text-orange-200"
+          >
+            + Điều phối ↗
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onJump("sos-sitrep-desk", "sitrep-create", {
+                emergency_event_id: activeId,
+                title: `SITREP · ${activeLabel}`,
+                reporting_period_start: minus24.toISOString(),
+                reporting_period_end: now.toISOString(),
+              })
+            }
+            className="rounded-lg border border-orange-200 bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-50 dark:border-orange-800 dark:text-orange-200"
+          >
+            + SITREP ↗
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -473,6 +663,37 @@ export function OperationalPage({
           product={plugin.product}
           openForm={openAction}
         >
+          {plugin.product === "sos" && plugin.slug !== "sos-common-workspace" ? (
+            <SosCampaignBanner
+              currentSlug={plugin.slug}
+              cacheScope={cacheScope}
+              onJump={(slug, formId, prefill) => {
+                if (formId && prefill && typeof window !== "undefined") {
+                  try {
+                    window.sessionStorage.setItem(
+                      `synapsedx.prefill.${formId}`,
+                      JSON.stringify(prefill),
+                    );
+                    window.sessionStorage.setItem("synapsedx.openForm", formId);
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                void navigate({
+                  to: "/workspace",
+                  search: {
+                    product: "sos",
+                    page: slug,
+                    section: undefined,
+                    module: undefined,
+                    record: undefined,
+                    resource: undefined,
+                    widget: undefined,
+                  },
+                });
+              }}
+            />
+          ) : null}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-teal-600">
@@ -625,6 +846,45 @@ export function OperationalPage({
                             search: {
                               product: "city",
                               page: "city-maintenance-workshop",
+                              section: undefined,
+                              module: undefined,
+                              record: undefined,
+                              resource: undefined,
+                              widget: undefined,
+                            },
+                          });
+                        }
+                      : undefined
+                  }
+                  onEscalateSos={
+                    plugin.product === "city"
+                      ? () => {
+                          try {
+                            const title = String(current.row.title ?? "").trim();
+                            const desc = String(current.row.description ?? "").trim();
+                            const code = String(current.row.incident_number ?? current.row.id ?? "").trim();
+                            const sev = String(current.row.severity ?? "").trim().toLowerCase();
+                            const severity = ["low", "medium", "high", "critical"].includes(sev) ? sev : "high";
+                            const locObj = current.row.location as Record<string, unknown> | undefined;
+                            const addr = String(current.row.address ?? locObj?.address ?? "").trim();
+                            window.sessionStorage.setItem(
+                              "synapsedx.prefill.event-create",
+                              JSON.stringify({
+                                title: title ? `[SOS từ ${code}] ${title}` : `SOS · ${code}`,
+                                description: `${desc}${addr ? `\nĐịa điểm: ${addr}` : ""}`.trim(),
+                                severity,
+                                ...(addr ? { location_name: addr } : {}),
+                              }),
+                            );
+                            window.sessionStorage.setItem("synapsedx.openForm", "event-create");
+                          } catch {
+                            // Ignore storage failure
+                          }
+                          void navigate({
+                            to: "/workspace",
+                            search: {
+                              product: "sos",
+                              page: "sos-event-command",
                               section: undefined,
                               module: undefined,
                               record: undefined,

@@ -6,7 +6,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Database, Play, Plus, RefreshCw, Send, Table2, Pause, RotateCcw, Trash2 } from 'lucide-react';
+import { BarChart3, Database, GitBranch, Play, Plus, RefreshCw, Send, Table2, Pause, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToastStore } from '../../stores/toastStore';
 import { Modal, ModalError } from '../../components/Modal';
@@ -440,6 +440,27 @@ export function WarehousePage() {
           <div className="rounded-xl border border-slate-200 p-3 dark:border-[#26354d]">
             <p className="text-xs text-slate-500 dark:text-slate-400">Dashboards</p>
             <p className="text-2xl font-semibold text-slate-900 dark:text-slate-100">{dashboards.data?.items.length ?? 0}</p>
+          </div>
+        </div>
+        <div className="border-t border-slate-100 px-5 py-4 dark:border-[#1f2c40]">
+          <p className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <GitBranch size={14} className="text-teal-600" />
+            Phả hệ Dữ liệu Liên tầng (Data Lineage · IT/OT → Lakehouse → BI & AI/RAG)
+          </p>
+          <div className="grid gap-2.5 sm:grid-cols-4">
+            {[
+              { step: '1. Thu thập IT / OT', detail: 'IoT SOSA · Báo cáo QR · VNDMS · Stream', tone: 'border-amber-200 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30' },
+              { step: '2. OLTP & Ngữ cảnh', detail: 'PostGIS · NGSI-LD · Linked Data PDDL 1.0', tone: 'border-sky-200 bg-sky-50/70 dark:border-sky-900 dark:bg-sky-950/30' },
+              { step: '3. Lakehouse (Kho ấm)', detail: `${datasets.data?.items.length ?? 0} bảng · ${(jobs.data?.items || []).length} ETL jobs`, tone: 'border-teal-200 bg-teal-50/70 dark:border-teal-900 dark:bg-teal-950/30' },
+              { step: '4. BI / RAG & Kho lạnh', detail: `${reports.data?.items.length ?? 0} báo cáo · SHA-256 SITREP/AAR`, tone: 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30' },
+            ].map((node, i) => (
+              <div key={node.step} className={`rounded-xl border px-3 py-2.5 ${node.tone}`}>
+                <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  {node.step} {i < 3 ? '→' : ''}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">{node.detail}</p>
+              </div>
+            ))}
           </div>
         </div>
       </Card>

@@ -9,10 +9,12 @@ import {
   CheckCircle2,
   Database,
   FileCheck,
+  GitBranch,
   Inbox,
   RefreshCw,
   Sparkles,
 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { api } from "../../lib/api";
 import { useI18n } from "../../lib/i18n-context";
 import { Card, Button } from "../ui";
@@ -103,7 +105,23 @@ function Stat({
 export function CommonDashboard({ product }: { product?: string }) {
   const { lang } = useI18n();
   const isVi = lang === "vi";
+  const navigate = useNavigate();
   const client = useQueryClient();
+  const openSection = (sectionId: string) => {
+    const app = product === "sos" ? "sos" : "city";
+    void navigate({
+      to: "/workspace",
+      search: {
+        product: app,
+        page: `${app}-common-workspace`,
+        section: sectionId,
+        module: undefined,
+        record: undefined,
+        resource: undefined,
+        widget: undefined,
+      },
+    });
+  };
   const [seeding, setSeeding] = useState(false);
   const [seedMessage, setSeedMessage] = useState("");
   const overview = useQuery({
@@ -345,6 +363,92 @@ export function CommonDashboard({ product }: { product?: string }) {
                   : "to populate sample projects, tasks, wiki pages and workflows."}
               </p>
             ) : null}
+
+            <div className="mt-4 rounded-2xl border border-dx-line bg-dx-subtle/35 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
+                  <GitBranch size={14} className="text-teal-600" />
+                  {isVi
+                    ? "Đồ thị Luồng Công Việc & Phê Duyệt Nội Bộ (H-P-D-I)"
+                    : "Internal Work & Approval Graph (H-P-D-I)"}
+                </span>
+                <span className="text-[11px] text-dx-muted">
+                  {isVi ? "Nhấp vào khối để mở phân hệ tương ứng" : "Click a node to open its module"}
+                </span>
+              </div>
+              <div className="mt-3 overflow-x-auto">
+                <div className="relative" style={{ width: 920, height: 220 }}>
+                  <svg width={920} height={220} className="pointer-events-none absolute inset-0" aria-hidden="true">
+                    <defs>
+                      <marker id="hpdi-main" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#14b8a6" />
+                      </marker>
+                      <marker id="hpdi-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f59e0b" />
+                      </marker>
+                    </defs>
+                    {[
+                      { d: "M 164 110 C 185 110, 195 110, 214 110", loop: false },
+                      { d: "M 366 110 C 392 110, 392 38, 424 38", loop: false },
+                      { d: "M 366 110 C 395 110, 395 86, 424 86", loop: false },
+                      { d: "M 366 110 C 395 110, 395 134, 424 134", loop: false },
+                      { d: "M 366 110 C 392 110, 392 182, 424 182", loop: false },
+                      { d: "M 578 38 C 610 38, 610 110, 640 110", loop: false },
+                      { d: "M 578 86 C 610 86, 610 110, 640 110", loop: false },
+                      { d: "M 578 134 C 610 134, 610 110, 640 110", loop: false },
+                      { d: "M 578 182 C 610 182, 610 110, 640 110", loop: false },
+                      { d: "M 792 110 C 810 110, 816 110, 826 110", loop: false },
+                      { d: "M 716 138 C 716 205, 502 205, 502 108", loop: true },
+                    ].map((edge, i) => (
+                      <path
+                        key={i}
+                        d={edge.d}
+                        fill="none"
+                        stroke={edge.loop ? "#f59e0b" : "#14b8a6"}
+                        strokeWidth={1.8}
+                        strokeDasharray={edge.loop ? "5 3" : undefined}
+                        markerEnd={edge.loop ? "url(#hpdi-loop)" : "url(#hpdi-main)"}
+                        opacity={0.85}
+                      />
+                    ))}
+                  </svg>
+                  {[
+                    { id: "inbox", title: `[H] Inbox (${data.inbox.unread}/${data.inbox.total})`, sub: isVi ? "Tiếp nhận đầu việc" : "Intake", x: 12, y: 84, w: 152, h: 52, section: "inbox", tone: "border-sky-300 bg-sky-50/90 dark:border-sky-800 dark:bg-sky-950/40" },
+                    { id: "triage", title: "◆ Điều phối & AI", sub: isVi ? "Rẽ nhánh song song" : "Branch", x: 216, y: 84, w: 150, h: 52, section: undefined, tone: "border-violet-300 bg-violet-50/90 dark:border-violet-800 dark:bg-violet-950/40" },
+                    { id: "tasks", title: `[H] Tasks (${data.tasks.done}/${data.tasks.total})`, sub: `${data.tasks.doing} đang làm`, x: 426, y: 12, w: 152, h: 42, section: "tasks", tone: "border-indigo-300 bg-indigo-50/90 dark:border-indigo-800 dark:bg-indigo-950/40" },
+                    { id: "projects", title: `[P] Dự án (${data.projects.total})`, sub: "Kanban & Lịch", x: 426, y: 62, w: 152, h: 42, section: "projects", tone: "border-teal-300 bg-teal-50/90 dark:border-teal-800 dark:bg-teal-950/40" },
+                    { id: "approvals", title: `[P] HITL (${data.approvals.pending} chờ)`, sub: "Quy tắc 4 mắt", x: 426, y: 112, w: 152, h: 42, section: "approvals", tone: "border-amber-300 bg-amber-50/90 dark:border-amber-800 dark:bg-amber-950/40" },
+                    { id: "ocr", title: `[I] OCR (${data.ocr.jobs} jobs)`, sub: `${data.automation.ocrAutoPct}% tự động`, x: 426, y: 162, w: 152, h: 42, section: "ocr", tone: "border-sky-300 bg-sky-50/90 dark:border-sky-800 dark:bg-sky-950/40" },
+                    { id: "gate", title: "◆ Nghiệm thu", sub: "↺ Sửa lại nếu chưa đạt", x: 642, y: 84, w: 150, h: 52, section: "approvals", tone: "border-violet-300 bg-violet-50/90 dark:border-violet-800 dark:bg-violet-950/40" },
+                    { id: "done", title: `[D] Hoàn tất`, sub: `${data.automation.overallPct}% tự động`, x: 828, y: 84, w: 86, h: 52, section: undefined, tone: "border-emerald-300 bg-emerald-50/90 dark:border-emerald-800 dark:bg-emerald-950/40" },
+                  ].map((node) => {
+                    const cls = cn(
+                      "flex flex-col justify-center rounded-xl border px-2.5 py-1 text-left shadow-2xs transition",
+                      node.tone,
+                      node.section ? "cursor-pointer hover:ring-2 hover:ring-teal-400" : "",
+                    );
+                    const style: React.CSSProperties = {
+                      position: "absolute",
+                      left: node.x,
+                      top: node.y,
+                      width: node.w,
+                      height: node.h,
+                    };
+                    return node.section ? (
+                      <button key={node.id} type="button" style={style} onClick={() => openSection(node.section!)} className={cls}>
+                        <span className="truncate text-[11px] font-bold text-dx-fg">{node.title}</span>
+                        <span className="truncate text-[9px] text-dx-muted">{node.sub}</span>
+                      </button>
+                    ) : (
+                      <div key={node.id} style={style} className={cls}>
+                        <span className="truncate text-[11px] font-bold text-dx-fg">{node.title}</span>
+                        <span className="truncate text-[9px] text-dx-muted">{node.sub}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </>
         )}
       </Card>

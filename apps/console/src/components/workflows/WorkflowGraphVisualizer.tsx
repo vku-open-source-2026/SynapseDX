@@ -290,12 +290,38 @@ export function WorkflowGraphVisualizer({
   const [selectedName, setSelectedName] = useState<string | null>(
     nodes[0]?.name ?? null,
   );
+  const [compactZoom, setCompactZoom] = useState(false);
 
   const edges = useMemo(
     () => parseGraphEdges(nodes, connections),
     [nodes, connections],
   );
   const layers = useMemo(() => buildStageLayers(nodes, edges), [nodes, edges]);
+
+  const layout = useMemo(() => {
+    const NODE_W = 224;
+    const NODE_H = 112;
+    const COL_GAP = 64;
+    const ROW_GAP = 24;
+    const PAD_X = 24;
+    const PAD_Y = 34;
+    const positions = new Map<string, { x: number; y: number; col: number; row: number }>();
+    let maxRows = 1;
+    layers.forEach((stageNodes, col) => {
+      maxRows = Math.max(maxRows, stageNodes.length);
+      stageNodes.forEach((node, row) => {
+        positions.set(node.name, {
+          x: PAD_X + col * (NODE_W + COL_GAP),
+          y: PAD_Y + row * (NODE_H + ROW_GAP),
+          col,
+          row,
+        });
+      });
+    });
+    const width = PAD_X * 2 + Math.max(1, layers.length) * NODE_W + Math.max(0, layers.length - 1) * COL_GAP;
+    const height = PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + 28;
+    return { NODE_W, NODE_H, positions, width, height };
+  }, [layers]);
 
   const selectedNode =
     nodes.find((n) => n.name === selectedName) ?? nodes[0] ?? null;
@@ -326,6 +352,13 @@ export function WorkflowGraphVisualizer({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setCompactZoom((z) => !z)}
+            className="rounded-full border border-dx-line bg-white/90 px-2.5 py-0.5 text-dx-fg hover:bg-white dark:bg-slate-900"
+          >
+            {compactZoom ? "Thu phóng: 80%" : "Thu phóng: 100%"}
+          </button>
           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
             Trigger
           </span>
@@ -347,120 +380,209 @@ export function WorkflowGraphVisualizer({
         </div>
       </div>
 
-      {/* Horizontal multi-stage flow canvas */}
-      <div className="overflow-x-auto rounded-2xl border border-dx-line bg-dx-subtle/40 p-4">
-        <div className="flex min-w-max items-stretch gap-3">
-          {layers.map((stageNodes, stageIdx) => (
-            <div key={stageIdx} className="flex items-center gap-3">
-              <div className="flex w-60 flex-col gap-3">
-                <div className="flex items-center justify-between px-1">
-                  <span className="rounded-md bg-dx-surface px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-dx-muted shadow-2xs">
-                    Bước {stageIdx + 1}
-                  </span>
-                  {stageNodes.length > 1 ? (
-                    <span className="text-[10px] font-medium text-teal-600">
-                      {stageNodes.length} nhánh
-                    </span>
+      {/* Interactive 2D DAG Canvas with SVG Bezier edges & arrowheads */}
+      <div className="overflow-auto rounded-2xl border border-dx-line bg-dx-subtle/40 p-4">
+        <div
+          className="relative origin-top-left transition-transform"
+          style={{
+            width: layout.width,
+            height: layout.height,
+            transform: compactZoom ? "scale(0.8)" : undefined,
+          }}
+        >
+          <svg
+            width={layout.width}
+            height={layout.height}
+            className="pointer-events-none absolute inset-0"
+            aria-hidden="true"
+          >
+            <defs>
+              {[
+                { id: "wf-main", color: "#14b8a6" },
+                { id: "wf-true", color: "#10b981" },
+                { id: "wf-false", color: "#f43f5e" },
+                { id: "wf-ai", color: "#8b5cf6" },
+                { id: "wf-loop", color: "#f59e0b" },
+              ].map((m) => (
+                <marker
+                  key={m.id}
+                  id={m.id}
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill={m.color} />
+                </marker>
+              ))}
+            </defs>
+            {edges.map((edge, idx) => {
+              const fromPos = layout.positions.get(edge.from);
+              const toPos = layout.positions.get(edge.to);
+              if (!fromPos || !toPos) return null;
+              const isBack = fromPos.col >= toPos.col;
+              const isFalse = edge.label === "Sai" || /reject|error|fail/i.test(edge.label || "");
+              const isTrue = edge.label === "Đúng" || /approve/i.test(edge.label || "");
+              const sourceTheme = classifyNodeTheme(nodes.find((n) => n.name === edge.from) || { name: "", type: "" });
+              const markerId = isBack
+                ? "wf-loop"
+                : isFalse
+                  ? "wf-false"
+                  : isTrue
+                    ? "wf-true"
+                    : sourceTheme.key === "decision"
+                      ? "wf-ai"
+                      : "wf-main";
+              const stroke = isBack
+                ? "#f59e0b"
+                : isFalse
+                  ? "#f43f5e"
+                  : isTrue
+                    ? "#10b981"
+                    : sourceTheme.key === "decision"
+                      ? "#8b5cf6"
+                      : "#14b8a6";
+
+              let d: string;
+              let labelX: number;
+              let labelY: number;
+              if (isBack) {
+                const startX = fromPos.x + layout.NODE_W / 2;
+                const startY = fromPos.y + layout.NODE_H;
+                const endX = toPos.x + layout.NODE_W / 2;
+                const endY = toPos.y + layout.NODE_H;
+                const arcY = Math.max(startY, endY) + 42;
+                d = `M ${startX} ${startY} C ${startX} ${arcY}, ${endX} ${arcY}, ${endX} ${endY + 3}`;
+                labelX = (startX + endX) / 2;
+                labelY = arcY - 8;
+              } else {
+                const startX = fromPos.x + layout.NODE_W;
+                const startY = fromPos.y + layout.NODE_H / 2 + (edge.portIndex > 0 ? 10 : 0);
+                const endX = toPos.x;
+                const endY = toPos.y + layout.NODE_H / 2;
+                const dx = Math.max(28, (endX - startX) * 0.5);
+                d = `M ${startX} ${startY} C ${startX + dx} ${startY}, ${endX - dx} ${endY}, ${endX - 4} ${endY}`;
+                labelX = (startX + endX) / 2;
+                labelY = (startY + endY) / 2 - 6;
+              }
+              const tag = isBack ? (edge.label ? `↺ ${edge.label}` : "↺ Lặp lại") : edge.label;
+              return (
+                <g key={`${edge.from}-${edge.to}-${idx}`}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={2}
+                    strokeDasharray={isBack || isFalse ? "5 3" : undefined}
+                    markerEnd={`url(#${markerId})`}
+                    opacity={selectedName === edge.from || selectedName === edge.to ? 1 : 0.72}
+                  />
+                  {tag ? (
+                    <g>
+                      <rect
+                        x={labelX - tag.length * 3.2 - 6}
+                        y={labelY - 8}
+                        width={tag.length * 6.4 + 12}
+                        height={16}
+                        rx={8}
+                        fill="var(--color-dx-surface, #ffffff)"
+                        stroke={stroke}
+                        strokeWidth={0.9}
+                      />
+                      <text
+                        x={labelX}
+                        y={labelY + 3}
+                        textAnchor="middle"
+                        fontSize={9}
+                        fontWeight={700}
+                        fill={stroke}
+                      >
+                        {tag}
+                      </text>
+                    </g>
                   ) : null}
-                </div>
+                </g>
+              );
+            })}
+          </svg>
 
-                {stageNodes.map((node) => {
-                  const theme = classifyNodeTheme(node);
-                  const Icon = theme.icon;
-                  const active = selectedNode?.name === node.name;
-                  const summary = summarizeNodeParams(node);
-                  const outEdges = edges.filter((e) => e.from === node.name);
+          {layers.map((stageNodes, stageIdx) =>
+            stageNodes.map((node) => {
+              const pos = layout.positions.get(node.name);
+              if (!pos) return null;
+              const theme = classifyNodeTheme(node);
+              const Icon = theme.icon;
+              const active = selectedNode?.name === node.name;
+              const summary = summarizeNodeParams(node);
+              const outEdges = edges.filter((e) => e.from === node.name);
 
-                  return (
-                    <button
-                      key={node.name}
-                      type="button"
-                      onClick={() => setSelectedName(node.name)}
-                      className={cn(
-                        "group relative overflow-hidden rounded-xl border text-left transition-all",
-                        theme.border,
-                        theme.bg,
-                        active
-                          ? "ring-2 ring-teal-500 shadow-md scale-[1.01]"
-                          : "hover:shadow-sm",
-                      )}
-                    >
-                      <div
+              return (
+                <button
+                  key={node.name}
+                  type="button"
+                  onClick={() => setSelectedName(node.name)}
+                  style={{
+                    position: "absolute",
+                    left: pos.x,
+                    top: pos.y,
+                    width: layout.NODE_W,
+                    height: layout.NODE_H,
+                  }}
+                  className={cn(
+                    "group flex flex-col overflow-hidden rounded-xl border text-left transition-all",
+                    theme.border,
+                    theme.bg,
+                    active ? "ring-2 ring-teal-500 shadow-md z-10" : "hover:shadow-sm",
+                  )}
+                >
+                  <div className={cn("h-1.5 w-full shrink-0 bg-gradient-to-r", theme.headerGrad)} />
+                  <div className="flex flex-1 flex-col justify-between p-2.5">
+                    <div className="flex items-start gap-2">
+                      <span
                         className={cn(
-                          "h-1.5 w-full bg-gradient-to-r",
+                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-xs",
                           theme.headerGrad,
                         )}
-                      />
-                      <div className="p-3">
-                        <div className="flex items-start gap-2.5">
+                      >
+                        <Icon size={13} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
                           <span
                             className={cn(
-                              "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-xs",
-                              theme.headerGrad,
+                              "inline-block truncate rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider",
+                              theme.badge,
                             )}
                           >
-                            <Icon size={14} />
+                            {theme.categoryLabel}
                           </span>
-                          <div className="min-w-0 flex-1">
-                            <span
-                              className={cn(
-                                "inline-block rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider",
-                                theme.badge,
-                              )}
-                            >
-                              {theme.categoryLabel}
-                            </span>
-                            <h4 className="mt-1 truncate text-xs font-bold text-dx-fg">
-                              {node.name}
-                            </h4>
-                          </div>
+                          <span className="shrink-0 font-mono text-[9px] text-dx-muted">
+                            #{stageIdx + 1}
+                          </span>
                         </div>
-
-                        {summary.length > 0 ? (
-                          <div className="mt-2 space-y-1 border-t border-black/5 pt-2 dark:border-white/10">
-                            {summary.slice(0, 2).map((line, i) => (
-                              <p
-                                key={i}
-                                className="truncate font-mono text-[10px] text-dx-muted"
-                                title={line}
-                              >
-                                {line}
-                              </p>
-                            ))}
-                          </div>
-                        ) : null}
-
-                        {outEdges.length > 0 ? (
-                          <div className="mt-2 flex flex-wrap gap-1">
-                            {outEdges.slice(0, 3).map((e, i) => (
-                              <span
-                                key={i}
-                                className="inline-flex items-center gap-0.5 rounded bg-white/80 px-1.5 py-0.5 text-[9px] font-medium text-dx-muted dark:bg-slate-900/80"
-                              >
-                                <ArrowRight size={9} />
-                                {e.label ? `${e.label}: ` : ""}
-                                <span className="max-w-[100px] truncate font-semibold text-dx-fg">
-                                  {e.to}
-                                </span>
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
+                        <h4 className="mt-1 truncate text-xs font-bold text-dx-fg">
+                          {node.name}
+                        </h4>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
+                    </div>
 
-              {stageIdx < layers.length - 1 ? (
-                <div className="flex shrink-0 flex-col items-center justify-center text-teal-500">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full border border-teal-200 bg-white shadow-xs dark:border-teal-800 dark:bg-slate-900">
-                    <ArrowRight size={15} />
+                    {summary.length > 0 ? (
+                      <p className="truncate font-mono text-[10px] text-dx-muted" title={summary[0]}>
+                        {summary[0]}
+                      </p>
+                    ) : outEdges.length > 0 ? (
+                      <p className="flex items-center gap-1 truncate text-[9px] text-dx-muted">
+                        <ArrowRight size={9} />
+                        {outEdges.map((e) => e.to).join(", ")}
+                      </p>
+                    ) : null}
                   </div>
-                </div>
-              ) : null}
-            </div>
-          ))}
+                </button>
+              );
+            }),
+          )}
         </div>
       </div>
 

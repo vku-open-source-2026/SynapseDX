@@ -4,9 +4,10 @@ import { FileField } from "./FileField";
 import { StructuredJsonField } from "./StructuredJsonField";
 import { MarkdownView } from "./CollectionViews";
 import { useQuery } from "@tanstack/react-query";
-import { useContext, useRef } from "react";
+import { useContext, useRef, useState } from "react";
 import {
   Bold,
+  Braces,
   Code,
   Heading1,
   Heading2,
@@ -16,12 +17,16 @@ import {
   Link as LinkIcon,
   List,
   ListOrdered,
+  ListTree,
+  Plus,
   Quote,
   Table as TableIcon,
+  Trash2,
   Workflow as WorkflowIcon,
 } from "lucide-react";
 import { WorkspaceActions } from "./WorkspaceActions";
-import type { ReferenceOptions } from "../../lib/workspacesApi";
+import { fetchWidgetData, type ReferenceOptions } from "../../lib/workspacesApi";
+import { useInstalledPlugins } from "./InstalledPluginsContext";
 import { formatEnumLabel } from "../../lib/lcdpFormat";
 import { inputClassName } from "../ui";
 import type { WorkspaceField } from "../../lib/workspaces";
@@ -136,6 +141,407 @@ function MarkdownToolbar({
     </div>
   );
 }
+const REFERENCE_LOOKUP_CONFIG: Record<
+  string,
+  { product: "sos" | "city"; slugs: string[]; resource: string; emptyLabel: string }
+> = {
+  emergency_event_id: {
+    product: "sos",
+    slugs: ["sos-event-command", "sos-command-overview"],
+    resource: "events",
+    emptyLabel: "Chọn sự kiện khẩn cấp…",
+  },
+  assigned_resource_unit_id: {
+    product: "sos",
+    slugs: ["sos-dispatch-board", "sos-resource-registry"],
+    resource: "resources",
+    emptyLabel: "Chọn đơn vị / phương tiện cứu hộ…",
+  },
+  asset_id: {
+    product: "city",
+    slugs: ["city-asset-registry", "city-gis-workspace"],
+    resource: "assets",
+    emptyLabel: "Chọn tài sản hạ tầng…",
+  },
+};
+
+function SmartReferenceField({
+  field,
+  common,
+  value,
+  onChange,
+  activeSosEvent,
+}: {
+  field: WorkspaceField;
+  common: Record<string, unknown>;
+  value: string;
+  onChange: (value: string) => void;
+  activeSosEvent: { id?: string; label?: string } | null;
+}) {
+  const cfg = REFERENCE_LOOKUP_CONFIG[field.name];
+  const installed = useInstalledPlugins();
+  const [manual, setManual] = useState(false);
+
+  const sourcePlugin = cfg
+    ? installed.find((p) => p.product === cfg.product && cfg.slugs.includes(p.slug))
+    : undefined;
+  const sourceWidget = sourcePlugin?.widgets.find(
+    (w) =>
+      w.resource === cfg?.resource &&
+      ["table", "list", "map"].includes(w.type),
+  );
+
+  const lookup = useQuery({
+    queryKey: ["smart-ref", field.name, sourcePlugin?.id, sourceWidget?.id],
+    enabled: Boolean(sourcePlugin?.id && sourceWidget?.id && !manual),
+    queryFn: () =>
+      fetchWidgetData(sourcePlugin!.id, sourceWidget!, { limit: 60 }),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const rows = lookup.data?.rows || [];
+  if (!cfg || !sourcePlugin || !sourceWidget || manual || lookup.isError) {
+    return (
+      <div>
+        <input
+          {...common}
+          type="text"
+          value={value}
+          maxLength={4000}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          {activeSosEvent ? (
+            <button
+              type="button"
+              onClick={() => onChange(activeSosEvent.id!)}
+              className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
+            >
+              Dùng sự kiện đang xem: {activeSosEvent.label || activeSosEvent.id}
+            </button>
+          ) : null}
+          {cfg && sourcePlugin && sourceWidget && manual ? (
+            <button
+              type="button"
+              onClick={() => setManual(false)}
+              className="text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300"
+            >
+              Chọn từ danh sách
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  const options = rows.map((row) => {
+    const id = String(row.id ?? row._id ?? "").trim();
+    const code = String(row.event_code ?? row.resource_code ?? row.asset_code ?? "").trim();
+    const title = String(row.title ?? row.name ?? row.label ?? id).trim();
+    const suffix = String(row.feature_code ?? row.resource_type ?? "").trim();
+    return {
+      value: id,
+      label: [code, title, suffix ? `(${suffix})` : ""].filter(Boolean).join(" · "),
+    };
+  }).filter((item) => item.value);
+
+  const hasCurrent = value && options.some((opt) => opt.value === value);
+
+  return (
+    <div>
+      <select
+        {...common}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">
+          {lookup.isLoading ? "Đang tải danh sách…" : cfg.emptyLabel}
+        </option>
+        {value && !hasCurrent ? (
+          <option value={value}>
+            {activeSosEvent?.id === value && activeSosEvent.label
+              ? `${activeSosEvent.label} (${value})`
+              : value}
+          </option>
+        ) : null}
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+        {activeSosEvent ? (
+          <button
+            type="button"
+            onClick={() => onChange(activeSosEvent.id!)}
+            className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
+          >
+            Dùng sự kiện đang xem: {activeSosEvent.label || activeSosEvent.id}
+          </button>
+        ) : <span />}
+        {!field.readOnly ? (
+          <button
+            type="button"
+            onClick={() => setManual(true)}
+            className="text-[11px] font-medium text-dx-muted hover:text-dx-fg hover:underline"
+          >
+            Nhập ID thủ công
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function VisualJsonCardEditor({
+  field,
+  id,
+  value,
+  onChange,
+  disabled,
+}: {
+  field: WorkspaceField;
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const isArrayField = /objectives|phases|actions|lessons|recommendations|items|tags/.test(field.name);
+  const [rawMode, setRawMode] = useState(false);
+
+  let parsed: unknown = undefined;
+  let parseError = "";
+  if (value.trim()) {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      parseError = "JSON chưa hợp lệ — đang hiển thị chế độ JSON thô.";
+    }
+  }
+
+  const effectiveRaw = rawMode || Boolean(parseError);
+
+  const samplePayload = () => {
+    if (field.name.includes("objectives")) {
+      return JSON.stringify(["Bảo đảm an toàn người dân vùng ngập", "Khôi phục giao thông tuyến huyết mạch"], null, 2);
+    }
+    if (field.name.includes("phases")) {
+      return JSON.stringify(["prepare", "respond", "recover"], null, 2);
+    }
+    if (field.name.includes("actions")) {
+      return JSON.stringify(["Chốt chặn đầu cầu ngập sâu", "Điều xuồng máy & áo phao tiếp cận"], null, 2);
+    }
+    if (field.name.includes("lessons") || field.name.includes("recommendations")) {
+      return JSON.stringify(["Cảnh báo sớm qua cảm biến mực nước giúp giảm thời gian phản ứng"], null, 2);
+    }
+    if (isArrayField) {
+      return JSON.stringify(["Mục 1"], null, 2);
+    }
+    return JSON.stringify({ note: "Nội dung tóm tắt", status: "ready" }, null, 2);
+  };
+
+  const renderCards = () => {
+    const arr = Array.isArray(parsed) ? parsed : isArrayField && parsed === undefined ? [] : null;
+    if (arr !== null) {
+      const stringifyItem = (item: unknown) =>
+        typeof item === "string" ? item : JSON.stringify(item);
+      const updateItem = (idx: number, text: string) => {
+        const next = [...arr];
+        next[idx] = text;
+        onChange(JSON.stringify(next, null, 2));
+      };
+      const removeItem = (idx: number) => {
+        const next = arr.filter((_, i) => i !== idx);
+        onChange(next.length ? JSON.stringify(next, null, 2) : "");
+      };
+      return (
+        <div className="space-y-2">
+          {arr.length === 0 ? (
+            <p className="text-xs italic text-dx-muted">Chưa có mục nào. Nhấn "+ Thêm mục" hoặc chèn mẫu.</p>
+          ) : (
+            arr.map((item, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  disabled={disabled}
+                  value={stringifyItem(item)}
+                  onChange={(e) => updateItem(idx, e.target.value)}
+                  className={inputClassName}
+                  placeholder={`Mục #${idx + 1}`}
+                />
+                {!disabled ? (
+                  <button
+                    type="button"
+                    aria-label="Xóa mục"
+                    onClick={() => removeItem(idx)}
+                    className="rounded-lg p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                ) : null}
+              </div>
+            ))
+          )}
+          {!disabled ? (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onChange(JSON.stringify([...arr, ""], null, 2))}
+                className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+              >
+                <Plus size={12} /> Thêm mục
+              </button>
+              {arr.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onChange(samplePayload())}
+                  className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
+                >
+                  Chèn mẫu chuẩn
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    const obj =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    const entries = Object.entries(obj);
+    const updateEntry = (oldKey: string, newKey: string, val: string) => {
+      const next: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (k === oldKey) {
+          if (newKey.trim()) next[newKey] = val;
+        } else {
+          next[k] = v;
+        }
+      }
+      onChange(Object.keys(next).length ? JSON.stringify(next, null, 2) : "");
+    };
+    const removeKey = (targetKey: string) => {
+      const next = { ...obj };
+      delete next[targetKey];
+      onChange(Object.keys(next).length ? JSON.stringify(next, null, 2) : "");
+    };
+    return (
+      <div className="space-y-2">
+        {entries.length === 0 ? (
+          <p className="text-xs italic text-dx-muted">Chưa có thuộc tính nào.</p>
+        ) : (
+          entries.map(([k, v], idx) => (
+            <div key={idx} className="grid grid-cols-[minmax(0,0.4fr)_minmax(0,0.6fr)_auto] items-center gap-2">
+              <input
+                type="text"
+                disabled={disabled}
+                value={k}
+                onChange={(e) => updateEntry(k, e.target.value, typeof v === "string" ? v : JSON.stringify(v))}
+                className={inputClassName + " font-mono text-xs"}
+                placeholder="khóa"
+              />
+              <input
+                type="text"
+                disabled={disabled}
+                value={typeof v === "string" ? v : JSON.stringify(v)}
+                onChange={(e) => updateEntry(k, k, e.target.value)}
+                className={inputClassName + " text-xs"}
+                placeholder="giá trị"
+              />
+              {!disabled ? (
+                <button
+                  type="button"
+                  aria-label="Xóa thuộc tính"
+                  onClick={() => removeKey(k)}
+                  className="rounded-lg p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                >
+                  <Trash2 size={14} />
+                </button>
+              ) : null}
+            </div>
+          ))
+        )}
+        {!disabled ? (
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                let n = 1;
+                while (Object.hasOwn(obj, `field_${n}`)) n++;
+                onChange(JSON.stringify({ ...obj, [`field_${n}`]: "" }, null, 2));
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+            >
+              <Plus size={12} /> Thêm thuộc tính
+            </button>
+            {entries.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => onChange(samplePayload())}
+                className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
+              >
+                Chèn mẫu chuẩn
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-dx-line bg-dx-surface">
+      <div className="flex items-center justify-between border-b border-dx-line bg-dx-subtle/50 px-2.5 py-1.5">
+        <span className="text-[11px] font-medium text-dx-muted">
+          {isArrayField ? "Danh sách cấu trúc" : "Đối tượng cấu trúc"}
+        </span>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={() => setRawMode(false)}
+            disabled={Boolean(parseError)}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${!effectiveRaw ? "bg-dx-surface font-semibold shadow-2xs text-dx-fg" : "text-dx-muted"}`}
+          >
+            <ListTree size={12} /> Thẻ trực quan
+          </button>
+          <button
+            type="button"
+            onClick={() => setRawMode(true)}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${effectiveRaw ? "bg-dx-surface font-semibold shadow-2xs text-dx-fg" : "text-dx-muted"}`}
+          >
+            <Braces size={12} /> JSON thô
+          </button>
+        </div>
+      </div>
+      <div className="p-2.5">
+        {effectiveRaw ? (
+          <textarea
+            id={id}
+            name={field.name}
+            aria-label={field.label}
+            disabled={disabled}
+            rows={4}
+            maxLength={50000}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            spellCheck={false}
+            className={inputClassName + " font-mono text-xs"}
+          />
+        ) : (
+          renderCards()
+        )}
+        {parseError ? (
+          <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">{parseError}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function BoundField({
   field,
   id,
@@ -246,27 +652,26 @@ export function BoundField({
         <MarkdownEditor id={id} value={value} onChange={onChange} disabled={false} />
       );
     }
-    const arrayJson = /objectives|phases|actions|lessons|recommendations|items|tags/.test(field.name);
-    return (
-      <div>
-        <textarea
-          {...common}
-          rows={field.type === "json" ? 3 : 4}
-          maxLength={50000}
+    if (field.type === "json") {
+      return (
+        <VisualJsonCardEditor
+          field={field}
+          id={id}
           value={value}
-          onChange={(event) => onChange(event.target.value)}
-          spellCheck={field.type !== "json"}
+          onChange={onChange}
+          disabled={field.readOnly}
         />
-        {field.type === "json" && !value.trim() && !field.readOnly ? (
-          <button
-            type="button"
-            onClick={() => onChange(arrayJson ? "[]" : "{}")}
-            className="mt-1 text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300"
-          >
-            Chèn mẫu {arrayJson ? "[]" : "{}"}
-          </button>
-        ) : null}
-      </div>
+      );
+    }
+    return (
+      <textarea
+        {...common}
+        rows={4}
+        maxLength={50000}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        spellCheck
+      />
     );
   }
   const activeSosEvent =
@@ -282,6 +687,17 @@ export function BoundField({
           }
         })()
       : null;
+  if (field.type === "text" && REFERENCE_LOOKUP_CONFIG[field.name]) {
+    return (
+      <SmartReferenceField
+        field={field}
+        common={common}
+        value={value}
+        onChange={onChange}
+        activeSosEvent={activeSosEvent}
+      />
+    );
+  }
   const isPeriodField =
     field.type === "text" &&
     (field.name === "reporting_period_start" || field.name === "reporting_period_end");

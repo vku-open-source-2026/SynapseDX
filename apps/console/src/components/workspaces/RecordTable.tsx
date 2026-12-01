@@ -15,6 +15,7 @@ import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { useI18n, fill } from "../../lib/i18n-context";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { relativeTime } from "../../lib/format";
 import { EmptyState, Skeleton } from "../ui";
 import { SemanticBadge, summarizeCompactValue } from "./StructuredFieldView";
 import {
@@ -35,6 +36,8 @@ function formatCompactCell(column: string, raw: unknown): string {
   if (typeof raw === "object") return summarizeCompactValue(column, raw);
   const text = safeCellText(raw);
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text.trim())) {
+    const rel = relativeTime(text);
+    if (rel && rel !== "—") return rel;
     const parsed = new Date(text);
     if (!Number.isNaN(parsed.getTime())) {
       return parsed.toLocaleString("vi-VN", {
@@ -82,9 +85,16 @@ export function RecordTable({
     () => getFilterTabsForResource(widget.resource),
     [widget.resource],
   );
-  const columns = (widget.columns || data?.columns || []).filter(
+  const rawColumns = (widget.columns || data?.columns || []).filter(
     (column) => column !== "id",
   );
+  // Status pill on incidents already renders AI verification badge & % score.
+  const columns =
+    widget.resource === "incidents" && rawColumns.includes("status")
+      ? rawColumns.filter(
+          (c) => c !== "ai_suggested_action" && c !== "ai_confidence_score",
+        )
+      : rawColumns;
   const rawRows = data?.rows || [];
   const rows = useMemo(() => {
     const filtered =
@@ -443,10 +453,11 @@ export function RecordTable({
                           type="button"
                           aria-label={fill(m.workspace.viewLabel, { label })}
                           title={`${m.workspace.openDetails}: ${label} (${m.workspace.copyLink})`}
-                          className="rounded-lg p-2 text-dx-muted hover:bg-dx-line"
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-dx-line bg-dx-subtle/70 px-2.5 py-1 text-[11px] font-semibold text-dx-fg hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 dark:hover:bg-teal-950/50 dark:hover:text-teal-300"
                           onClick={open}
                         >
-                          <Eye size={15} />
+                          <Eye size={13} />
+                          <span>Xem</span>
                         </button>
                       );
                     }
@@ -455,7 +466,7 @@ export function RecordTable({
                         href={href}
                         aria-label={fill(m.workspace.viewLabel, { label })}
                         title={`${m.workspace.openDetails}: ${label} (${m.workspace.copyLink})`}
-                        className="rounded-lg p-2 text-dx-muted hover:bg-dx-line inline-flex"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-dx-line bg-dx-subtle/70 px-2.5 py-1 text-[11px] font-semibold text-dx-fg hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 dark:hover:bg-teal-950/50 dark:hover:text-teal-300"
                         onClick={(e) => {
                           if (
                             e.ctrlKey ||
@@ -470,7 +481,8 @@ export function RecordTable({
                           open();
                         }}
                       >
-                        <Eye size={15} />
+                        <Eye size={13} />
+                        <span>Xem</span>
                       </a>
                     );
                   })()}

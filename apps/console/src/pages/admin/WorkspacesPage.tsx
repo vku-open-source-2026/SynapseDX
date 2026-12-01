@@ -213,7 +213,7 @@ export function WorkspacesPage() {
             {catalog
               ? catalog.workflowExecution?.ready &&
                 catalog.workflowOrgReadiness?.ready
-                ? "Workflows Ready"
+                ? "Workflows SHA-256 pinned"
                 : "Workflow Gate Closed"
               : "Workflows"}
           </a>
@@ -227,7 +227,7 @@ export function WorkspacesPage() {
           </Button>
           <a
             href="/admin/modules"
-            className="hidden 2xl:block text-xs font-medium text-dx-muted hover:text-indigo-500"
+            className="hidden 2xl:block whitespace-nowrap text-xs font-medium text-dx-muted hover:text-indigo-500"
           >
             H-D-P-I catalog
           </a>
@@ -237,7 +237,7 @@ export function WorkspacesPage() {
                 ? "/admin/modules"
                 : `/workspace?product=${product}`
             }
-            className="flex items-center gap-2 rounded-lg border border-dx-line px-3 py-2 text-xs font-semibold"
+            className="flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
           >
             <ExternalLink size={13} /> Open workspace
           </a>

@@ -94,6 +94,49 @@ export function partitionRecordActions(
   return { primary, secondary };
 }
 
+const ACTION_TITLE_VI: Record<string, string> = {
+  "acknowledge an incident": "Tiếp nhận sự cố",
+  "assign an incident": "Phân công KTV",
+  "reject an incident": "Từ chối / Spam",
+  "verify a resolution": "Nghiệm thu kết quả",
+  "resolve an incident": "Đánh dấu đã khắc phục",
+  "close an incident": "Đóng hồ sơ",
+  "merge duplicate incidents": "Gộp sự cố trùng",
+  "add a comment": "Ghi chú / Trao đổi",
+  "assign a maintenance technician": "Phân công KTV bảo trì",
+  "schedule a work order": "Lập lịch bảo trì",
+  "start maintenance work": "Bắt đầu thi công",
+  "complete a work order": "Hoàn thành bảo trì",
+  "verify a scheduled date": "Xác nhận lịch hẹn",
+  "cancel a work order": "Hủy lệnh bảo trì",
+  "update maintenance work order": "Cập nhật lệnh bảo trì",
+  "advance an event phase": "Chuyển giai đoạn sự kiện",
+  "update event details": "Cập nhật sự kiện",
+  "close an event": "Đóng sự kiện & AAR",
+  "delete an event record": "Xóa sự kiện",
+  "review or publish an eop": "Trình duyệt / Xuất bản EOP",
+  "update an eop draft": "Chỉnh sửa dự thảo EOP",
+  "delete an eop draft": "Xóa bản nháp EOP",
+  "assign a resource unit": "Điều phối đơn vị (4 mắt)",
+  "start transit": "Xuất phát di chuyển",
+  "mark on scene": "Đã tới hiện trường",
+  "complete dispatch": "Hoàn tất điều phối",
+  "cancel dispatch": "Hủy lệnh điều phối",
+  "submit or publish a sitrep": "Nộp / Xuất bản SITREP",
+  "publish an aar report": "Ban hành báo cáo AAR",
+};
+
+export function localizeActionTitle(title: string, lang: string): string {
+  if (lang !== "vi") return title;
+  const raw = String(title ?? "").trim();
+  const key = raw.toLowerCase();
+  if (ACTION_TITLE_VI[key]) return ACTION_TITLE_VI[key];
+  for (const [k, vi] of Object.entries(ACTION_TITLE_VI)) {
+    if (key.startsWith(k)) return vi;
+  }
+  return raw;
+}
+
 export function actionVisualFor(widget: Pick<RuntimeWidget, "id" | "title" | "action"> & { workflowRef?: { name?: string } }): ActionVisual {
   const hay = hayOf(widget);
   const has = (...keys: string[]) => keys.some((k) => hay.includes(k));

@@ -4,7 +4,8 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronDown, Cpu, MapPin } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
-import { actionVisualFor, isDestructiveAction, partitionRecordActions } from "./ActionStyle";
+import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRecordActions } from "./ActionStyle";
+import { useI18n } from "../../lib/i18n-context";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { StructuredValue } from "./StructuredFieldView";
 import { MarkdownView } from "./CollectionViews";
@@ -85,6 +86,7 @@ export function GenericDetailView({
   preReviewSlot?: React.ReactNode;
   lifecycleLinks?: LifecycleLinkAction[];
 }) {
+  const { lang } = useI18n();
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
   const { primary: shownPrimary, secondary } = useMemo(
     () => partitionRecordActions(widgets, resource, flow, 3),
@@ -146,7 +148,25 @@ export function GenericDetailView({
 
       {flow.supported ? (
         <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-          <TicketWorkflowStepper resource={resource} record={record} />
+          <TicketWorkflowStepper
+            resource={resource}
+            record={record}
+            onNodeAction={(actionKey) => {
+              const bridge = lifecycleLinks?.find((l) => l.id.includes(actionKey));
+              if (bridge) {
+                bridge.onClick();
+                return;
+              }
+              const match = widgets.find(
+                (w) =>
+                  w.type === "form" &&
+                  w.resource === resource &&
+                  w.action !== "create" &&
+                  `${w.id} ${w.title}`.toLowerCase().includes(actionKey),
+              );
+              if (match) onOpenAction(match);
+            }}
+          />
         </div>
       ) : null}
 
@@ -159,7 +179,7 @@ export function GenericDetailView({
           return (
             <button key={w.id} type="button" onClick={() => onOpenAction(w)} title={w.title} className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}>
               <Icon size={14} />
-              {w.title}
+              {localizeActionTitle(w.title, lang)}
             </button>
           );
         })}
@@ -203,7 +223,7 @@ export function GenericDetailView({
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
                   >
                     <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
-                    <span className="truncate">{w.title}</span>
+                    <span className="truncate">{localizeActionTitle(w.title, lang)}</span>
                   </button>
                 );
               })}

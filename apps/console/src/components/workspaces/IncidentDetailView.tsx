@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Redmine-style full-page incident detail: header + sidebar + tracking + inline comment. */
 import { useContext, useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, MapPin, MessageSquare, Send, Sparkles, Wrench } from "lucide-react";
+import { ArrowLeft, ChevronDown, MapPin, MessageSquare, Send, ShieldCheck, Siren, Sparkles, Wrench } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
-import { actionVisualFor, isDestructiveAction, partitionRecordActions } from "./ActionStyle";
+import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRecordActions } from "./ActionStyle";
+import { useI18n } from "../../lib/i18n-context";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { MarkdownView } from "./CollectionViews";
@@ -46,6 +47,7 @@ export function IncidentDetailView({
   copied,
   preReviewSlot,
   onCreateMaintenance,
+  onEscalateSos,
 }: {
   record: Record<string, unknown>;
   resource: string;
@@ -57,7 +59,9 @@ export function IncidentDetailView({
   copied: boolean;
   preReviewSlot?: React.ReactNode;
   onCreateMaintenance?: () => void;
+  onEscalateSos?: () => void;
 }) {
+  const { lang } = useI18n();
   const actions = useContext(WorkspaceActions);
   const [comment, setComment] = useState("");
   const [internal, setInternal] = useState(false);
@@ -170,20 +174,42 @@ export function IncidentDetailView({
         </div>
       </div>
 
-      {/* Workflow stepper */}
+      {/* Workflow stepper / non-linear graph */}
       {flow.supported ? (
         <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-          <TicketWorkflowStepper resource={resource} record={record} />
+          <TicketWorkflowStepper
+            resource={resource}
+            record={record}
+            onNodeAction={(actionKey) => {
+              if (actionKey === "maintenance") {
+                onCreateMaintenance?.();
+                return;
+              }
+              if (actionKey === "sos") {
+                onEscalateSos?.();
+                return;
+              }
+              const match = widgets.find(
+                (w) =>
+                  w.type === "form" &&
+                  w.resource === resource &&
+                  w.action !== "create" &&
+                  `${w.id} ${w.title}`.toLowerCase().includes(actionKey),
+              );
+              if (match) onOpenAction(match);
+            }}
+          />
         </div>
       ) : null}
 
-      {/* Primary actions for current lifecycle stage + secondary dropdown + 1-click Maintenance bridge */}
+      {/* Primary actions for current lifecycle stage + secondary dropdown + 1-click bridges */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
         <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
           Thao tác bước hiện tại:
         </span>
         {shownPrimary.map((w) => {
           const { Icon, button } = actionVisualFor(w);
+          const displayTitle = localizeActionTitle(w.title, lang);
           return (
             <button
               key={w.id}
@@ -193,7 +219,7 @@ export function IncidentDetailView({
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}
             >
               <Icon size={14} />
-              {w.title}
+              {displayTitle}
             </button>
           );
         })}
@@ -205,7 +231,18 @@ export function IncidentDetailView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 shadow-sm hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
           >
             <Wrench size={14} />
-            Tạo lệnh bảo trì ↗
+            + Lệnh bảo trì ↗
+          </button>
+        ) : null}
+        {onEscalateSos ? (
+          <button
+            type="button"
+            onClick={onEscalateSos}
+            title="Kích hoạt sự kiện khẩn cấp trên SynapseCity SOS với thông tin sự cố điền sẵn"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 shadow-sm hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-950"
+          >
+            <Siren size={14} />
+            Chuyển SOS Khẩn cấp ↗
           </button>
         ) : null}
         {secondary.length > 0 ? (
@@ -226,7 +263,7 @@ export function IncidentDetailView({
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
                   >
                     <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
-                    <span className="truncate">{w.title}</span>
+                    <span className="truncate">{localizeActionTitle(w.title, lang)}</span>
                   </button>
                 );
               })}
@@ -372,6 +409,33 @@ export function IncidentDetailView({
 
         {/* Sidebar */}
         <div className="col-span-12 space-y-3 lg:col-span-4">
+          <div className="rounded-2xl border border-teal-200/80 bg-teal-50/40 p-4 dark:border-teal-900/70 dark:bg-teal-950/20">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-dx-fg">
+                <MapPin size={14} className="text-teal-600" />
+                Vị trí không gian (PostGIS)
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <ShieldCheck size={10} />
+                PDDL 1.0 · Ẩn PII
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-dx-muted">
+              {mapPoint
+                ? `${mapPoint.lat.toFixed(5)}° N, ${mapPoint.lng.toFixed(5)}° E${mapPoint.address ? ` — ${mapPoint.address}` : ""}`
+                : String(record.address || "Chưa gắn tọa độ GIS trên bản đồ")}
+            </p>
+            {mapPoint ? (
+              <button
+                type="button"
+                onClick={() => setMapOpen(true)}
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+              >
+                <MapPin size={13} />
+                Mở bản đồ PostGIS ↗
+              </button>
+            ) : null}
+          </div>
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
             <h2 className="text-sm font-semibold">Thông tin ticket</h2>
             <dl className="mt-3 space-y-3">

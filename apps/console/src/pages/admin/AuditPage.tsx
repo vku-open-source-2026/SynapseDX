@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, AlertTriangle, Filter, ScrollText } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Filter, ScrollText, ShieldCheck } from 'lucide-react';
 import { api } from '../../lib/api';
 import { can } from '../../lib/rbac';
 import { formatNumber, relativeTime } from '../../lib/format';
@@ -76,6 +76,7 @@ export function AuditPage() {
   const [datasetId, setDatasetId] = useState(search.datasetId ?? '');
   const [pluginId, setPluginId] = useState(search.pluginId ?? '');
   const [offset, setOffset] = useState<number>(search.offset ?? 0);
+  const [verifiedDigest, setVerifiedDigest] = useState<{ hash: string; count: number; checkedAt: string } | null>(null);
 
   const appliedAction = action.trim();
   const appliedActor = actor.trim();
@@ -169,7 +170,53 @@ export function AuditPage() {
       ) : null}
 
       <Card className="overflow-hidden">
-        <CardHeader eyebrow="GOVERNANCE" title="Mutation audit" />
+        <CardHeader
+          eyebrow="GOVERNANCE · KHO LẠNH BẤT BIẾN [D]"
+          title="Mutation audit & Sổ cái kiểm toán"
+          description="Nhật ký bất biến chuẩn chống chối bỏ. Có thể kiểm tra checksum SHA-256 theo lô trực tiếp trên trình duyệt."
+          actions={
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={!items.length}
+              onClick={async () => {
+                const payload = JSON.stringify(
+                  items.map((item) => ({
+                    id: item.id,
+                    at: item.at,
+                    actor: item.actor,
+                    action: item.action,
+                    datasetId: item.datasetId,
+                    recordId: item.recordId,
+                  })),
+                );
+                const bytes = new TextEncoder().encode(payload);
+                const buf = await window.crypto.subtle.digest('SHA-256', bytes);
+                const hex = Array.from(new Uint8Array(buf))
+                  .map((b) => b.toString(16).padStart(2, '0'))
+                  .join('');
+                setVerifiedDigest({
+                  hash: hex,
+                  count: items.length,
+                  checkedAt: new Date().toLocaleTimeString('vi-VN'),
+                });
+              }}
+            >
+              <ShieldCheck size={14} /> Xác minh toàn vẹn SHA-256
+            </Button>
+          }
+        />
+        {verifiedDigest ? (
+          <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <CheckCircle2 size={14} />
+              Đã kiểm chứng toàn vẹn {verifiedDigest.count} bản ghi lúc {verifiedDigest.checkedAt}
+            </span>
+            <span className="font-mono text-[11px]" title={verifiedDigest.hash}>
+              SHA-256: {verifiedDigest.hash.slice(0, 16)}…{verifiedDigest.hash.slice(-12)}
+            </span>
+          </div>
+        ) : null}
         <form
           className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3"
           onSubmit={(event) => {

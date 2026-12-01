@@ -17,6 +17,7 @@ import { api } from "../../lib/api";
 import type { RuntimeWidget } from "../../lib/workspaces";
 import { useI18n } from "../../lib/i18n-context";
 import { cn } from "../../lib/utils";
+import { getProcessTopology, WorkflowProcessGraph } from "./WorkflowProcessGraph";
 
 export interface FlowStep {
   key: string;
@@ -1087,12 +1088,18 @@ export function TicketWorkflowStepper({
   resource,
   record,
   compact = false,
+  onNodeAction,
 }: {
   resource?: string;
   record: Record<string, unknown> | undefined | null;
   compact?: boolean;
+  onNodeAction?: (actionKey: string) => void;
 }) {
   const flow = resolveTicketFlow(resource, record);
+  const topology = getProcessTopology(resource);
+  const [viewMode, setViewMode] = useState<"graph" | "steps">(
+    !compact && topology ? "graph" : "steps",
+  );
   if (!flow.supported) return null;
 
   const activeColor = getStageColorClasses(
@@ -1145,7 +1152,35 @@ export function TicketWorkflowStepper({
             ) : null}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!compact && topology ? (
+            <div className="inline-flex rounded-full border border-dx-line bg-dx-subtle/80 p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setViewMode("graph")}
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 transition",
+                  viewMode === "graph"
+                    ? "bg-dx-surface text-teal-700 shadow-2xs dark:text-teal-300"
+                    : "text-dx-muted hover:text-dx-fg",
+                )}
+              >
+                Đồ thị quy trình
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("steps")}
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 transition",
+                  viewMode === "steps"
+                    ? "bg-dx-surface text-teal-700 shadow-2xs dark:text-teal-300"
+                    : "text-dx-muted hover:text-dx-fg",
+                )}
+              >
+                Các bước ({flow.totalSteps})
+              </button>
+            </div>
+          ) : null}
           <span className="rounded-full border border-dx-line bg-dx-surface px-3 py-1 font-mono text-xs font-bold text-dx-fg shadow-2xs">
             {flow.progressPct}% hoàn tất
           </span>
@@ -1164,7 +1199,24 @@ export function TicketWorkflowStepper({
         />
       </div>
 
-      {flow.isRejected ? (
+      {!compact && topology && viewMode === "graph" ? (
+        <div className="mt-4">
+          <WorkflowProcessGraph
+            resource={resource}
+            currentStepKey={flow.currentStep?.key}
+            isRejected={flow.isRejected}
+            stepOrder={flow.steps.map((s) => s.key)}
+            onNodeClick={onNodeAction}
+          />
+          {flow.isRejected ? (
+            <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+              {str(record?.resolution_notes) ||
+                str(record?.ai_verification_reason) ||
+                "Quy trình đã kết thúc ở trạng thái từ chối / hủy."}
+            </p>
+          ) : null}
+        </div>
+      ) : flow.isRejected ? (
         <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
           {str(record?.resolution_notes) ||
             str(record?.ai_verification_reason) ||
