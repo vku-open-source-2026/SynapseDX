@@ -11,9 +11,9 @@ function readChoice(): ThemeChoice {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
   } catch {
-    /* storage blocked: follow the OS */
+    /* storage blocked: keep the product default */
   }
-  return 'system';
+  return 'light';
 }
 
 function systemPrefersDark(): boolean {

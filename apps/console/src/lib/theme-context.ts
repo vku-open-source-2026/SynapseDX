@@ -12,7 +12,7 @@ export interface ThemeValue {
 
 export const ThemeContext = createContext<ThemeValue | null>(null);
 
-const FALLBACK: ThemeValue = { choice: 'system', setChoice: () => undefined, cycle: () => undefined };
+const FALLBACK: ThemeValue = { choice: 'light', setChoice: () => undefined, cycle: () => undefined };
 
 /** Current theme choice. Provided by <ThemeProvider> in lib/theme.tsx. */
 export function useTheme(): ThemeValue {

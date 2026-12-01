@@ -4,8 +4,8 @@
 // A file, not an inline <script>: the nginx CSP is `script-src 'self'`.
 (function () {
   var root = document.documentElement;
-  var choice = 'system';
-  try { choice = localStorage.getItem('synapsedx.theme') || 'system'; } catch (e) {}
+  var choice = 'light';
+  try { choice = localStorage.getItem('synapsedx.theme') || 'light'; } catch (e) {}
   var dark = choice === 'dark' || (choice === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   if (dark) root.classList.add('dark');
   root.style.colorScheme = dark ? 'dark' : 'light';
