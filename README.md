@@ -44,6 +44,8 @@ Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4). Recorded 2026-11-
   <img src="docs/screenshots/architecture-light.png" width="100%" alt="SynapseDX Tier-2 H-D-P-I Capability Architecture">
 </p>
 
+> **Zero-Inbound Deployment:** SynapseDX connects outbound to both planes of **SynapseOne (Tier 1)**—consuming backend primitives via `@synapseone/sdk` (`:8080`) and publishing `:8082` publicly over **SynapseDNS & Synapse Tunnel** (`synapseone tunnel run`) so operators and isolated Tier-3 apps reach `synapsedx.sbs` without opening inbound firewall ports.
+
 | Pillar | Capabilities |
 | :--- | :--- |
 | **Human (`H`)** | Delegated Tier-1 IAM sign-in/OIDC, server-derived RBAC (`admin`, `operator`, `moderator`, `manager`, `viewer`), unified inbox, workspace, and tasks. |
