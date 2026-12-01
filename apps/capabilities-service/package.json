@@ -11,7 +11,7 @@
     "test": "npm run build && node --test dist/src/*.test.js"
   },
   "dependencies": {
-    "@synapseone/sdk": "^0.9.1",
+    "@synapseone/sdk": "^0.10.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "cheerio": "^1.2.0",
