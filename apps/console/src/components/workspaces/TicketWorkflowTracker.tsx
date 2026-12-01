@@ -791,9 +791,11 @@ export function isReviewFormWidget(widget: Pick<RuntimeWidget, "id" | "title" | 
 
 export function getFilterTabsForResource(resource: string | undefined): StageFilterTab[] {
   if (resource === "incidents") {
+    // Verification is the operator's first job, so the unverified lane leads
+    // the queue instead of being buried after "Tất cả".
     return [
-      { key: "all", label: "Tất cả", tone: "neutral" },
       { key: "unverified", label: "Chưa kiểm tra", tone: "amber" },
+      { key: "all", label: "Tất cả", tone: "neutral" },
       { key: "ai_approve", label: "AI gợi ý Duyệt", tone: "emerald" },
       { key: "ai_reject", label: "AI gợi ý Spam", tone: "rose" },
       { key: "acknowledged", label: "Đã tiếp nhận", tone: "sky" },
@@ -903,6 +905,30 @@ export function matchesFilterTab(
     return !flow.isUnverified && !flow.isTerminal;
   }
   return true;
+}
+
+/**
+ * Queue priority for incidents: work that still needs a human verification
+ * decision comes before everything else, then the normal operational stages.
+ * Used as the default order when no column sort is active.
+ */
+export function incidentQueueRank(row: Record<string, unknown>): number {
+  const flow = resolveTicketFlow("incidents", row);
+  if (flow.isUnverified) return 0;
+  if (flow.isRejected) return 5;
+  switch (flow.currentStep?.key) {
+    case "acknowledged":
+      return 1;
+    case "assigned":
+    case "investigating":
+      return 2;
+    case "resolved":
+      return 3;
+    case "closed":
+      return 4;
+    default:
+      return 6;
+  }
 }
 
 export async function evaluateWithDecisionModel(

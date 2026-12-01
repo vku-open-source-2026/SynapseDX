@@ -20,6 +20,7 @@ import { SemanticBadge, summarizeCompactValue } from "./StructuredFieldView";
 import {
   TicketStagePill,
   getFilterTabsForResource,
+  incidentQueueRank,
   matchesFilterTab,
   resolveTicketFlow,
 } from "./TicketWorkflowTracker";
@@ -50,7 +51,11 @@ export function RecordTable({
   const [sort, setSort] = useState<{ field: string; asc: boolean } | null>(
     null,
   );
-  const [stageFilter, setStageFilter] = useState("all");
+  // Operators triage the unverified lane first; "Tất cả" is still one click
+  // away and keeps its full count.
+  const [stageFilter, setStageFilter] = useState(() =>
+    widget.resource === "incidents" ? "unverified" : "all",
+  );
   const filterTabs = useMemo(
     () => getFilterTabsForResource(widget.resource),
     [widget.resource],
@@ -74,6 +79,10 @@ export function RecordTable({
             { numeric: true },
           ) * (sort.asc ? 1 : -1),
       );
+    else if (widget.resource === "incidents")
+      // Keep unverified tickets at the top even when the operator switches
+      // back to the full "Tất cả" lane.
+      list.sort((a, b) => incidentQueueRank(a) - incidentQueueRank(b));
     return list;
   }, [rawRows, filterTabs.length, stageFilter, widget.resource, sort]);
 

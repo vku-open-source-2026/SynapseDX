@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getFilterTabsForResource,
+  incidentQueueRank,
   inferResourceFromDatasetId,
   isReviewFormWidget,
   matchesFilterTab,
@@ -75,7 +76,7 @@ describe("TicketWorkflowTracker", () => {
 
   it("filters incident rows accurately across unverified and AI suggestion lanes", () => {
     const tabs = getFilterTabsForResource("incidents");
-    expect(tabs.some((tab) => tab.key === "unverified")).toBe(true);
+    expect(tabs[0]?.key).toBe("unverified");
     expect(tabs.some((tab) => tab.key === "ai_reject")).toBe(true);
 
     const spamCandidate = {
@@ -87,6 +88,20 @@ describe("TicketWorkflowTracker", () => {
     expect(matchesFilterTab("incidents", spamCandidate, "unverified")).toBe(true);
     expect(matchesFilterTab("incidents", spamCandidate, "ai_reject")).toBe(true);
     expect(matchesFilterTab("incidents", spamCandidate, "ai_approve")).toBe(false);
+
+    const rank = (row: Record<string, unknown>) => incidentQueueRank(row);
+    expect(
+      rank({ id: "new", status: "reported", ai_verification_status: "pending" }),
+    ).toBeLessThan(rank({ id: "ack", status: "acknowledged" }));
+    expect(rank({ id: "ack", status: "acknowledged" })).toBeLessThan(
+      rank({ id: "work", status: "investigating" }),
+    );
+    expect(rank({ id: "work", status: "investigating" })).toBeLessThan(
+      rank({ id: "done", status: "resolved" }),
+    );
+    expect(rank({ id: "done", status: "resolved" })).toBeLessThan(
+      rank({ id: "spam", status: "rejected" }),
+    );
   });
 
   it("identifies review/decision form widgets for Decision Model pre-review", () => {
