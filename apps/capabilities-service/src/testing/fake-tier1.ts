@@ -78,7 +78,11 @@ interface Workflow {
 
 export interface FakeTier1Options {
   tokens?: Record<string, Json>;
-  apiKeys?: Record<string, { account_id: string; user_id?: string | null; org_id?: string; scopes: string[] }>;
+  apiKeys?: Record<string, {
+    account_id: string; user_id?: string | null; org_id?: string; scopes: string[];
+    id?: string; name?: string; prefix?: string; expires_at?: string | null;
+    revoked_at?: string | null; last_used_at?: string | null; created_at?: string;
+  }>;
   /** Enable the S3-style presign endpoint (default: 501 like the fs backend). */
   storagePresign?: boolean;
   maxObjectBytes?: number;
@@ -324,7 +328,11 @@ export class FakeTier1 {
   readonly executions: Json[] = [];
   readonly requests: Array<{ method: string; path: string; headers: Record<string, string>; body: any }> = [];
   readonly tokens = new Map<string, Json>();
-  readonly apiKeys = new Map<string, { account_id: string; scopes: string[]; org_id?: string; user_id?: string | null }>();
+  readonly apiKeys = new Map<string, {
+    account_id: string; scopes: string[]; org_id?: string; user_id?: string | null;
+    id?: string; name?: string; prefix?: string; expires_at?: string | null;
+    revoked_at?: string | null; last_used_at?: string | null; created_at?: string;
+  }>();
   failBase = false;
   failGeo = false;
   failLds = false;
@@ -798,7 +806,9 @@ export class FakeTier1 {
       }
       if (apiKey) {
         const record = this.apiKeys.get(apiKey);
-        if (!record) return this.json(res, 401, { valid: false });
+        if (!record || record.revoked_at || (record.expires_at && Date.parse(record.expires_at) <= Date.now())) {
+          return this.json(res, 401, { valid: false });
+        }
         return this.json(res, 200, { valid: true, type: 'apikey', ...record });
       }
       return this.json(res, 400, { error: 'credential_required' });
@@ -913,6 +923,52 @@ export class FakeTier1 {
     if (path === '/v1/usage/events' && method === 'GET') return this.json(res, 200, { items: [{ id: 'usage-1' }], total: 1 });
     if (/^\/v1\/orgs\/[^/]+\/accounts$/.test(path) && method === 'GET') {
       return this.json(res, 200, [{ id: 'acct-a', slug: 'prod', displayName: 'Prod' }]);
+    }
+    const accountKeys = path.match(/^\/v1\/accounts\/([^/]+)\/keys$/);
+    if (accountKeys && method === 'POST') {
+      const claims = this.claimsOf(headers);
+      if (!claims?.is_org_admin) return this.json(res, 403, { error: 'forbidden' });
+      const accountId = decodeURIComponent(accountKeys[1]);
+      const value = `synapseone_test_${++this.seq}`;
+      const id = `key-${this.seq}`;
+      const expiresAt = body?.expiresInSeconds
+        ? new Date(Date.now() + Number(body.expiresInSeconds) * 1000).toISOString()
+        : null;
+      const record = {
+        account_id: accountId,
+        org_id: String(claims.org || 'org-a'),
+        user_id: null,
+        scopes: Array.isArray(body?.scopes) ? body.scopes.map(String) : ['*:read'],
+        id,
+        name: String(body?.name || 'default'),
+        prefix: value.slice(0, 12),
+        expires_at: expiresAt,
+        revoked_at: null,
+        last_used_at: null,
+        created_at: nowIso(),
+      };
+      this.apiKeys.set(value, record);
+      return this.json(res, 201, { id, apiKey: value, prefix: record.prefix, warning: 'Save this apiKey now — it is shown only once.' });
+    }
+    if (accountKeys && method === 'GET') {
+      const accountId = decodeURIComponent(accountKeys[1]);
+      const items = [...this.apiKeys.values()]
+        .filter((record) => record.account_id === accountId && record.id)
+        .map((record) => ({
+          id: record.id, account_id: record.account_id, user_id: record.user_id || null,
+          name: record.name || '', prefix: record.prefix || '', scopes: record.scopes,
+          expires_at: record.expires_at || null, revoked_at: record.revoked_at || null,
+          last_used_at: record.last_used_at || null, created_at: record.created_at || null,
+        }));
+      return this.json(res, 200, { items, total: items.length, limit: 100, offset: 0 });
+    }
+    const keyRecord = path.match(/^\/v1\/keys\/([^/]+)$/);
+    if (keyRecord && method === 'DELETE') {
+      const id = decodeURIComponent(keyRecord[1]);
+      const entry = [...this.apiKeys.entries()].find(([, record]) => record.id === id);
+      if (!entry) return this.json(res, 404, { error: 'key_not_found' });
+      entry[1].revoked_at = nowIso();
+      return this.json(res, 200, { ok: true, id });
     }
     if (/^\/v1\/orgs\/[^/]+\/users$/.test(path) && method === 'GET') {
       return this.json(res, 200, [

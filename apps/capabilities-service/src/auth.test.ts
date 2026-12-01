@@ -406,6 +406,33 @@ test('operator-minted account-level keys keep machine authority', async () => {
   }
 });
 
+test('the unified Tier-3 key can manage workspace plugins and tenant data', async () => {
+  const harness = await startHarness();
+  try {
+    const now = new Date().toISOString();
+    harness.fake.collections.set(COLLECTIONS.workspaceAdminApiKeys, new Map([
+      ['key-unified', {
+        id: 'key-unified', version: 1,
+        data: { tenant: 'org-a', org: 'org-a', account: 'acct-a', revokedAt: null, expiresAt: null },
+        createdAt: now, updatedAt: now,
+      }],
+    ]));
+    const catalog = await api(harness, '/v1/capabilities/workspaces/catalog', { apiKey: 'unified-key' });
+    assert.equal(catalog.status, 200);
+    const dataset = await api(harness, '/v1/capabilities/datasets', {
+      method: 'POST', apiKey: 'unified-key',
+      body: { slug: 'unified-ops', name: 'Unified ops', entityType: 'Thing', license: 'LicenseRef-Proprietary' },
+    });
+    assert.equal(dataset.status, 201, JSON.stringify(dataset.body));
+    const write = await api(harness, '/v1/capabilities/datasets/unified-ops/records', {
+      method: 'POST', apiKey: 'unified-key', body: { data: { via: 'unified-key' } },
+    });
+    assert.equal(write.status, 201, JSON.stringify(write.body));
+  } finally {
+    await harness.close();
+  }
+});
+
 test('legacy tenantless datasets are not reachable by any role (migration-gated)', async () => {
   const harness = await startHarness();
   try {

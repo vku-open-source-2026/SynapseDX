@@ -21,9 +21,9 @@ This package is a **Tier-2 client**, like a Tier-3 product:
 ```bash
 npm run build
 SYNAPSEDX_BASE_URL=https://synapsedx.sbs \
-SYNAPSEDX_TOKEN=<org-admin-Bearer-JWT> \
+SYNAPSEDX_API_KEY=<workspace-admin-api-key> \
   node dist/index.js
-# or: SYNAPSEDX_API_KEY=<key> node dist/index.js
+# legacy fallback: SYNAPSEDX_TOKEN=<org-admin-Bearer-JWT>
 ```
 
 Environment:
@@ -31,14 +31,14 @@ Environment:
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `SYNAPSEDX_BASE_URL` | `https://synapsedx.sbs` | Must be HTTPS. Local URLs need `ALLOW_LOCAL_DEPENDENCIES=true` (tests only). |
-| `SYNAPSEDX_TOKEN` | — | Verified org-admin Bearer JWT (preferred). |
-| `SYNAPSEDX_API_KEY` | — | Alternative credential. One of the two is required. |
+| `SYNAPSEDX_API_KEY` | — | Workspace-admin API key from Settings → API keys (preferred). |
+| `SYNAPSEDX_TOKEN` | — | Legacy verified org-admin Bearer JWT fallback. |
 | `SYNAPSEDX_TIMEOUT_MS` | `20000` | Per-request timeout, 1000–120000. |
 
 ## opencode
 
 `opencode.example.json` (copy to `opencode.json`, replace the binary path and
-paste a token — never commit the real file):
+paste a workspace-admin API key — never commit the real file):
 
 ```json
 {
@@ -48,7 +48,7 @@ paste a token — never commit the real file):
       "command": ["node", "/absolute/path/to/sdks/mcp-builder/dist/index.js"],
       "environment": {
         "SYNAPSEDX_BASE_URL": "https://synapsedx.sbs",
-        "SYNAPSEDX_TOKEN": "__PASTE_ORG_ADMIN_TOKEN__"
+        "SYNAPSEDX_API_KEY": "__PASTE_WORKSPACE_ADMIN_API_KEY__"
       },
       "enabled": true
     }
@@ -57,7 +57,7 @@ paste a token — never commit the real file):
 ```
 
 Claude Code / Cursor accept the same shape as an MCP stdio server
-(`synapsedx-mcp-builder -- SYNAPSEDX_TOKEN=…`).
+(`synapsedx-mcp-builder -- SYNAPSEDX_API_KEY=…`).
 
 ## Tools (32)
 

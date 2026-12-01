@@ -62,6 +62,9 @@ export class DxClient {
       response = await fetch(`${this.config.baseUrl}${path}`, {
         ...init,
         headers,
+        redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
         signal: controller.signal,
       });
     } catch (error) {

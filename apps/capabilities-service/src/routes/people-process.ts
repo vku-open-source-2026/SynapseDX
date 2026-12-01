@@ -5,7 +5,9 @@
  * definitions (#37), projects/portfolio with HITL stage gates (#38).
  */
 import { Express } from "express";
-import { isAdmin, isTenantAdmin } from "../auth";
+import type { SynapseOneClient } from "@synapseone/sdk";
+import { SynapseOneError } from "@synapseone/sdk";
+import { CallerPrincipal, isAdmin, isTenantAdmin } from "../auth";
 import { isConfiguredApprover } from "./approvals";
 import { ServiceConfig } from "../config";
 import { apiError } from "../errors";
@@ -14,12 +16,15 @@ import { handler } from "../http";
 import { parsePagination } from "../pagination";
 import {
   COLLECTIONS,
+  CapabilityRecord,
   correlationIdOf,
   getDocumentOrNull,
   queryDocuments,
   recordAudit,
 } from "../platform";
 import { authenticatedReadContext, writeContext } from "./shared";
+import { workspaceAccess } from "../workspace-access";
+import { workspaceTenant } from "../workspace-plugins";
 import {
   createScoped,
   dateValue,
@@ -32,6 +37,7 @@ import {
   requiredString,
   stringArray,
   updateScoped,
+  type ScopedRecord,
 } from "./module-helpers";
 
 interface PersonRecord {
@@ -165,6 +171,14 @@ interface ProjectRecord {
     approvalId?: string;
   }>;
 }
+interface TaskHistoryEntry {
+  at: string;
+  by: string;
+  action: "create" | "status" | "assignee" | "update";
+  from?: string;
+  to?: string;
+  note?: string;
+}
 interface ProjectTaskRecord {
   id: string;
   tenant: string;
@@ -174,10 +188,17 @@ interface ProjectTaskRecord {
   projectId: string;
   title: string;
   assignee?: string;
+  incidentId?: string;
+  assetId?: string;
+  assetName?: string;
+  location?: string;
+  latitude?: number;
+  longitude?: number;
   startDate?: string;
   endDate?: string;
   estimateHours?: number;
   status: "todo" | "doing" | "done";
+  history?: TaskHistoryEntry[];
 }
 interface DependencyRecord {
   id: string;
@@ -209,6 +230,155 @@ interface ApprovalLike {
   }>;
   createdAt: string;
   updatedAt: string;
+}
+
+async function incidentTaskContext(
+  client: SynapseOneClient,
+  incidentId: string | undefined,
+  principal: CallerPrincipal,
+): Promise<Pick<ProjectTaskRecord, "incidentId" | "assetId" | "assetName" | "location" | "latitude" | "longitude"> | undefined> {
+  if (!incidentId) return undefined;
+  const datasetId =
+    principal.workspaceApp === "sos" || principal.tenantKey.endsWith(":common:sos")
+      ? "sos-incidents"
+      : "city-incidents";
+  const dataset = await getDocumentOrNull<{ tenant?: string }>(
+    client,
+    COLLECTIONS.datasets,
+    datasetId,
+  );
+  const baseTenant =
+    principal.org || principal.sourceTenantKey || principal.tenantKey.split(":")[0];
+  if (!dataset || (dataset.data.tenant && dataset.data.tenant !== baseTenant)) {
+    throw apiError(404, "record_not_found", "incident not found");
+  }
+  const result = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+    where: { datasetId, id: incidentId },
+    limit: 2,
+  });
+  const incident = result.items[0]?.data;
+  if (!incident) throw apiError(404, "record_not_found", "incident not found");
+  const data = incident.data || {};
+  const location = data.location && typeof data.location === "object"
+    ? data.location as Record<string, unknown>
+    : undefined;
+  const address = String(location?.address || data.address || location?.description || "").trim();
+  const coordinates = location?.coordinates && typeof location.coordinates === "object"
+    ? location.coordinates as Record<string, unknown>
+    : undefined;
+  const geometry = location?.geometry && typeof location.geometry === "object"
+    ? location.geometry as Record<string, unknown>
+    : undefined;
+  const point = Array.isArray(geometry?.coordinates) ? geometry.coordinates : [];
+  return {
+    incidentId,
+    assetId: optionalString(data.asset_id, "asset_id", 128),
+    assetName: optionalString(data.asset_name, "asset_name", 200),
+    location: address || undefined,
+    latitude: finiteCoordinate(coordinates?.latitude ?? data.latitude ?? point[1], -90, 90),
+    longitude: finiteCoordinate(coordinates?.longitude ?? data.longitude ?? point[0], -180, 180),
+  };
+}
+
+const ASSIGNABLE_ROLES = new Set(["operator", "technician"]);
+
+function normalized(value: unknown): string {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function finiteCoordinate(value: unknown, min: number, max: number): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < min || number > max) return undefined;
+  return number;
+}
+
+function estimateHoursValue(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 1000) {
+    throw apiError(400, "invalid_request", "estimateHours must be a finite number between 0 and 1000");
+  }
+  return number;
+}
+
+async function cityUserRows(client: SynapseOneClient): Promise<Array<Record<string, unknown>>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < 5000; offset += 500) {
+    const page = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+      where: { datasetId: "city-users" },
+      limit: 500,
+      offset,
+    });
+    rows.push(...page.items.map((item) => (item.data.data ?? {}) as Record<string, unknown>));
+    if (page.items.length < 500 || offset + 500 >= page.total) break;
+  }
+  return rows;
+}
+
+function assigneeAliases(row: Record<string, unknown>): string[] {
+  return [row.username, row.email, row.id, row.full_name, row.name, row.subject]
+    .map(normalized)
+    .filter(Boolean);
+}
+
+function isAssignableRoleValue(value: unknown): boolean {
+  return ASSIGNABLE_ROLES.has(normalized(value));
+}
+
+/**
+ * Task assignees must resolve to an active operator/technician in the caller's
+ * product directory. Legacy values already stored on a task remain readable and
+ * can be cleared, but new assignments cannot bypass the directory.
+ */
+async function assertAssignable(
+  client: SynapseOneClient,
+  principal: CallerPrincipal,
+  assignee: string | undefined,
+): Promise<void> {
+  const raw = normalized(assignee);
+  if (!raw) return;
+  const city = await cityUserRows(client);
+  const cityMatch = city.find((row) => {
+    if (!assigneeAliases(row).includes(raw)) return false;
+    if (!isAssignableRoleValue(row.role || row.workspaceRole || row.title)) return false;
+    return normalized(row.status || "active") === "active";
+  });
+  if (cityMatch) return;
+  const people = await listScoped<PersonRecord>(client, COLLECTIONS.people, principal, {
+    limit: 1000,
+  });
+  const personMatch = people.items.find((person) => {
+    const aliases = [person.subject, person.email, person.name, person.id].map(normalized);
+    return aliases.includes(raw) && isAssignableRoleValue(person.title);
+  });
+  if (personMatch) return;
+  throw apiError(
+    400,
+    "invalid_request",
+    `assignee "${assignee}" is not an active operator or technician`,
+  );
+}
+
+async function collectScopedTasks(
+  client: SynapseOneClient,
+  principal: CallerPrincipal,
+  where: Record<string, unknown> = {},
+  cap = 10_000,
+): Promise<{ items: Array<ProjectTaskRecord & ScopedRecord>; total: number; truncated: boolean }> {
+  const items: Array<ProjectTaskRecord & ScopedRecord> = [];
+  let total = 0;
+  for (let offset = 0; offset < cap; offset += 1000) {
+    const page = await listScoped<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, principal, {
+      where,
+      limit: 1000,
+      offset,
+    });
+    total = page.total;
+    items.push(...page.items);
+    if (page.items.length < 1000 || offset + page.items.length >= page.total) break;
+  }
+  return { items, total, truncated: total > items.length };
 }
 
 function validatePeriod(period: string): string {
@@ -275,13 +445,30 @@ export function registerPeopleProcessRoutes(
         principal,
         { limit: 1000 },
       );
-      const visible = isTenantAdmin(principal)
-        ? items
-        : items.filter(
-            (person) =>
-              person.subject === principal.subject ||
-              person.manager === principal.subject,
-          );
+      if (isTenantAdmin(principal)) {
+        res.json({ items, total: items.length });
+        return;
+      }
+      // App managers/admins coordinate the whole team: they see the full
+      // directory even without Tier-1 organization administration. Other
+      // members only see their own entry and people they manage.
+      try {
+        const grants = await workspaceAccess(client, workspaceTenant(principal), principal);
+        const elevated = [...(grants.city || []), ...(grants.sos || [])].some((role) =>
+          ["admin", "manager", "operator"].includes(role),
+        );
+        if (elevated) {
+          res.json({ items, total: items.length });
+          return;
+        }
+      } catch {
+        /* fall through to the scoped view */
+      }
+      const visible = items.filter(
+        (person) =>
+          person.subject === principal.subject ||
+          person.manager === principal.subject,
+      );
       res.json({ items: visible, total: visible.length });
     }),
   );
@@ -1288,21 +1475,94 @@ export function registerPeopleProcessRoutes(
         typeof req.query.projectId === "string"
           ? req.query.projectId
           : undefined;
-      res.json(
-        await listScoped<ProjectTaskRecord>(
-          client,
-          COLLECTIONS.projectTasks,
-          principal,
-          {
-            limit,
-            offset,
-            where: {
-              tenant: principal.tenantKey,
-              ...(projectId ? { projectId } : {}),
+      const status = typeof req.query.status === "string" ? req.query.status : "";
+      const assigneeRaw = typeof req.query.assignee === "string" ? req.query.assignee.trim() : "";
+      const searchRaw =
+        typeof req.query.search === "string"
+          ? req.query.search
+          : typeof req.query.q === "string"
+            ? req.query.q
+            : "";
+      const search = searchRaw.trim().toLowerCase();
+      const mineRaw =
+        typeof req.query.mine === "string"
+          ? req.query.mine.toLowerCase()
+          : typeof req.query.my === "string"
+            ? req.query.my.toLowerCase()
+            : "";
+      const mineOnly = ["1", "true", "mine", "me"].includes(mineRaw);
+      const hasFilter = Boolean(status || assigneeRaw || search || mineOnly);
+      if (!hasFilter) {
+        res.json(
+          await listScoped<ProjectTaskRecord>(
+            client,
+            COLLECTIONS.projectTasks,
+            principal,
+            {
+              limit,
+              offset,
+              where: {
+                ...(projectId ? { projectId } : {}),
+              },
             },
-          },
-        ),
+          ),
+        );
+        return;
+      }
+      const identities = new Set(
+        [principal.subject, principal.userId, principal.email, principal.username]
+          .filter((value): value is string => typeof value === "string" && Boolean(value))
+          .map(normalized),
       );
+      const collected = await collectScopedTasks(
+        client,
+        principal,
+        projectId ? { projectId } : {},
+      );
+      const filtered = collected.items.filter((task) => {
+        if (status && task.status !== status) return false;
+        if (assigneeRaw) {
+          if (normalized(assigneeRaw) === "unassigned") {
+            if (normalized(task.assignee)) return false;
+          } else if (normalized(task.assignee) !== normalized(assigneeRaw)) {
+            return false;
+          }
+        }
+        if (mineOnly) {
+          const owned =
+            identities.has(normalized(task.assignee)) ||
+            identities.has(normalized(task.createdBy));
+          if (!owned) return false;
+        }
+        if (search) {
+          const haystack =
+            `${task.title || ""} ${task.assignee || ""} ${task.projectId || ""} ${task.assetName || ""} ${task.location || ""}`.toLowerCase();
+          if (!haystack.includes(search)) return false;
+        }
+        return true;
+      });
+      res.json({
+        items: filtered.slice(offset, offset + limit),
+        total: filtered.length,
+        limit,
+        offset,
+        ...(collected.truncated ? { truncated: true } : {}),
+      });
+    }),
+  );
+
+  app.get(
+    "/v1/capabilities/project-tasks/:id",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      const { record: task } = await getScoped<ProjectTaskRecord>(
+        client,
+        COLLECTIONS.projectTasks,
+        String(req.params.id),
+        principal,
+        "task_not_found",
+      );
+      res.json({ task });
     }),
   );
 
@@ -1331,6 +1591,29 @@ export function registerPeopleProcessRoutes(
           "task startDate must be before endDate",
         );
       }
+      const nextAssignee = optionalString(b.assignee, "assignee", 128);
+      await assertAssignable(client, principal, nextAssignee);
+      const status = b.status === undefined ? "todo" : String(b.status);
+      if (!["todo", "doing", "done"].includes(status)) {
+        throw apiError(400, "invalid_request", "status must be todo, doing or done");
+      }
+      const estimateHours = estimateHoursValue(b.estimateHours);
+      const hasLatitude = b.latitude !== undefined && b.latitude !== "";
+      const hasLongitude = b.longitude !== undefined && b.longitude !== "";
+      if (hasLatitude !== hasLongitude) {
+        throw apiError(400, "invalid_request", "latitude and longitude must be supplied together");
+      }
+      const explicitLatitude = hasLatitude ? finiteCoordinate(b.latitude, -90, 90) : undefined;
+      const explicitLongitude = hasLongitude ? finiteCoordinate(b.longitude, -180, 180) : undefined;
+      if ((hasLatitude && explicitLatitude === undefined) || (hasLongitude && explicitLongitude === undefined)) {
+        throw apiError(400, "invalid_request", "latitude or longitude is out of range");
+      }
+      const now = nowIso();
+      const incidentContext = await incidentTaskContext(
+        client,
+        optionalString(b.incident_id, "incident_id", 128),
+        principal,
+      );
       const task = (await createScoped(
         client,
         COLLECTIONS.projectTasks,
@@ -1338,16 +1621,35 @@ export function registerPeopleProcessRoutes(
         {
           projectId: project.id,
           title: requiredString(b.title, "title", 1, 240),
-          assignee: optionalString(b.assignee, "assignee", 128),
+          ...(nextAssignee ? { assignee: nextAssignee } : {}),
+          incidentId: incidentContext?.incidentId,
+          assetId: optionalString(b.asset_id, "asset_id", 128) || incidentContext?.assetId,
+          assetName: optionalString(b.asset_name, "asset_name", 200) || incidentContext?.assetName,
+          location: optionalString(b.location, "location", 500) || incidentContext?.location,
+          latitude: explicitLatitude ?? incidentContext?.latitude,
+          longitude: explicitLongitude ?? incidentContext?.longitude,
           startDate,
           endDate,
-          estimateHours:
-            b.estimateHours === undefined ? undefined : Number(b.estimateHours),
-          status: ["todo", "doing", "done"].includes(String(b.status))
-            ? String(b.status)
-            : "todo",
+          estimateHours,
+          status,
+          history: [
+            {
+              at: now,
+              by: principal.subject,
+              action: "create",
+              to: status,
+              ...(nextAssignee ? { note: `assignee=${nextAssignee}` } : {}),
+            },
+          ],
         } as any,
       )) as unknown as ProjectTaskRecord;
+      await recordAudit(client, config, {
+        actor: principal.subject,
+        tenant: principal.tenantKey,
+        action: "project.task.create",
+        correlationId: correlationIdOf(req),
+        details: { projectId: project.id, taskId: task.id, assignee: task.assignee, status: task.status, incidentId: task.incidentId, assetId: task.assetId, location: task.location },
+      });
       res.status(201).json({ task });
     }),
   );
@@ -1356,7 +1658,7 @@ export function registerPeopleProcessRoutes(
     "/v1/capabilities/project-tasks/:id",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { record: task } = await getScoped<ProjectTaskRecord>(
+      const { record: task, version } = await getScoped<ProjectTaskRecord>(
         client,
         COLLECTIONS.projectTasks,
         String(req.params.id),
@@ -1364,28 +1666,264 @@ export function registerPeopleProcessRoutes(
         "task_not_found",
       );
       const b = (req.body || {}) as Record<string, unknown>;
-      const updated = await updateScoped(
+      let nextAssignee: string | undefined;
+      if (b.assignee !== undefined) {
+        nextAssignee = b.assignee === null || b.assignee === ""
+          ? ""
+          : optionalString(b.assignee, "assignee", 128);
+        if (nextAssignee && normalized(nextAssignee) !== normalized(task.assignee)) {
+          await assertAssignable(client, principal, nextAssignee);
+        }
+      }
+      let nextStatus: ProjectTaskRecord["status"] | undefined;
+      if (b.status !== undefined) {
+        const value = String(b.status);
+        if (!["todo", "doing", "done"].includes(value)) {
+          throw apiError(400, "invalid_request", "status must be todo, doing or done");
+        }
+        nextStatus = value as ProjectTaskRecord["status"];
+      }
+      const nextStartDate =
+        b.startDate !== undefined ? dateValue(b.startDate, "startDate") : task.startDate;
+      const nextEndDate =
+        b.endDate !== undefined ? dateValue(b.endDate, "endDate") : task.endDate;
+      if (
+        nextStartDate &&
+        nextEndDate &&
+        new Date(nextStartDate).getTime() > new Date(nextEndDate).getTime()
+      ) {
+        throw apiError(400, "invalid_request", "task startDate must be before endDate");
+      }
+      const nextEstimate =
+        b.estimateHours !== undefined ? estimateHoursValue(b.estimateHours) : undefined;
+      const hasLatitude = b.latitude !== undefined;
+      const hasLongitude = b.longitude !== undefined;
+      if (hasLatitude !== hasLongitude) {
+        throw apiError(400, "invalid_request", "latitude and longitude must be supplied together");
+      }
+      const explicitLatitude = hasLatitude
+        ? b.latitude === "" ? undefined : finiteCoordinate(b.latitude, -90, 90)
+        : undefined;
+      const explicitLongitude = hasLongitude
+        ? b.longitude === "" ? undefined : finiteCoordinate(b.longitude, -180, 180)
+        : undefined;
+      if ((hasLatitude && b.latitude !== "" && explicitLatitude === undefined) ||
+          (hasLongitude && b.longitude !== "" && explicitLongitude === undefined)) {
+        throw apiError(400, "invalid_request", "latitude or longitude is out of range");
+      }
+      const nextIncidentId = b.incident_id === undefined
+        ? undefined
+        : b.incident_id === null || b.incident_id === ""
+          ? undefined
+          : optionalString(b.incident_id, "incident_id", 128);
+      const incidentChanged =
+        b.incident_id !== undefined &&
+        normalized(nextIncidentId) !== normalized(task.incidentId);
+      const incidentContext = incidentChanged
+        ? await incidentTaskContext(client, nextIncidentId, principal)
+        : undefined;
+      const patch: Record<string, unknown> = {
+        ...(b.title !== undefined
+          ? { title: requiredString(b.title, "title", 1, 240) }
+          : {}),
+        ...(nextAssignee !== undefined ? { assignee: nextAssignee } : {}),
+        ...(b.startDate !== undefined ? { startDate: nextStartDate } : {}),
+        ...(b.endDate !== undefined ? { endDate: nextEndDate } : {}),
+        ...(nextEstimate !== undefined ? { estimateHours: nextEstimate } : {}),
+        ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+        ...(incidentChanged
+          ? {
+              incidentId: incidentContext?.incidentId,
+              assetId: incidentContext?.assetId,
+              assetName: incidentContext?.assetName,
+              location: incidentContext?.location,
+              latitude: incidentContext?.latitude,
+              longitude: incidentContext?.longitude,
+            }
+          : {}),
+        ...(b.asset_id !== undefined
+          ? { assetId: b.asset_id === "" ? undefined : optionalString(b.asset_id, "asset_id", 128) }
+          : {}),
+        ...(b.asset_name !== undefined
+          ? { assetName: b.asset_name === "" ? undefined : optionalString(b.asset_name, "asset_name", 200) }
+          : {}),
+        ...(b.location !== undefined
+          ? { location: b.location === "" ? undefined : optionalString(b.location, "location", 500) }
+          : {}),
+        ...(hasLatitude
+          ? { latitude: explicitLatitude ?? (incidentChanged ? incidentContext?.latitude : undefined) }
+          : incidentChanged ? { latitude: incidentContext?.latitude } : {}),
+        ...(hasLongitude
+          ? { longitude: explicitLongitude ?? (incidentChanged ? incidentContext?.longitude : undefined) }
+          : incidentChanged ? { longitude: incidentContext?.longitude } : {}),
+      };
+      const historyEntries: TaskHistoryEntry[] = [...(task.history || [])];
+      const now = nowIso();
+      const addHistory = (field: string, from: unknown, to: unknown) => {
+        if (String(from ?? "") === String(to ?? "")) return;
+        historyEntries.push({
+          at: now,
+          by: principal.subject,
+          action: "update",
+          from: from === undefined || from === null || from === "" ? "—" : String(from),
+          to: to === undefined || to === null || to === "" ? "—" : String(to),
+          note: field,
+        });
+      };
+      if (nextAssignee !== undefined && normalized(nextAssignee) !== normalized(task.assignee)) {
+        historyEntries.push({
+          at: now,
+          by: principal.subject,
+          action: "assignee",
+          from: task.assignee || "Unassigned",
+          to: nextAssignee || "Unassigned",
+        });
+      }
+      if (nextStatus !== undefined && nextStatus !== task.status) {
+        historyEntries.push({
+          at: now,
+          by: principal.subject,
+          action: "status",
+          from: task.status,
+          to: nextStatus,
+        });
+      }
+      for (const [field, value] of Object.entries(patch)) {
+        if (field === "assignee" || field === "status") continue;
+        addHistory(field, (task as any)[field], value);
+      }
+      const nextTask = {
+        ...task,
+        ...patch,
+        updatedAt: now,
+        ...(historyEntries.length !== (task.history || []).length
+          ? { history: historyEntries.slice(-100) }
+          : {}),
+      };
+      let saved: any;
+      try {
+        saved = await client.base.updateDocument(COLLECTIONS.projectTasks, task.id, {
+          data: nextTask as unknown as Record<string, unknown>,
+          ifVersion: version,
+        });
+      } catch (error) {
+        if (error instanceof SynapseOneError && error.status === 409) {
+          throw apiError(409, "version_conflict", "the task was modified by another request");
+        }
+        throw error;
+      }
+      if (historyEntries.length !== (task.history || []).length) {
+        await recordAudit(client, config, {
+          actor: principal.subject,
+          tenant: principal.tenantKey,
+          action: "project.task.update",
+          correlationId: correlationIdOf(req),
+          details: {
+            taskId: task.id,
+            projectId: task.projectId,
+            fields: Object.keys(patch),
+            fromAssignee: task.assignee,
+            toAssignee: nextAssignee !== undefined ? nextAssignee : task.assignee,
+            fromStatus: task.status,
+            toStatus: nextStatus !== undefined ? nextStatus : task.status,
+          },
+        });
+      }
+      res.json({ task: saved.data });
+    }),
+  );
+
+  // AI-assisted operator suggestion: deterministic workload heuristic.
+  app.post(
+    "/v1/capabilities/tasks/suggest-operator",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      const b = (req.body || {}) as Record<string, unknown>;
+      const projectId =
+        typeof b.projectId === "string" && b.projectId.trim()
+          ? b.projectId.trim()
+          : undefined;
+      const title = typeof b.title === "string" ? b.title.trim().slice(0, 240) : "";
+      const estimateHours = estimateHoursValue(b.estimateHours);
+      const { items: tasks } = await collectScopedTasks(
         client,
-        COLLECTIONS.projectTasks,
-        task.id,
         principal,
-        {
-          ...(b.title !== undefined
-            ? { title: requiredString(b.title, "title", 1, 240) }
-            : {}),
-          ...(b.assignee !== undefined
-            ? { assignee: optionalString(b.assignee, "assignee", 128) }
-            : {}),
-          ...(b.status !== undefined &&
-          ["todo", "doing", "done"].includes(String(b.status))
-            ? { status: String(b.status) }
-            : {}),
-          ...(b.estimateHours !== undefined
-            ? { estimateHours: Number(b.estimateHours) }
-            : {}),
-        } as any,
+        projectId ? { projectId } : {},
       );
-      res.json({ task: updated });
+      const city = await cityUserRows(client);
+      const people = await listScoped<PersonRecord>(client, COLLECTIONS.people, principal, {
+        limit: 1000,
+      });
+      type Candidate = { label: string; aliases: string[] };
+      const candidates = new Map<string, Candidate>();
+      for (const row of city) {
+        if (!isAssignableRoleValue(row.role || row.workspaceRole || row.title)) continue;
+        if (normalized(row.status || "active") !== "active") continue;
+        const key = normalized(row.username || row.email || row.id);
+        if (!key) continue;
+        candidates.set(key, {
+          label: String(row.full_name || row.name || row.username || key),
+          aliases: assigneeAliases(row),
+        });
+      }
+      for (const person of people.items) {
+        if (!isAssignableRoleValue(person.title)) continue;
+        const key = normalized(person.email || person.name || person.subject);
+        if (!key) continue;
+        if (!candidates.has(key)) {
+          candidates.set(key, {
+            label: person.name || person.email || person.subject,
+            aliases: [person.subject, person.email, person.name, person.id]
+              .map(normalized)
+              .filter(Boolean),
+          });
+        }
+      }
+      const load = new Map<string, { active: number; todo: number; doing: number; hours: number; overdue: number }>();
+      const ensure = (key: string) => {
+        if (!load.has(key)) load.set(key, { active: 0, todo: 0, doing: 0, hours: 0, overdue: 0 });
+        return load.get(key)!;
+      };
+      const now = Date.now();
+      for (const task of tasks) {
+        const raw = normalized(task.assignee);
+        if (!raw) continue;
+        let key = raw;
+        for (const [candidateKey, candidate] of candidates) {
+          if (candidate.aliases.includes(raw)) {
+            key = candidateKey;
+            break;
+          }
+        }
+        const entry = ensure(key);
+        if (task.status === "todo") { entry.active += 1; entry.todo += 1; }
+        if (task.status === "doing") { entry.active += 1; entry.doing += 1; }
+        if (task.status !== "done") {
+          entry.hours += Number(task.estimateHours || 0);
+          if (task.endDate && Number.isFinite(Date.parse(task.endDate)) && Date.parse(task.endDate) < now) entry.overdue += 1;
+        }
+      }
+      if (!candidates.size) candidates.set("unassigned", { label: "Unassigned", aliases: [] });
+      const requested = normalized(b.assignee);
+      const scored = [...candidates.entries()].map(([key, info]) => {
+        const stats = load.get(key) || { active: 0, todo: 0, doing: 0, hours: 0, overdue: 0 };
+        const projectedHours = stats.hours + (estimateHours || 0);
+        const score = stats.active * 10 + projectedHours * 0.5 + stats.overdue * 5 + (key === "unassigned" ? 50 : 0);
+        const reason =
+          stats.active === 0
+            ? "đang rảnh, chưa có việc active"
+            : `đang có ${stats.active} việc active (${stats.todo} todo / ${stats.doing} doing), ~${stats.hours}h ước tính${stats.overdue ? `, ${stats.overdue} quá hạn` : ""}`;
+        return { assignee: key, label: info.label, score, ...stats, projectedHours, reason };
+      });
+      scored.sort((a, b2) => a.score - b2.score || a.assignee.localeCompare(b2.assignee));
+      const top = scored.filter((item) => item.assignee !== "unassigned" || !requested).slice(0, 5);
+      res.json({
+        suggestions: top,
+        totalCandidates: scored.length,
+        context: { title, projectId, estimateHours },
+        model: "workload-heuristic-v2",
+        note: "AI hỗ trợ: ưu tiên operator/technician ít việc active, ít giờ ước tính (gồm task mới) và không quá hạn. Manager/admin quyết định cuối.",
+      });
     }),
   );
 
@@ -1730,6 +2268,306 @@ export function registerPeopleProcessRoutes(
         week: week || "all",
         items,
         overAllocated: items.filter((i) => i.overAllocated).length,
+      });
+    }),
+  );
+
+  // ============ Common workspace overview + demo seed ============
+  // Single-call dashboard for the Common workspace: task completion and an
+  // automation breakdown across processes, approvals and OCR.
+  app.get(
+    "/v1/capabilities/workspace-overview",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      const tenant = principal.tenantKey;
+      const pct = (done: number, total: number) =>
+        total > 0 ? Math.round((done / total) * 1000) / 10 : 0;
+      const tasks = await collectScopedTasks(client, principal);
+      const taskRows = tasks.items;
+      const doneTasks = taskRows.filter((task) => task.status === "done").length;
+      const identities = new Set(
+        [principal.subject, principal.userId, principal.email, principal.username]
+          .filter((value): value is string => typeof value === "string" && Boolean(value))
+          .map(normalized),
+      );
+      const mineTasks = taskRows.filter(
+        (task) =>
+          identities.has((task.assignee || "").toLowerCase()) ||
+          identities.has(String(task.createdBy || "").toLowerCase()),
+      ).length;
+      const projects = await queryDocuments<ProjectRecord>(
+        client,
+        COLLECTIONS.projects,
+        { where: { tenant }, limit: 1000 },
+      );
+      const instances = await queryDocuments<ProcessInstanceRecord>(
+        client,
+        COLLECTIONS.processInstances,
+        { where: { tenant }, limit: 1000 },
+      );
+      const instanceRows = instances.items.map((item) => item.data);
+      const completedInstances = instanceRows.filter(
+        (item) => item.status === "completed",
+      ).length;
+      const approvals = await queryDocuments<{
+        status: string;
+        requester: string;
+      }>(client, COLLECTIONS.approvals, {
+        where: { tenant },
+        limit: 1000,
+      });
+      const approvalRows = approvals.items.map((item) => item.data);
+      const decidedApprovals = approvalRows.filter((item) =>
+        ["approved", "rejected", "cancelled"].includes(item.status),
+      ).length;
+      const ocr = await queryDocuments<{
+        status: string;
+        fields?: Array<{ status: string }>;
+      }>(client, COLLECTIONS.ocrJobs, { where: { tenant }, limit: 500 });
+      const ocrRows = ocr.items.map((item) => item.data);
+      const ocrAutoFields = ocrRows.flatMap((job) => job.fields || []).filter(
+        (field) => field.status === "auto" || field.status === "approved",
+      ).length;
+      const ocrFields = ocrRows.flatMap((job) => job.fields || []).length;
+      const inbox = await queryDocuments<{ status: string }>(
+        client,
+        COLLECTIONS.inbox,
+        { where: { tenant, recipient: principal.subject }, limit: 500 },
+      ).catch(() => ({ items: [] as Array<{ data: { status: string } }> }));
+      const inboxRows = (inbox as any).items.map((item: any) => item.data);
+      const taskCompletion = pct(doneTasks, taskRows.length);
+      const processCompletion = pct(completedInstances, instanceRows.length);
+      const approvalThroughput = pct(decidedApprovals, approvalRows.length);
+      const ocrAuto = pct(ocrAutoFields, ocrFields);
+      const automationNumerator =
+        doneTasks + completedInstances + decidedApprovals + ocrAutoFields;
+      const automationDenominator =
+        taskRows.length + instanceRows.length + approvalRows.length + ocrFields;
+      res.setHeader("cache-control", "no-store");
+      res.json({
+        product: (principal as any).workspaceApp || null,
+        tenant,
+        tasks: {
+          total: taskRows.length,
+          todo: taskRows.filter((task) => task.status === "todo").length,
+          doing: taskRows.filter((task) => task.status === "doing").length,
+          done: doneTasks,
+          mine: mineTasks,
+          completionPct: taskCompletion,
+        },
+        projects: { total: projects.total },
+        processes: {
+          instances: instanceRows.length,
+          running: instanceRows.filter((item) => item.status === "running")
+            .length,
+          completed: completedInstances,
+          completionPct: processCompletion,
+        },
+        approvals: {
+          total: approvalRows.length,
+          pending: approvalRows.filter((item) => item.status === "pending")
+            .length,
+          decided: decidedApprovals,
+          throughputPct: approvalThroughput,
+        },
+        ocr: {
+          jobs: ocrRows.length,
+          fields: ocrFields,
+          autoFields: ocrAutoFields,
+          autoPct: ocrAuto,
+        },
+        inbox: {
+          total: inboxRows.length,
+          unread: inboxRows.filter((item: any) => item.status === "unread")
+            .length,
+        },
+        automation: {
+          taskCompletionPct: taskCompletion,
+          processCompletionPct: processCompletion,
+          approvalThroughputPct: approvalThroughput,
+          ocrAutoPct: ocrAuto,
+          overallPct: pct(automationNumerator, automationDenominator),
+        },
+      });
+    }),
+  );
+
+  // Idempotent demo seed for the Common workspace (city/sos app tenant).
+  // Creates projects, tasks, wiki spaces/pages, a form, a process and approvals
+  // when the tenant is empty; use { force: true } to top up again.
+  app.post(
+    "/v1/capabilities/workspace-overview/seed",
+    handler(async (req, res) => {
+      const { principal, client } = await writeContext(req, config);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const force = body.force === true;
+      const existing = await queryDocuments<ProjectTaskRecord>(
+        client,
+        COLLECTIONS.projectTasks,
+        { where: { tenant: principal.tenantKey }, limit: 5 },
+      );
+      if (existing.total > 0) {
+        // Seeding is intentionally idempotent. `force` used to append a second
+        // complete set of projects/tasks/pages; refusing the duplicate is safer
+        // than silently polluting a shared workspace.
+        res.json({
+          ok: true,
+          seeded: false,
+          reason: force ? "tenant already has seed tasks; duplicate seed refused" : "tenant already has tasks",
+        });
+        return;
+      }
+      const me = principal.subject;
+      const today = new Date().toISOString().slice(0, 10);
+      const in30 = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+      const in60 = new Date(Date.now() + 60 * 86400_000).toISOString().slice(0, 10);
+      const projectSeeds = [
+        {
+          name: "Bảo trì đường bộ Q4",
+          program: "Hạ tầng đô thị",
+          startDate: today,
+          endDate: in60,
+          budget: 850_000_000,
+        },
+        {
+          name: "Nâng cấp thoát nước khu trung tâm",
+          program: "Chống ngập",
+          startDate: today,
+          endDate: in30,
+          budget: 1_200_000_000,
+        },
+        {
+          name: "Triển khai đèn đường thông minh",
+          program: "Chiếu sáng",
+          startDate: today,
+          endDate: in60,
+          budget: 640_000_000,
+        },
+      ];
+      const projects: ProjectRecord[] = [];
+      for (const seed of projectSeeds) {
+        projects.push(
+          (await createScoped(client, COLLECTIONS.projects, principal, {
+            ...seed,
+            stage: 1,
+            gates: [],
+          } as any)) as unknown as ProjectRecord,
+        );
+      }
+      const taskSeeds: Array<{
+        project: number;
+        title: string;
+        status: "todo" | "doing" | "done";
+        assignee?: string;
+        estimateHours?: number;
+        startDate?: string;
+        endDate?: string;
+      }> = [
+        { project: 0, title: "Khảo sát mặt đường Nguyễn Văn Linh", status: "done", assignee: "technician1", estimateHours: 8, startDate: today, endDate: today },
+        { project: 0, title: "Vá ổ gà tuyến Hải Châu – Thanh Khê", status: "doing", assignee: "technician2", estimateHours: 12, startDate: today, endDate: in30 },
+        { project: 0, title: "Sơn lại vạch kẻ đường ngã tư chính", status: "todo", assignee: "technician3", estimateHours: 6, startDate: today, endDate: in30 },
+        { project: 0, title: "Kiểm tra hệ thống biển báo", status: "todo", assignee: "technician4", estimateHours: 4, startDate: today, endDate: in30 },
+        { project: 0, title: "Nghiệm thu đoạn đường mẫu", status: "done", assignee: "technician5", estimateHours: 3, startDate: today, endDate: today },
+        { project: 1, title: "Nạo vét cống tuyến Bạch Đằng", status: "doing", assignee: "technician6", estimateHours: 16, startDate: today, endDate: in30 },
+        { project: 1, title: "Lắp đặt máy bơm chống ngập", status: "todo", assignee: "technician1", estimateHours: 20, startDate: today, endDate: in60 },
+        { project: 1, title: "Kiểm tra trạm bơm dự phòng", status: "todo", assignee: "technician2", estimateHours: 5, startDate: today, endDate: in30 },
+        { project: 1, title: "Báo cáo hiện trạng ngập sau mưa", status: "done", assignee: "technician3", estimateHours: 2, startDate: today, endDate: today },
+        { project: 2, title: "Khảo sát vị trí trụ đèn mới", status: "doing", assignee: "technician4", estimateHours: 10, startDate: today, endDate: in30 },
+        { project: 2, title: "Lắp đèn LED tiết kiệm điện", status: "todo", assignee: "technician5", estimateHours: 14, startDate: today, endDate: in60 },
+        { project: 2, title: "Kết nối cảm biến ánh sáng", status: "todo", assignee: "technician6", estimateHours: 8, startDate: today, endDate: in60 },
+        { project: 2, title: "Chạy thử tự động bật/tắt theo giờ", status: "done", assignee: "technician1", estimateHours: 6, startDate: today, endDate: today },
+      ];
+      let createdTasks = 0;
+      for (const seed of taskSeeds) {
+        await createScoped(client, COLLECTIONS.projectTasks, principal, {
+          projectId: projects[seed.project].id,
+          title: seed.title,
+          status: seed.status,
+          ...(seed.assignee ? { assignee: seed.assignee } : {}),
+          ...(seed.estimateHours ? { estimateHours: seed.estimateHours } : {}),
+          ...(seed.startDate ? { startDate: seed.startDate } : {}),
+          ...(seed.endDate ? { endDate: seed.endDate } : {}),
+          history: [
+            { at: nowIso(), by: principal.subject, action: "create", to: seed.status, note: `assignee=${seed.assignee || "Unassigned"}` },
+          ],
+        } as any);
+        createdTasks += 1;
+      }
+      // Wiki spaces + pages (section=workspace needs visible data).
+      const spaceIds: string[] = [];
+      for (const space of [
+        { name: "Sổ tay vận hành đô thị", para: "areas", visibility: "team" },
+        { name: "Quy trình ứng trực mưa bão", para: "projects", visibility: "team" },
+      ] as const) {
+        const created = await createScoped(client, COLLECTIONS.workspaces, principal, {
+          ...space,
+          owner: me,
+          members: [],
+        } as any);
+        spaceIds.push((created as any).id);
+      }
+      const pageSeeds = [
+        { space: 0, title: "Quy trình kiểm tra mặt đường", markdown: "# Kiểm tra mặt đường\n- Khảo sát\n- Chụp ảnh\n- Ghi nhận vị trí", tags: ["van-hanh"] },
+        { space: 0, title: "Danh mục thiết bị bảo trì", markdown: "# Thiết bị\n- Máy lu\n- Xe quét đường\n- Biển báo di động", tags: ["thiet-bi"] },
+        { space: 1, title: "Kịch bản trực bão cấp 2", markdown: "# Trực bão\n1. Phân ca\n2. Kiểm tra máy bơm\n3. Báo cáo 2h/lần", tags: ["ung-pho"] },
+        { space: 1, title: "Mẫu biên bản nghiệm thu", markdown: "# Nghiệm thu\n- Hạng mục\n- Kết quả\n- Ký xác nhận", tags: ["mau-bieu"] },
+      ];
+      let createdPages = 0;
+      for (const seed of pageSeeds) {
+        await createScoped(client, COLLECTIONS.pages, principal, {
+          workspaceId: spaceIds[seed.space],
+          title: seed.title,
+          markdown: seed.markdown,
+          folder: "root",
+          tags: seed.tags,
+          versions: [],
+          attachments: [],
+        } as any);
+        createdPages += 1;
+      }
+      // One published process with a running instance for automation stats.
+      let createdProcesses = 0;
+      try {
+        const process = (await createScoped(client, COLLECTIONS.processes, principal, {
+          name: "Tiếp nhận sự cố hạ tầng",
+          version: 1,
+          published: true,
+          nodes: [
+            { id: "start", type: "start" },
+            { id: "review", type: "userTask" },
+            { id: "end", type: "end" },
+          ],
+          connections: { start: { main: [[{ node: "review" }]] }, review: { main: [[{ node: "end" }]] } },
+          versions: [],
+        } as any)) as unknown as { id: string };
+        await createScoped(client, COLLECTIONS.processInstances, principal, {
+          processId: process.id,
+          processVersion: 1,
+          status: "running",
+          currentNode: "review",
+          input: { channel: "demo-seed" },
+          history: [{ node: "start", at: nowIso(), by: me, action: "start" }],
+          assignee: me,
+        } as any);
+        createdProcesses = 1;
+      } catch {
+        createdProcesses = 0;
+      }
+      await recordAudit(client, config, {
+        actor: principal.subject,
+        tenant: principal.tenantKey,
+        action: "workspace.demo.seed",
+        correlationId: correlationIdOf(req),
+        details: { projects: projects.length, tasks: createdTasks, pages: createdPages },
+      });
+      res.status(201).json({
+        ok: true,
+        seeded: true,
+        projects: projects.map((project) => ({ id: project.id, name: project.name })),
+        tasks: createdTasks,
+        spaces: spaceIds.length,
+        pages: createdPages,
+        processes: createdProcesses,
       });
     }),
   );

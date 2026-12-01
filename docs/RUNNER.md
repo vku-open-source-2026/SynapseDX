@@ -54,7 +54,7 @@ create (executor=runner) -> nextRunAt / run-now queue
 import { CapabilitiesClient } from '@synapsedx/capabilities';
 
 const client = new CapabilitiesClient({
-  token: process.env.SYNAPSEDX_TOKEN, // product-scoped Tier-1 credential
+  apiKey: process.env.SYNAPSEDX_API_KEY, // product-scoped Tier-2 API key
   product: 'sos',
 });
 

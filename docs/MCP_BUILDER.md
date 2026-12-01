@@ -14,7 +14,7 @@ normal Tier-2 gates.
   `builder_guide` tool).
 - opencode wiring: `sdks/mcp-builder/opencode.example.json`.
 - Console entry: `/admin/workspaces` → "AI builder via MCP" card (copyable
-  config, token guidance).
+  config, API-key guidance).
 
 ## Tier boundary
 
@@ -32,11 +32,11 @@ builder cannot widen them.
 ## Prerequisites
 
 1. A SynapseDX organization and a verified organization admin account.
-2. A credential for the MCP process: an **org-admin user JWT**
-   (`SYNAPSEDX_TOKEN`, obtained from a console login session). Runtime tokens
-   from the Tokens tab do NOT work here — they are read-only layout tokens,
-   and the builder surface requires a verified user bearer token
-   (`user_token_required` otherwise). Never commit the credential.
+2. A credential for the MCP process: a **workspace-admin API key**
+   (`SYNAPSEDX_API_KEY`) created in **Settings → API keys**. A legacy org-admin
+   user JWT (`SYNAPSEDX_TOKEN`) remains a fallback. Runtime tokens from the
+   Tokens tab do NOT work here — they are read-only layout tokens. Never commit
+   the credential.
 3. `npm run build` inside `sdks/mcp-builder`.
 
 ## Configure the client
@@ -99,9 +99,9 @@ feature.
 
 ## Security notes
 
-- The token lives in the local MCP process environment, never in bundles,
-  URLs or git. `builder_export`/`builder_build` strip tenant/token/server
+- The API key lives in the local MCP process environment, never in bundles,
+  URLs or git. `builder_export`/`builder_build` strip tenant/credential/server
   metadata by construction.
 - Production requires HTTPS; local URLs are refused unless
   `ALLOW_LOCAL_DEPENDENCIES=true` (tests only).
-- Token plaintext is shown once at mint; revoke it after the demo session.
+- API-key plaintext is shown once at mint; revoke it after the demo session.

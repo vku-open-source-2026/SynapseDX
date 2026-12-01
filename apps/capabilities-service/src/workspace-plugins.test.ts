@@ -186,6 +186,7 @@ describe("workspace plugin routes", () => {
     assert.deepEqual(city.roles, [
       "admin",
       "manager",
+      "operator",
       "technician",
       "volunteer",
     ]);
@@ -266,6 +267,89 @@ describe("workspace plugin routes", () => {
         (entry) => entry.headers.authorization === "Bearer member-token",
       ),
     );
+  });
+
+  test("a scoped account-level workspace-admin API key can manage plugins", async () => {
+    const governedKeys = new Map();
+    governedKeys.set("key-workspace-admin", {
+      id: "key-workspace-admin",
+      version: 1,
+      data: { tenant: "org-a", org: "org-a", account: "acct-a", revokedAt: null, expiresAt: null },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    harness.fake.collections.set(COLLECTIONS.workspaceAdminApiKeys, governedKeys);
+
+    const catalog = await api(harness, "/v1/capabilities/workspaces/catalog", {
+      apiKey: "workspace-admin-key",
+    });
+    assert.equal(catalog.status, 200, JSON.stringify(catalog.body));
+
+    const created = await api(harness, "/v1/capabilities/workspaces/plugins", {
+      method: "POST",
+      apiKey: "workspace-admin-key",
+      body: { ...CITY_TEXT_PLUGIN, slug: "api-key-managed", roles: ["admin", "volunteer"] },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const storedPlugin = [...(harness.fake.collections.get(COLLECTIONS.workspacePlugins)?.values() || [])]
+      .map((item: any) => item.data)
+      .find((item: any) => item.id === created.body.id);
+    assert.equal(storedPlugin?.createdBy, "apikey:acct-a");
+
+    const access = await api(harness, "/v1/capabilities/workspaces/access", {
+      apiKey: "workspace-admin-key",
+    });
+    assert.equal(access.status, 200, JSON.stringify(access.body));
+    assert.deepEqual(access.body.productRoles.city, ["admin"]);
+    assert.deepEqual(access.body.productRoles.sos, ["admin"]);
+    assert.equal(access.body.isOrganizationAdmin, true);
+
+    seedArtifact({ id: "artifact-workspace-key" });
+    const artifacts = await api(harness, "/v1/capabilities/workflow-artifacts", {
+      apiKey: "workspace-admin-key",
+    });
+    assert.equal(artifacts.status, 200, JSON.stringify(artifacts.body));
+    assert.ok(artifacts.body.items.some((item: any) => item.id === "artifact-workspace-key"));
+
+    const genericWrite = await api(harness, "/v1/capabilities/datasets", {
+      method: "POST",
+      apiKey: "workspace-admin-key",
+      body: { slug: "machine-data", name: "Machine data", entityType: "Thing", license: "CC-BY-4.0", public: false },
+    });
+    assert.equal(genericWrite.status, 403);
+    assert.equal(genericWrite.body.error.code, "insufficient_scope");
+
+    const published = await api(harness, `/v1/capabilities/workspaces/plugins/${created.body.id}/publish`, {
+      method: "POST", apiKey: "workspace-admin-key",
+    });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    const installed = await api(harness, `/v1/capabilities/workspaces/plugins/${created.body.id}/install`, {
+      method: "POST", apiKey: "workspace-admin-key", body: { roles: ["admin", "volunteer"] },
+    });
+    assert.equal(installed.status, 201, JSON.stringify(installed.body));
+    const installedList = await api(harness, "/v1/capabilities/workspaces/installed", {
+      apiKey: "workspace-admin-key",
+    });
+    assert.equal(installedList.status, 200, JSON.stringify(installedList.body));
+    assert.equal(installedList.body.total, 1);
+
+    const members = harness.fake.collections.get(COLLECTIONS.workspaceMembers);
+    assert.equal(
+      [...(members?.values() || [])].some((item: any) => item.data.subject === "apikey:acct-a"),
+      false,
+      "machine API keys must not create workspace memberships",
+    );
+
+    for (const key of ["workspace-user-key", "workspace-read-key", "account-key"]) {
+      const denied = await api(harness, "/v1/capabilities/workspaces/catalog", { apiKey: key });
+      assert.equal(denied.status, 403, key);
+      assert.equal(denied.body.error.code, "user_token_required", key);
+    }
+    const unregistered = await api(harness, "/v1/capabilities/workspaces/catalog", {
+      apiKey: "workspace-unregistered-key",
+    });
+    assert.equal(unregistered.status, 403);
+    assert.equal(unregistered.body.error.code, "workspace_api_key_required");
   });
 
   test("a verified org admin is bootstrapped into the member table without a second manual grant", async () => {

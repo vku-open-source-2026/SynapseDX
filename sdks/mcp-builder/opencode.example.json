@@ -5,7 +5,7 @@
       "command": ["node", "/absolute/path/to/SynapseDX/sdks/mcp-builder/dist/index.js"],
       "environment": {
         "SYNAPSEDX_BASE_URL": "https://synapsedx.sbs",
-        "SYNAPSEDX_TOKEN": "__PASTE_ORG_ADMIN_TOKEN__"
+        "SYNAPSEDX_API_KEY": "__PASTE_WORKSPACE_ADMIN_API_KEY__"
       },
       "enabled": true
     }

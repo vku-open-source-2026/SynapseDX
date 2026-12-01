@@ -6,6 +6,12 @@ Keep a Changelog format and version tags use Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **Personalised workspace icons.** The SynapseDX Common workspace sidebar now
+  gives every page, module and section tab a semantic icon, with distinct City
+  and SOS defaults (Building versus Siren, company mailbox versus dispatch
+  radio). Members can change a sidebar icon from its pencil action using a
+  searchable, curated icon picker; choices are stored per member and app in
+  browser storage, synchronised across tabs and never alter published plugins.
 - **MCP builder for Workspace Studio.** `sdks/mcp-builder` is a local
   stdio MCP server (`synapsedx-mcp-builder`, zero runtime dependencies)
   exposing 20 `builder_*` tools (guide, catalog, plugin CRUD incl.
@@ -39,6 +45,12 @@ Keep a Changelog format and version tags use Semantic Versioning.
   woken by the Tier-2 SSE feed with a polling fallback.
 
 ### Fixed
+- **Installed workspace workflow metadata.** The console now accepts the
+  portable `workflowRef` that published snapshots may carry alongside a form's
+  `workflowArtifactId`, ignores server-owned portable checksum pins and
+  normalizes a legacy `sha256:` checksum prefix. This fixes the member
+  workspace error `"workflowRef" is not allowed on a form widget` while
+  retaining workflow names for ticket recommendations.
 - Health probes keep their timeout timer referenced so Node 20 does not cancel
   an awaited probe before the timeout resolves.
 - Spatial index headers are exposed through gateway CORS.

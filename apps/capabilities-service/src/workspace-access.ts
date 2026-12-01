@@ -22,6 +22,7 @@ export function parseProductRoles(value: unknown): ProductRoles {
 }
 
 export function productRolesForMember(member: WorkspaceMemberRecord | null, principal: CallerPrincipal): ProductRoles {
+  if (principal.workspaceAdminApiKey === true) return { city: ['admin'], sos: ['admin'] };
   if (principal.isDxAdmin === true && principal.type === 'jwt' && (!principal.kind || principal.kind === 'user')) {
     return { city: member?.productRoles?.city?.length ? member.productRoles.city : ['admin'], sos: member?.productRoles?.sos?.length ? member.productRoles.sos : ['admin'] };
   }
@@ -38,5 +39,9 @@ export async function workspaceAccess(client: SynapseOneClient, tenant: string, 
 }
 
 export function memberModules(principal: CallerPrincipal): readonly string[] {
-  return principal.isDxAdmin === true ? CAPABILITY_MODULES : CAPABILITY_MODULES.filter(module => !['agents', 'quality', 'people'].includes(module));
+  // The people directory is member-visible: the read endpoints already scope
+  // visibility (self/managed only for non-admins), and managers need it to
+  // coordinate who is doing what. Agents/quality stay admin-only.
+  if (principal.isDxAdmin === true || principal.workspaceAdminApiKey === true) return CAPABILITY_MODULES;
+  return CAPABILITY_MODULES.filter(module => !['agents', 'quality'].includes(module));
 }

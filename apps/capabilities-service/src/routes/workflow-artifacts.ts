@@ -22,7 +22,7 @@
 import { Express } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { SynapseOneClient, SynapseOneError } from '@synapseone/sdk';
-import { Caller, credentialClient, isAdmin } from '../auth';
+import { Caller, credentialClient, hasWorkspaceAdminApiKeyScope, isAdmin } from '../auth';
 import { ServiceConfig, isPrivateHost } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
@@ -30,7 +30,12 @@ import { parsePagination, setPageHeaders } from '../pagination';
 import {
   queryDocuments, recordAudit, correlationIdOf, getDocumentOrNull, isNotFound, serviceClient, StoredDocument,
 } from '../platform';
-import { authenticatedReadContext, expectedVersion, writeContext } from './shared';
+import {
+  authenticatedReadContext as baseAuthenticatedReadContext,
+  expectedVersion,
+  writeContext as baseWriteContext,
+} from './shared';
+import { governWorkspaceAdminApiKey } from '../workspace-api-key';
 
 /** Tier-1 Base collections owned by this capability (no schema migration). */
 const ARTIFACT_COLLECTION = 'synapsedx_capability_workflow_artifacts';
@@ -910,8 +915,8 @@ function tenantVisible(record: WorkflowArtifactRecord, principal: { tenantKey: s
   return isAdmin(principal as any) || record.tenant === principal.tenantKey;
 }
 
-function canMutate(record: WorkflowArtifactRecord, principal: { subject: string; scopes: string[] }): boolean {
-  return isAdmin(principal as any) || record.createdBy === principal.subject;
+function canMutate(record: WorkflowArtifactRecord, principal: { subject: string; scopes: string[]; workspaceAdminApiKey?: boolean }): boolean {
+  return isAdmin(principal as any) || principal.workspaceAdminApiKey === true || record.createdBy === principal.subject;
 }
 
 function loadAccessible(
@@ -1824,6 +1829,25 @@ export async function executeWorkflowArtifactForPlugin(
   }, options.correlationId || randomUUID(), expectedWorkflowRevision, technical.client);
 }
 
+async function artifactReadContext(req: Parameters<typeof baseAuthenticatedReadContext>[0], config: ServiceConfig) {
+  const context = await baseAuthenticatedReadContext(req, config);
+  if (context.principal.type === 'apikey' && hasWorkspaceAdminApiKeyScope(context.principal)) {
+    await governWorkspaceAdminApiKey(context.client, context.principal);
+  }
+  return context;
+}
+
+async function artifactWriteContext(req: Parameters<typeof baseAuthenticatedReadContext>[0], config: ServiceConfig) {
+  const read = await baseAuthenticatedReadContext(req, config);
+  if (read.principal.type === 'apikey' && hasWorkspaceAdminApiKeyScope(read.principal)) {
+    // Workspace-admin keys are governed here instead of receiving generic
+    // dataset write authority from the shared writeContext() helper.
+    await governWorkspaceAdminApiKey(read.client, read.principal);
+    return read;
+  }
+  return baseWriteContext(req, config);
+}
+
 /* ------------------------------------------------------------------------- *
  * Route registration
  * ------------------------------------------------------------------------- */
@@ -1833,7 +1857,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- list ----
   app.get(base, handler(async (req, res) => {
-    const { principal, client } = await authenticatedReadContext(req, config);
+    const { principal, client } = await artifactReadContext(req, config);
     const pagination = parsePagination(req, config.maxPageSize);
     const where = isAdmin(principal) ? undefined : { tenant: principal.tenantKey };
     const result = await queryDocuments<WorkflowArtifactRecord>(client, ARTIFACT_COLLECTION, {
@@ -1854,7 +1878,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- execution readiness (plugin forms gate) ----
   app.get(`${base}/readiness`, handler(async (req, res) => {
-    const { principal } = await authenticatedReadContext(req, config);
+    const { principal } = await artifactReadContext(req, config);
     const readiness = getWorkflowArtifactExecutionReadiness();
     const technicalIdentity = await getWorkflowArtifactOrgReadiness(config, principal.tenantKey);
     const credentialDestination = await getWorkflowCredentialDestinationReadiness(config, principal.tenantKey);
@@ -1869,7 +1893,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- import / create ----
   app.post(`${base}/import`, handler(async (req, res) => {
-    const { caller, principal, client } = await writeContext(req, config);
+    const { caller, principal, client } = await artifactWriteContext(req, config);
     const callerClient = callerWorkflowClient(config, caller);
     const body = parsePlainObject(req.body || {}, 'body', MAX_DEFINITION_BYTES + 16 * 1024);
     // Import modes are mutually exclusive: a portable bundle, a snapshot of an
@@ -2077,7 +2101,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- get ----
   app.get(`${base}/:id`, handler(async (req, res) => {
-    const { principal, client } = await authenticatedReadContext(req, config);
+    const { principal, client } = await artifactReadContext(req, config);
     const id = artifactId(req.params.id);
     const document = await loadArtifact(client, id);
     loadAccessible(document, principal);
@@ -2086,7 +2110,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- update (CAS first, then Tier-1, then finalize) ----
   app.put(`${base}/:id`, handler(async (req, res) => {
-    const { caller, principal, client } = await writeContext(req, config);
+    const { caller, principal, client } = await artifactWriteContext(req, config);
     const id = artifactId(req.params.id);
     const document = await loadArtifact(client, id);
     const artifact = loadAccessible(document, principal);
@@ -2345,7 +2369,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- reconcile (explicit recovery: snapshot live Tier-1 into Base) ----
   app.post(`${base}/:id/reconcile`, handler(async (req, res) => {
-    const { caller, principal, client } = await writeContext(req, config);
+    const { caller, principal, client } = await artifactWriteContext(req, config);
     const id = artifactId(req.params.id);
     const document = await loadArtifact(client, id);
     const artifact = loadAccessible(document, principal);
@@ -2448,7 +2472,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- versions ----
   app.get(`${base}/:id/versions`, handler(async (req, res) => {
-    const { principal, client } = await authenticatedReadContext(req, config);
+    const { principal, client } = await artifactReadContext(req, config);
     const id = artifactId(req.params.id);
     const document = await loadArtifact(client, id);
     loadAccessible(document, principal);
@@ -2473,7 +2497,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
   }));
 
   app.get(`${base}/:id/versions/:revision`, handler(async (req, res) => {
-    const { principal, client } = await authenticatedReadContext(req, config);
+    const { principal, client } = await artifactReadContext(req, config);
     const id = artifactId(req.params.id);
     const revision = Number(req.params.revision);
     if (!Number.isInteger(revision) || revision < 1) throw apiError(400, 'invalid_request', 'revision must be a positive integer');
@@ -2492,7 +2516,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- export ----
   app.get(`${base}/:id/export`, handler(async (req, res) => {
-    const { caller, principal, client } = await authenticatedReadContext(req, config);
+    const { caller, principal, client } = await artifactReadContext(req, config);
     const id = artifactId(req.params.id);
     const document = await loadArtifact(client, id);
     const artifact = loadAccessible(document, principal);
@@ -2561,7 +2585,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
 
   // ---- execute (Tier-1 SDK only) ----
   app.post(`${base}/:id/execute`, handler(async (req, res) => {
-    const { caller, principal, client } = await writeContext(req, config);
+    const { caller, principal, client } = await artifactWriteContext(req, config);
     const id = artifactId(req.params.id);
     const document = await loadArtifact(client, id);
     const artifact = loadAccessible(document, principal);

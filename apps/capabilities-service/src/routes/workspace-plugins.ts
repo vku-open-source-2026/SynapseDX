@@ -40,6 +40,7 @@ import {
   Caller,
   CallerPrincipal,
   authenticate,
+  isWorkspaceAdministrator,
   requireAuthenticated,
 } from "../auth";
 import { ServiceConfig } from "../config";
@@ -51,6 +52,7 @@ import { agentExecutionAvailable } from "./intelligence";
 import {
   COLLECTIONS,
   CapabilityRecord,
+  collectAll,
   correlationIdOf,
   getDocumentOrNull,
   isConflict,
@@ -113,6 +115,7 @@ import {
   productRolesForMember,
   workspaceAccess,
 } from "../workspace-access";
+import { governWorkspaceAdminApiKey } from "../workspace-api-key";
 import {
   readPluginExecution,
   executeWorkflowArtifactForPlugin,
@@ -139,6 +142,7 @@ const WORKSPACE_COLLECTIONS = [
   COLLECTIONS.workspaceInstalls,
   COLLECTIONS.workspaceMembers,
   COLLECTIONS.workspaceTokens,
+  COLLECTIONS.workspaceAdminApiKeys,
 ];
 
 /**
@@ -185,7 +189,7 @@ function requireRegisteredAction(
 }
 /** Apply the same declared input contract to collection and reference queries. */
 function queryInput(req: Request, op: StudioAction) {
-  const allowed = new Set(["action", "limit", "offset", "search", "status", "sortBy", "sortDirection", "bbox"]);
+  const allowed = new Set(["action", "limit", "offset", "search", "status", "sortBy", "sortDirection", "bbox", "mine"]);
   if (Object.keys(req.query).some(key => !allowed.has(key)))
     throw apiError(400, "query_input_invalid", "Undeclared query parameter");
   for (const [key, value] of Object.entries(req.query))
@@ -297,12 +301,15 @@ async function workspaceContext(
 ): Promise<WorkspaceContext> {
   const caller = await authenticate(req, config, true);
   const principal = requireAuthenticated(caller);
-  assertUserSession(principal);
+  const client = serviceClient(config);
+  const tenant = workspaceTenant(principal);
+  if (principal.type === "apikey") await governWorkspaceAdminApiKey(client, principal);
+  else assertUserSession(principal);
   return {
     caller,
     principal,
-    client: serviceClient(config),
-    tenant: workspaceTenant(principal),
+    client,
+    tenant,
     limits: workspaceLimits(),
   };
 }
@@ -310,10 +317,9 @@ async function workspaceContext(
 /**
  * Organization administrator gate.
  *
- * `isDxAdmin` is set by `auth.ts` only from Tier-1 IAM `user.is_org_admin`
- * (or the operator bootstrap list). A `*` user token is member authority, an
- * explicit `synapsedx:admin` machine scope is not organization ownership, and
- * an IAM role slug is not required because a real owner may have no role row.
+ * User sessions are verified through Tier-1 IAM. Account-level API keys qualify
+ * only with the explicit `synapsedx:workspace:admin` scope minted by an org
+ * administrator; wildcard/user-bound keys never gain workspace ownership.
  */
 async function adminContext(
   req: Request,
@@ -321,23 +327,24 @@ async function adminContext(
 ): Promise<WorkspaceContext> {
   const context = await workspaceContext(req, config);
   requireWorkspaceOrganization(context.principal);
-  if (context.principal.isDxAdmin !== true) {
+  if (!isWorkspaceAdministrator(context.principal)) {
     throw apiError(
       403,
       "admin_required",
       "a verified organization administrator is required for plugin management",
     );
   }
-  // Every verified organization admin owns a membership row, so the DX
-  // workspace and admin preview work without a second manual grant. This is
-  // idempotent and never widens an existing membership's roles.
-  await ensureAdminMembership(
-    context.client,
-    config,
-    context.tenant,
-    context.principal,
-    req,
-  );
+  // Machine API keys do not create workspace memberships. User administrators
+  // keep the existing idempotent membership bootstrap for preview/runtime use.
+  if (context.principal.type === "jwt") {
+    await ensureAdminMembership(
+      context.client,
+      config,
+      context.tenant,
+      context.principal,
+      req,
+    );
+  }
   return context;
 }
 
@@ -871,6 +878,19 @@ function publicWidget(widget: WorkspaceWidget): WorkspaceWidget {
     workflowArtifactPortableChecksum: _portableChecksum,
     ...rest
   } = widget;
+  // Export code emits the portable graph checksum without a scheme. Older
+  // deployment scripts could leave a `sha256:` prefix in stored snapshots;
+  // normalize it at the public boundary so every runtime consumer sees the
+  // documented shape.
+  if (rest.workflowRef?.checksum?.startsWith("sha256:")) {
+    return {
+      ...rest,
+      workflowRef: {
+        ...rest.workflowRef,
+        checksum: rest.workflowRef.checksum.slice(7),
+      },
+    };
+  }
   return rest;
 }
 
@@ -1140,6 +1160,129 @@ function appendIncidentWorkflowMetadata(
   }
 }
 
+/**
+ * Redmine-style operator view: merge the private `city-incident-internal`
+ * sidecar into the member-facing incident row. Public LDS stays redacted;
+ * only the authenticated workspace read path merges here.
+ * - assigned_to / assigned_at / resolution_notes become visible (empty -> Trống in UI)
+ * - internal_comments are merged into comments sorted by created_at
+ * - reporter identity fields stay hidden (reported_by, contact_info, etc.)
+ */
+function mergeIncidentSidecarForMember(
+  row: Record<string, unknown>,
+  sidecar: Record<string, unknown> | null | undefined,
+): void {
+  if (!sidecar || typeof sidecar !== "object") return;
+  for (const field of ["assigned_to", "assigned_at", "resolution_notes"] as const) {
+    const value = (sidecar as Record<string, unknown>)[field];
+    if (value !== undefined && row[field] === undefined) {
+      row[field] = value;
+    } else if (value !== undefined && (row[field] === null || row[field] === "")) {
+      row[field] = value;
+    }
+  }
+  const internalComments = (sidecar as Record<string, unknown>)["internal_comments"];
+  if (Array.isArray(internalComments) && internalComments.length) {
+    const existing = Array.isArray(row["comments"]) ? (row["comments"] as unknown[]) : [];
+    const merged = [...existing, ...internalComments];
+    merged.sort((a, b) => {
+      const ts = (v: unknown) => {
+        const o = v as Record<string, unknown>;
+        const raw = String(o?.["created_at"] ?? o?.["posted_at"] ?? "");
+        const t = Date.parse(raw);
+        return Number.isFinite(t) ? t : 0;
+      };
+      return ts(a) - ts(b);
+    });
+    row["comments"] = merged;
+    row["internal_comments_count"] = internalComments.length;
+  }
+}
+
+async function loadIncidentSidecar(
+  client: SynapseOneClient,
+  incidentId: string,
+): Promise<Record<string, unknown> | null> {
+  const ids = [`internal-${incidentId}`, incidentId];
+  for (const id of ids) {
+    try {
+      const doc = await getDocumentOrNull<CapabilityRecord>(client, COLLECTIONS.records, id);
+      if (doc && doc.data.datasetId === "city-incident-internal" && !doc.data.deletedAt) {
+        return doc.data.data as Record<string, unknown>;
+      }
+      // Fallback: sidecar stored under primary id in internal dataset (legacy)
+      if (doc && doc.data.datasetId === "city-incident-internal") {
+        return doc.data.data as Record<string, unknown>;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function batchLoadIncidentSidecars(
+  client: SynapseOneClient,
+  incidentIds: string[],
+): Promise<Map<string, Record<string, unknown>>> {
+  const result = new Map<string, Record<string, unknown>>();
+  if (!incidentIds.length) return result;
+  // Batch via OR query; fallback to per-id fetch on failure (keeps list fast).
+  try {
+    const docs = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+      where: {
+        or: incidentIds.slice(0, 50).flatMap((id) => [{ id: `internal-${id}` }, { id }]),
+      },
+      limit: 100,
+    });
+    for (const item of docs.items) {
+      if (item.data.datasetId !== "city-incident-internal" || item.data.deletedAt) continue;
+      const data = item.data.data as Record<string, unknown>;
+      const incidentId = String(data?.["incident_id"] ?? item.data.id.replace(/^internal-/, ""));
+      if (incidentId && !result.has(incidentId)) result.set(incidentId, data);
+    }
+  } catch {
+    // Fallback handled by caller (per-row, best effort)
+  }
+  return result;
+}
+
+function userDisplayName(userData: Record<string, unknown> | null | undefined): string | null {
+  if (!userData || typeof userData !== "object") return null;
+  const full = String((userData as Record<string, unknown>)["full_name"] ?? "").trim();
+  const username = String((userData as Record<string, unknown>)["username"] ?? "").trim();
+  const role = String((userData as Record<string, unknown>)["role"] ?? "").trim();
+  if (full && username && full.toLowerCase() !== username.toLowerCase()) return `${full} (${username})`;
+  if (full) return role ? `${full} · ${role}` : full;
+  if (username) return role ? `${username} · ${role}` : username;
+  return null;
+}
+
+async function batchLoadUserDisplayNames(
+  client: SynapseOneClient,
+  userIds: string[],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const uniq = [...new Set(userIds.map((v) => String(v ?? "").trim()).filter(Boolean))].slice(0, 50);
+  if (!uniq.length) return result;
+  try {
+    const docs = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+      where: { or: uniq.map((id) => ({ id })) },
+      limit: 100,
+    });
+    for (const item of docs.items) {
+      if (item.data.deletedAt) continue;
+      // city-users dataset (member directory); accept any dataset that carries full_name/username
+      const data = item.data.data as Record<string, unknown>;
+      const name = userDisplayName(data);
+      if (name) result.set(String(item.data.id), name);
+    }
+  } catch {
+    // best effort
+  }
+  return result;
+}
+
 async function widgetDataPayload(
   context: WorkspaceContext,
   config: ServiceConfig,
@@ -1361,22 +1504,63 @@ async function widgetDataPayload(
           generatedAt: new Date().toISOString(),
         });
       }
+      // Redmine list: batch-merge sidecars so operator/assignment is visible
+      // in the queue without N+1 detail fetches. Best effort; failures fall
+      // back to the public projection.
+      let sidecars = new Map<string, Record<string, unknown>>();
+      if (product === "city" && widget.resource === "incidents") {
+        try {
+          sidecars = await batchLoadIncidentSidecars(
+            context.client,
+            result.items.map((item) => String(item.data.id)),
+          );
+        } catch {
+          sidecars = new Map();
+        }
+      }
+      // Pre-merge to collect assignee IDs, then batch-resolve display names.
+      const preRows = result.items.map((item) => {
+        const row: Record<string, unknown> = { id: item.data.id };
+        for (const column of columns) {
+          row[column] =
+            column === "id" ? item.data.id : (item.data.data?.[column] ?? null);
+        }
+        if (product === "city" && widget.resource === "incidents") {
+          appendIncidentWorkflowMetadata(row, item.data.data);
+          const sidecar = sidecars.get(String(item.data.id));
+          if (sidecar) mergeIncidentSidecarForMember(row, sidecar);
+        }
+        return row;
+      });
+      let userNames = new Map<string, string>();
+      if (product === "city" && widget.resource === "incidents") {
+        try {
+          const ids = preRows
+            .map((r) => String(r["assigned_to"] ?? "").trim())
+            .filter((v) => v && !v.includes(" ") && v.length >= 8);
+          userNames = await batchLoadUserDisplayNames(context.client, ids);
+        } catch {
+          userNames = new Map();
+        }
+      }
       return ({
         widgetId: widget.id,
         type: widget.type,
         title: widget.title,
         resource: widget.resource,
         columns,
-        items: result.items.map((item) => {
-          const row: Record<string, unknown> = { id: item.data.id };
-          for (const column of columns) {
-            row[column] =
-              column === "id"
-                ? item.data.id
-                : (item.data.data?.[column] ?? null);
-          }
+        items: preRows.map((row) => {
           if (product === "city" && widget.resource === "incidents") {
-            appendIncidentWorkflowMetadata(row, item.data.data);
+            const rawId = String(row["assigned_to"] ?? "").trim();
+            const display = rawId ? userNames.get(rawId) : undefined;
+            if (display) {
+              row["assigned_to_id"] = rawId;
+              row["assigned_to_name"] = display;
+              row["assigned_to"] = display;
+            } else if (row["assigned_to"] === null || row["assigned_to"] === undefined) {
+              // Ensure operator column never looks broken: null -> empty (UI shows Trống)
+              row["assigned_to"] = "";
+            }
           }
           return row;
         }),
@@ -1812,7 +1996,7 @@ export function registerWorkspacePluginRoutes(
         products,
         productRoles: grants,
         modules: products.length ? memberModules(context.principal) : [],
-        isOrganizationAdmin: context.principal.isDxAdmin === true,
+        isOrganizationAdmin: isWorkspaceAdministrator(context.principal),
       });
     }),
   );
@@ -3354,7 +3538,14 @@ export function registerWorkspacePluginRoutes(
           "query_source_invalid",
           "Reference options require their published query",
         );
-      if (!field?.optionsResource || !commonSource(field.optionsResource))
+      if (!field?.optionsResource)
+        throw apiError(404, "not_found", "reference source not configured");
+      const referenceSource = String(field.optionsResource);
+      const isCommonReference = Boolean(commonSource(referenceSource));
+      const productReference = isCommonReference
+        ? undefined
+        : resourceFor(entry.snapshot.product, referenceSource);
+      if (!isCommonReference && !productReference)
         throw apiError(404, "not_found", "reference source not configured");
       queryInput(req, referenceQuery);
       // Legacy reference presets have no pagination mappings and retain their
@@ -3362,20 +3553,87 @@ export function registerWorkspacePluginRoutes(
       const pagination = parsePagination(req, 5000);
       const limit = req.query.limit === undefined ? 5000 : pagination.limit;
       const sortBy = String(req.query.sortBy || "");
-      if (sortBy && !["id", "name", "title", "filename", "status"].includes(sortBy))
+      if (sortBy && !["id", "name", "title", "filename", "username", "full_name", "email", "status", "role", "department"].includes(sortBy))
         throw apiError(400, "query_input_invalid", "Unsupported reference sort field");
       const direction = req.query.sortDirection || "asc";
       if (!["asc", "desc"].includes(String(direction)))
         throw apiError(400, "query_input_invalid", "Sort direction must be asc or desc");
-      let rows = await commonRows(
-        config,
-        context.caller.credential,
-        entry.snapshot.product,
-        field.optionsResource,
-      );
+      const referenceLabel = (row: Record<string, unknown>): string =>
+        String(
+          row.full_name ??
+          row.name ??
+          row.title ??
+          row.username ??
+          row.email ??
+          row.filename ??
+          row.id ??
+          "",
+        );
+      const referenceSearchKeys = ["id", "name", "title", "filename", "username", "full_name", "email"];
+      let referenceRows: Array<Record<string, unknown>>;
+      if (isCommonReference) {
+        const rows = await commonRows(
+          config,
+          context.caller.credential,
+          entry.snapshot.product,
+          referenceSource,
+        );
+        referenceRows = rows as Array<Record<string, unknown>>;
+      } else {
+        const dataset = await loadWorkspaceDataset(
+          context.client,
+          productReference!.dataset,
+        );
+        if (!dataset || dataset.data.tenant !== context.tenant) {
+          throw apiError(
+            404,
+            "not_found",
+            "reference source not configured",
+          );
+        }
+        const prefix = entry.snapshot.product === "city" ? "city-" : "sos-";
+        if (!dataset.data.id.startsWith(prefix)) {
+          throw apiError(404, "not_found", "reference source not configured");
+        }
+        const documents = await collectAll<CapabilityRecord>(
+          context.client,
+          COLLECTIONS.records,
+          {
+            where: {
+              and: [
+                readableRecordsWhere(dataset.data, context.caller),
+                { deletedAt: { exists: false } },
+              ],
+            },
+          },
+          500,
+          5000,
+        );
+        referenceRows = documents.map((item) => ({
+          id: item.data.id,
+          ...((item.data.data ?? {}) as Record<string, unknown>),
+        }));
+      }
       const search = String(req.query.search || "").toLowerCase();
+      let rows = referenceRows;
+      const roleFilter = String(field?.optionRole || "").trim().toLowerCase();
+      if (roleFilter) {
+        const roles = roleFilter.split(",").map((role) => role.trim()).filter(Boolean);
+        rows = rows.filter((row: any) => {
+          const role = String(row.role || row.workspaceRole || row.title || "").trim().toLowerCase();
+          return roles.includes(role);
+        });
+      }
+      const statusFilter = String(field?.optionStatus || "").trim().toLowerCase();
+      if (statusFilter) {
+        const statuses = statusFilter.split(",").map((status) => status.trim()).filter(Boolean);
+        rows = rows.filter((row: any) => {
+          const status = String(row.status || "").trim().toLowerCase();
+          return statuses.includes(status);
+        });
+      }
       if (search) rows = rows.filter((row: any) =>
-        [row.id, row.name, row.title, row.filename].some(value => String(value ?? "").toLowerCase().includes(search)));
+        referenceSearchKeys.some(value => String(row[value] ?? "").toLowerCase().includes(search)));
       if (req.query.status) rows = rows.filter((row: any) => String(row.status || "") === req.query.status);
       if (sortBy) rows.sort((a: any, b: any) => String(a[sortBy] ?? "").localeCompare(String(b[sortBy] ?? ""), undefined, { numeric: true }) * (direction === "desc" ? -1 : 1));
       const total = rows.length;
@@ -3383,8 +3641,8 @@ export function registerWorkspacePluginRoutes(
       res.json({
         total, limit, offset: pagination.offset,
         items: rows.slice(pagination.offset, pagination.offset + limit).map((row: any) => ({
-          value: String(row.id),
-          label: String(row.name ?? row.title ?? row.filename ?? row.id),
+          value: String(referenceSource === "users" ? row.username ?? row.email ?? row.id : row.id),
+          label: referenceLabel(row) || String(row.id),
         })),
       });
     }),
@@ -3457,10 +3715,69 @@ export function registerWorkspacePluginRoutes(
         !canReadCapabilityRecord(dataset.data, context.caller, record.data)
       )
         throw apiError(404, "not_found", "record not found");
+      // Redmine-style member view: merge private sidecar so operator,
+      // assignment time and internal tracking are visible to members.
+      // Public LDS stays redacted; this merge only happens on the
+      // authenticated workspace read path.
+      let detailData = record.data.data as Record<string, unknown>;
+      if (entry.snapshot.product === "city" && widget?.resource === "incidents") {
+        try {
+          const sidecar = await loadIncidentSidecar(context.client, record.data.id);
+          if (sidecar) {
+            const merged = { ...(detailData as object) } as Record<string, unknown>;
+            mergeIncidentSidecarForMember(merged, sidecar);
+            detailData = merged;
+          }
+          // Resolve operator ID -> display name (never show raw ID in UI).
+          const assigneeId = String((detailData as Record<string, unknown>)["assigned_to"] ?? "").trim();
+          if (assigneeId) {
+            try {
+              const names = await batchLoadUserDisplayNames(context.client, [assigneeId]);
+              const display = names.get(assigneeId);
+              if (display) {
+                (detailData as Record<string, unknown>)["assigned_to_id"] = assigneeId;
+                (detailData as Record<string, unknown>)["assigned_to_name"] = display;
+                (detailData as Record<string, unknown>)["assigned_to"] = display;
+              }
+            } catch {
+              // keep raw ID on lookup failure
+            }
+          }
+          // Resolve comment author IDs -> display names for Activity feed.
+          try {
+            const comments = (detailData as Record<string, unknown>)["comments"];
+            if (Array.isArray(comments) && comments.length) {
+              const authorIds = comments
+                .map((c) => {
+                  const o = c as Record<string, unknown>;
+                  return String(o?.["user_id"] ?? o?.["user_name"] ?? "").trim();
+                })
+                .filter((v) => v && !v.includes(" ") && !v.startsWith("[Hệ thống]") && v.length >= 8);
+              if (authorIds.length) {
+                const authorNames = await batchLoadUserDisplayNames(context.client, authorIds);
+                for (const c of comments as Record<string, unknown>[]) {
+                  const uid = String(c["user_id"] ?? "").trim();
+                  const uname = String(c["user_name"] ?? "").trim();
+                  const lookup = (uid && authorNames.get(uid)) || (uname && authorNames.get(uname));
+                  if (lookup) {
+                    if (!c["user_id"] && uid) c["user_id"] = uid;
+                    c["user_name"] = lookup;
+                    c["author_display"] = lookup;
+                  }
+                }
+              }
+            }
+          } catch {
+            // best effort
+          }
+        } catch {
+          // Best effort: fall back to public projection rather than failing detail.
+        }
+      }
       res.setHeader("cache-control", "no-store");
       res.json({
         id: record.data.id,
-        data: record.data.data,
+        data: detailData,
         version: record.version,
         createdAt: record.data.createdAt,
         updatedAt: record.data.updatedAt,
@@ -3860,11 +4177,11 @@ export function registerWorkspacePluginRoutes(
         }
         values[field.name] = raw;
       }
-      if (!context.caller.credential) {
+      if (!context.caller.credential || context.principal.type !== "jwt") {
         throw apiError(
           403,
           "user_token_required",
-          "a verified user credential is required to execute a workflow action",
+          "a verified user session is required to execute a workflow action",
         );
       }
       const submittedAt = new Date().toISOString();

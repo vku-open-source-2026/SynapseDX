@@ -42,7 +42,7 @@ export function loadConfig(
   const apiKey = env.SYNAPSEDX_API_KEY?.trim();
   if (!token && !apiKey) {
     throw new Error(
-      "Set SYNAPSEDX_TOKEN (verified org-admin Bearer JWT) or SYNAPSEDX_API_KEY",
+      "Set SYNAPSEDX_API_KEY (workspace-admin key) or SYNAPSEDX_TOKEN (legacy org-admin JWT)",
     );
   }
   const timeoutMs = Number(env.SYNAPSEDX_TIMEOUT_MS || 20000);
@@ -51,8 +51,9 @@ export function loadConfig(
   }
   return {
     baseUrl: raw,
-    ...(token ? { token } : {}),
-    ...(apiKey ? { apiKey } : {}),
+    // A long-lived workspace-admin key is preferred. Never send ambiguous
+    // dual credentials because the server's bearer-first parsing would win.
+    ...(apiKey ? { apiKey } : { token }),
     timeoutMs,
   };
 }

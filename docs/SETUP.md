@@ -161,7 +161,7 @@ build, import, draft data preview, workflow-artifact list). Full guide:
 ```bash
 cd sdks/mcp-builder && npm run build
 SYNAPSEDX_BASE_URL=https://synapsedx.sbs \
-SYNAPSEDX_TOKEN=<org-admin-Bearer-JWT> \
+SYNAPSEDX_API_KEY=<workspace-admin-api-key> \
   node dist/index.js
 ```
 
@@ -216,7 +216,7 @@ capability data lives in Tier-1 and is untouched by image swaps — never
 | --- | --- |
 | Service refuses to boot (`SYNAPSEDX_AUTH_ORG_SLUG …`) | Org slug unset in production → set it, recreate `capabilities`. |
 | `invalid_credential` / 503 `authentication_unavailable` | Tier-1 URL or service credential wrong → fix `.env`, recreate. |
-| `user_token_required` on `/workspaces/*` | Machine credential used where a verified org-admin user JWT is required → log in as org admin. |
+| `user_token_required` / `workspace_api_key_required` on `/workspaces/*` | Use a verified org-admin user JWT or a workspace-admin API key created in Settings → API keys. Runtime/read-only/user-bound keys do not qualify. |
 | `plugin_not_published` on build/sync | Draft edited after publish → republish; check revision pins. |
 | `workflow_technical_identity_missing` / `canSubmit:false` | Per-org workflow identity or SDK gate closed → bind a protected artifact, verify readiness in Studio. |
 | Console shows stale UI after deploy | Edge/proxy cached the old bundle → hard-reload; confirm the served asset hash changed. |

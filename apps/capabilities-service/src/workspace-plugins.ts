@@ -97,9 +97,9 @@ export const TOKEN_PREFIX = "wsp_";
 
 /** Product roles accepted for a workspace audience. `citizen` is public. */
 export const PRODUCT_ROLES: Record<WorkspaceProduct, readonly string[]> = {
-  // SynapseCity/apps/city-service/src/auth.rs: admin|manager|technician|volunteer|citizen.
+  // City workspace operations include the DX operator role for IoT management.
   dx: ["admin", "manager", "operator", "moderator", "viewer"],
-  city: ["admin", "manager", "technician", "volunteer"],
+  city: ["admin", "manager", "operator", "technician", "volunteer"],
   // SynapseCitySOS/apps/sos-service/src/auth.rs: admin|manager|operator|responder|volunteer|citizen.
   sos: ["admin", "manager", "operator", "responder", "volunteer"],
 };
@@ -302,9 +302,12 @@ export interface WorkspaceWidgetField {
   label: string;
   type: WidgetFieldType;
   required?: boolean;
+  readOnly?: boolean;
   options?: string[];
   optionsResource?: string;
   optionsAction?: string;
+  optionRole?: string;
+  optionStatus?: string;
   uploadAction?: string;
   editor?: "json" | "schema" | "query" | "geometry";
   selectionPath?: string;
@@ -1338,9 +1341,12 @@ function validateWidget(
         "label",
         "type",
         "required",
+        "readOnly",
         "options",
         "optionsResource",
         "optionsAction",
+        "optionRole",
+        "optionStatus",
         "uploadAction",
         "editor",
         "selectionPath",
@@ -1374,6 +1380,13 @@ function validateWidget(
         `field "${name}" required must be a boolean`,
       );
     }
+    if (entry.readOnly !== undefined && typeof entry.readOnly !== "boolean") {
+      throw apiError(
+        400,
+        "invalid_widget",
+        `field "${name}" readOnly must be a boolean`,
+      );
+    }
     if (
       entry.type !== "select" &&
       (entry.options !== undefined || entry.optionsResource !== undefined)
@@ -1400,9 +1413,18 @@ function validateWidget(
       throw apiError(400, "invalid_widget", "Choose a reference query action");
     if (
       entry.optionsResource !== undefined &&
-      !commonSource(String(entry.optionsResource))
+      !commonSource(String(entry.optionsResource)) &&
+      !resourceFor(product, String(entry.optionsResource))
     )
       throw apiError(400, "invalid_widget", "unknown reference source");
+    for (const key of ["optionRole", "optionStatus"] as const)
+      if (
+        entry[key] !== undefined &&
+        (entry.type !== "select" ||
+          typeof entry[key] !== "string" ||
+          entry[key].length > 64)
+      )
+        throw apiError(400, "invalid_widget", `Choose a valid reference ${key} filter`);
     if (
       entry.defaultValue !== undefined &&
       (typeof entry.defaultValue !== "string" ||
@@ -1443,10 +1465,13 @@ function validateWidget(
       ...(entry.optionsResource
         ? { optionsResource: String(entry.optionsResource) }
         : {}),
+      ...(entry.optionRole ? { optionRole: String(entry.optionRole) } : {}),
+      ...(entry.optionStatus ? { optionStatus: String(entry.optionStatus) } : {}),
       ...(entry.defaultValue !== undefined
         ? { defaultValue: String(entry.defaultValue) }
         : {}),
       ...(entry.required === true ? { required: true } : {}),
+      ...(entry.readOnly === true ? { readOnly: true } : {}),
     });
   }
   const names = normalizedFields.map((field) => field.name);

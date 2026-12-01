@@ -215,6 +215,65 @@ test('administrators can inspect and assign team roles', async () => {
   }
 });
 
+test('organization administrators can create, list and revoke scoped API keys', async () => {
+  const harness = await startHarness();
+  try {
+    assert.equal((await api(harness, '/v1/capabilities/management/api-keys', { token: 'user-token' })).status, 403);
+    assert.equal((await api(harness, '/v1/capabilities/management/api-keys', { apiKey: 'service-key' })).status, 403);
+    assert.equal((await api(harness, '/v1/capabilities/management/api-keys', { apiKey: 'workspace-admin-key' })).status, 403);
+    const foreignAccount = await api(harness, '/v1/capabilities/management/api-keys?accountId=acct-b', { token: 'admin-token' });
+    assert.equal(foreignAccount.status, 403);
+    assert.equal(foreignAccount.body.error.code, 'account_forbidden');
+    const initial = await api(harness, '/v1/capabilities/management/api-keys', { token: 'admin-token' });
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.account, 'acct-a');
+    assert.ok(Array.isArray(initial.body.keys));
+
+    const created = await api(harness, '/v1/capabilities/management/api-keys', {
+      method: 'POST', token: 'admin-token',
+      body: { name: 'Tier-3 plugin sync', scopes: ['synapsedx:workspace:admin'], expiresInSeconds: 86400 },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.match(created.body.key.apiKey, /^synapseone_test_/);
+    assert.equal(created.body.key.warning, 'Save this API key now. It is shown only once.');
+    assert.equal(created.headers.get('cache-control'), 'no-store');
+
+    const workspaceAccess = await api(harness, '/v1/capabilities/workspaces/catalog', {
+      apiKey: created.body.key.apiKey,
+    });
+    assert.equal(workspaceAccess.status, 200, JSON.stringify(workspaceAccess.body));
+
+    const listed = await api(harness, '/v1/capabilities/management/api-keys', { token: 'admin-token' });
+    assert.equal(listed.status, 200);
+    assert.ok(!JSON.stringify(listed.body).includes(created.body.key.apiKey));
+    const metadata = listed.body.keys.find((item: any) => item.id === created.body.key.id);
+    assert.equal(metadata.name, 'Tier-3 plugin sync');
+    assert.deepEqual(metadata.scopes, ['synapsedx:workspace:admin']);
+    assert.equal(metadata.revokedAt, null);
+
+    const invalid = await api(harness, '/v1/capabilities/management/api-keys', {
+      method: 'POST', token: 'admin-token', body: { name: 'bad', scopes: ['*'], expiresInSeconds: 10 },
+    });
+    assert.equal(invalid.status, 400);
+
+    const revoked = await api(harness, `/v1/capabilities/management/api-keys/${encodeURIComponent(created.body.key.id)}`, {
+      method: 'DELETE', token: 'admin-token',
+    });
+    assert.equal(revoked.status, 200);
+    const revokedAccess = await api(harness, '/v1/capabilities/workspaces/catalog', {
+      apiKey: created.body.key.apiKey,
+    });
+    assert.equal(revokedAccess.status, 401);
+    const after = await api(harness, '/v1/capabilities/management/api-keys', { token: 'admin-token' });
+    assert.ok(after.body.keys.find((item: any) => item.id === created.body.key.id).revokedAt);
+    const summary = await api(harness, '/v1/capabilities/management/summary', { token: 'admin-token' });
+    assert.ok(summary.body.recentAudit.some((item: any) => item.action === 'api_keys.create'));
+    assert.ok(summary.body.recentAudit.some((item: any) => item.action === 'api_keys.revoke'));
+  } finally {
+    await harness.close();
+  }
+});
+
 test('tenant settings enforce review before publication', async () => {
   const harness = await startHarness();
   try {

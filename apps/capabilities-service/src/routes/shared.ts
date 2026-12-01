@@ -13,7 +13,7 @@ import { CapabilityRecord, DatasetRecord, serviceClient } from '../platform';
 import { DatasetDocument, isRecordPublished, loadDataset } from '../publication';
 import { workspaceAccess } from '../workspace-access';
 
-const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files)(?:\/|$)/;
+const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files)(?:\/|$)/;
 
 async function scopeCommonContext(req: Request, caller: Caller, client: SynapseOneClient): Promise<void> {
   if (!caller.principal) return;
@@ -33,7 +33,7 @@ async function scopeCommonContext(req: Request, caller: Caller, client: SynapseO
   if (!grants[app]?.length && !isMachineCredential(principal)) throw apiError(403, 'forbidden', 'this account is not a member of this app');
   const roles = grants[app] || [];
   const manager = principal.isDxAdmin === true || roles.some(role => role === 'admin' || role === 'manager');
-  if (!['GET', 'HEAD'].includes(req.method) && /\/(?:people|org-units|kpis|agents|contracts|quality|processes)(?:\/|$)/.test(req.path) && !manager) throw apiError(403, 'forbidden', 'this action requires an app manager');
+  if (!['GET', 'HEAD'].includes(req.method) && /\/(?:people|org-units|kpis|agents|contracts|quality|processes|workspace-overview)(?:\/|$)/.test(req.path) && !manager) throw apiError(403, 'forbidden', 'this action requires an app manager');
   const scopes = [...principal.scopes];
   if (roles.some(role => role !== 'viewer') && !scopes.includes('write')) scopes.push('write');
   if (manager && !scopes.includes('synapsedx:manager')) scopes.push('synapsedx:manager');

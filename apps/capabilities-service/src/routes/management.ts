@@ -20,7 +20,7 @@ import { handler } from '../http';
 import { validateDatasetId } from '../ids';
 import { parsePagination, setPageHeaders, stringParam } from '../pagination';
 import {
-  AuditRecord, COLLECTIONS, DatasetRecord, correlationIdOf, queryDocuments, recordAudit,
+  AuditRecord, COLLECTIONS, DatasetRecord, correlationIdOf, ensureCollections, getDocumentOrNull, queryDocuments, recordAudit,
 } from '../platform';
 import { saveDataset } from '../publication';
 import { loadManagementSettings, saveManagementSettings } from '../settings';
@@ -494,6 +494,47 @@ async function buildAiTransformationSummary(
   };
 }
 
+async function apiKeyManagementContext(
+  req: Request,
+  config: ServiceConfig,
+  requestedAccount?: string,
+) {
+  const { caller, client } = await readContext(req, config);
+  const verified = requireAuthenticated(caller);
+  if (!isTenantAdmin(verified)) {
+    throw apiError(403, 'insufficient_scope', 'API key administration requires an administrator');
+  }
+  if (!caller.credential || caller.credential.kind !== 'bearer'
+    || verified.type !== 'jwt' || (verified.kind && verified.kind !== 'user')
+    || verified.isServiceCredential === true) {
+    throw apiError(403, 'user_token_required', 'API key administration requires a verified user bearer token');
+  }
+  if (!verified.org) throw apiError(400, 'org_required', 'the caller credential has no organization claim');
+  const iam = credentialClient(config, caller.credential).iam;
+  const accounts = await iam.listAccounts(verified.org) as Array<{ id: string }>;
+  const requested = String(requestedAccount || verified.account || '').trim();
+  if (requested && !accounts.some((item) => String(item.id) === requested)) {
+    throw apiError(403, 'account_forbidden', 'the requested account is outside this organization');
+  }
+  const account = requested || (accounts[0]?.id ? String(accounts[0].id) : '');
+  if (!account) throw apiError(400, 'account_required', 'no account is available for this organization');
+  return { verified, iam, account, accounts, client };
+}
+
+function apiKeyView(value: Record<string, any>) {
+  return {
+    id: String(value.id || ''),
+    name: String(value.name || ''),
+    prefix: String(value.prefix || value.key_prefix || ''),
+    scopes: Array.isArray(value.scopes) ? value.scopes.map(String) : [],
+    userId: value.user_id ? String(value.user_id) : null,
+    expiresAt: value.expires_at || null,
+    revokedAt: value.revoked_at || null,
+    lastUsedAt: value.last_used_at || null,
+    createdAt: value.created_at || null,
+  };
+}
+
 export function registerManagementRoutes(app: Express, config: ServiceConfig): void {
   app.get('/v1/capabilities/management/context', handler(async (req, res) => {
     const { caller, principal } = await readContext(req, config);
@@ -613,6 +654,110 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
       details: { requireReview: settings.requireReview },
     });
     res.json({ settings });
+  }));
+
+  app.get('/v1/capabilities/management/api-keys', handler(async (req, res) => {
+    const { iam, account, accounts } = await apiKeyManagementContext(req, config, String(req.query.accountId || ''));
+    const raw = await iam.listApiKeys(account) as any;
+    const rows = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : []);
+    res.setHeader('cache-control', 'no-store');
+    res.json({ account, accounts, keys: rows.map(apiKeyView) });
+  }));
+
+  app.post('/v1/capabilities/management/api-keys', handler(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const { verified, iam, account, client } = await apiKeyManagementContext(req, config, String(body.accountId || ''));
+    const name = String(body.name || '').trim();
+    if (!name || name.length > 100 || /[<>]/.test(name) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(name)) {
+      throw apiError(400, 'invalid_name', 'name must be 1..100 plain-text characters');
+    }
+    if (!Array.isArray(body.scopes) || body.scopes.length < 1 || body.scopes.length > 20
+      || body.scopes.some((scope) => typeof scope !== 'string' || !/^[A-Za-z0-9_:*.-]{1,80}$/.test(scope))) {
+      throw apiError(400, 'invalid_scopes', 'scopes must be 1..20 safe scope strings');
+    }
+    const scopes = [...new Set(body.scopes as string[])];
+    const expiresInSeconds = body.expiresInSeconds === undefined ? 90 * 24 * 60 * 60 : Number(body.expiresInSeconds);
+    if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 3600 || expiresInSeconds > 315360000) {
+      throw apiError(400, 'invalid_expiry', 'expiresInSeconds must be an integer from 3600 to 315360000');
+    }
+    // API-key metadata lives in a Tier-2-owned Base collection. Ensure the
+    // collection exists before minting, otherwise IAM would hold a key that DX
+    // cannot govern and must immediately revoke.
+    await ensureCollections(client);
+    const created = await iam.createApiKey(account, name, scopes, { expiresInSeconds }) as any;
+    if (!created?.apiKey || !created?.id) {
+      throw apiError(502, 'api_key_create_failed', 'the identity provider did not return a complete API key');
+    }
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
+    try {
+      await client.base.createDocument(COLLECTIONS.workspaceAdminApiKeys, {
+        id: String(created.id),
+        data: {
+          keyId: String(created.id),
+          tenant: verified.tenantKey,
+          org: verified.org,
+          account,
+          name,
+          scopes,
+          createdAt,
+          expiresAt,
+          revokedAt: null,
+        },
+      });
+    } catch (error) {
+      // Never hand out a key that is not governed by the DX registry.
+      console.error(`[synapsedx] workspace API-key registry write failed: ${(error as Error).message}`);
+      await iam.revokeApiKey(String(created.id)).catch(() => undefined);
+      throw apiError(502, 'api_key_create_failed', 'the API key could not be registered for workspace use');
+    }
+    await recordAudit(client, config, {
+      actor: verified.subject,
+      tenant: verified.tenantKey,
+      action: 'api_keys.create',
+      correlationId: correlationIdOf(req),
+      details: { account, name, scopes, expiresInSeconds, keyId: created.id || null },
+    });
+    res.setHeader('cache-control', 'no-store');
+    res.status(201).json({
+      account,
+      key: {
+        id: String(created.id || ''),
+        apiKey: String(created.apiKey),
+        prefix: String(created.prefix || ''),
+        name,
+        scopes,
+        expiresInSeconds,
+        warning: 'Save this API key now. It is shown only once.',
+      },
+    });
+  }));
+
+  app.delete('/v1/capabilities/management/api-keys/:keyId', handler(async (req, res) => {
+    const keyId = String(req.params.keyId || '');
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(keyId)) throw apiError(400, 'invalid_key_id', 'keyId is invalid');
+    const { verified, iam, account, client } = await apiKeyManagementContext(req, config);
+    const raw = await iam.listApiKeys(account) as any;
+    const rows = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : []);
+    if (!rows.some((item: any) => String(item.id) === keyId)) {
+      throw apiError(404, 'api_key_not_found', 'API key was not found in this organization account');
+    }
+    await iam.revokeApiKey(keyId);
+    const governed = await getDocumentOrNull<{ revokedAt: string | null }>(client, COLLECTIONS.workspaceAdminApiKeys, keyId);
+    if (governed) {
+      await client.base.updateDocument(COLLECTIONS.workspaceAdminApiKeys, keyId, {
+        data: { ...governed.data, revokedAt: new Date().toISOString() },
+        ifVersion: governed.version,
+      });
+    }
+    await recordAudit(client, config, {
+      actor: verified.subject,
+      tenant: verified.tenantKey,
+      action: 'api_keys.revoke',
+      correlationId: correlationIdOf(req),
+      details: { account, keyId },
+    });
+    res.json({ ok: true, id: keyId });
   }));
 
   app.get('/v1/capabilities/management/team', handler(async (req, res) => {

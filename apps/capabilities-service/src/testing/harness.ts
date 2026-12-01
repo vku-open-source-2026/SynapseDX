@@ -81,6 +81,11 @@ export async function startHarness(
       'workflow-org-key-b': { account_id: 'dx-workflow-acct-b', org_id: 'org-b', scopes: ['*'] },
       'workflow-wrong-org-key': { account_id: 'dx-workflow-mismatch', org_id: 'org-b', scopes: ['*'] },
       'workflow-user-key': { account_id: 'dx-workflow-user', org_id: 'org-a', user_id: 'user-1', scopes: ['*'] },
+      'workspace-admin-key': { id: 'key-workspace-admin', account_id: 'acct-a', org_id: 'org-a', user_id: null, scopes: ['synapsedx:workspace:admin'] },
+      'workspace-user-key': { id: 'key-workspace-user', account_id: 'acct-a', org_id: 'org-a', user_id: 'user-1', scopes: ['synapsedx:workspace:admin'] },
+      'workspace-read-key': { id: 'key-workspace-read', account_id: 'acct-a', org_id: 'org-a', user_id: null, scopes: ['read'] },
+      'workspace-unregistered-key': { id: 'key-workspace-unregistered', account_id: 'acct-a', org_id: 'org-a', user_id: null, scopes: ['synapsedx:workspace:admin'] },
+      'unified-key': { id: 'key-unified', account_id: 'acct-a', org_id: 'org-a', user_id: null, scopes: ['*', 'synapsedx:workspace:admin'] },
     },
   });
   const baseUrl = await fake.start();

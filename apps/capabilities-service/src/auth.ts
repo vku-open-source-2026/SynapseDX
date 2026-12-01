@@ -62,6 +62,8 @@ export interface CallerPrincipal {
   account?: string;
   /** Verified IAM email claim (informational only — never used for authorization). */
   email?: string;
+  /** Verified IAM username claim, used to match product assignee identities. */
+  username?: string;
   /**
    * Verified Tier-1 user id that owns an API key (`user_id` in
    * `GET /v1/auth/verify`). Absent for account-level keys. A user-bound key is
@@ -69,6 +71,8 @@ export interface CallerPrincipal {
    * authority, never machine/operator authority.
    */
   userId?: string;
+  /** Verified Tier-1 API-key id, used for governance/audit without the secret. */
+  apiKeyId?: string;
   scopes: string[];
   /** Tier-1 claim kind (`user`, `service-account`, ...), when present. */
   kind?: string;
@@ -78,6 +82,8 @@ export interface CallerPrincipal {
    * cross-tenant access; never derived from a caller-supplied value.
    */
   isDxAdmin?: boolean;
+  /** Server-derived after DX governance lookup; never accepted from a token. */
+  workspaceAdminApiKey?: boolean;
   /** Verified application context for common capabilities. */
   workspaceApp?: 'city' | 'sos';
   /** App grants loaded from persisted workspace membership, never token claims. */
@@ -136,6 +142,7 @@ export function principalFromVerify(payload: unknown, fallbackTenant?: string): 
     const account = body.account_id ? String(body.account_id) : undefined;
     const org = body.org || body.org_id ? String(body.org || body.org_id) : undefined;
     const userId = body.user_id ? String(body.user_id) : undefined;
+    const apiKeyId = body.id ? String(body.id) : undefined;
     const scopes = scopesOf(body.scopes);
     return {
       type: 'apikey',
@@ -148,6 +155,7 @@ export function principalFromVerify(payload: unknown, fallbackTenant?: string): 
       ...(org ? { org } : {}),
       ...(account ? { account } : {}),
       ...(userId ? { userId } : {}),
+      ...(apiKeyId ? { apiKeyId } : {}),
       scopes,
     };
   }
@@ -156,6 +164,7 @@ export function principalFromVerify(payload: unknown, fallbackTenant?: string): 
   const org = claims.org ? String(claims.org) : undefined;
   const account = claims.account ? String(claims.account) : undefined;
   const email = claims.email ? String(claims.email).trim().toLowerCase() : undefined;
+  const username = claims.username ? String(claims.username).trim() : undefined;
   // Tier-1 Base resolves the tenant as org → account → user → explicit platform
   // tenant. Match that order: a delegated token carrying both an org and an
   // account must land in the same tenant as the user's own session, otherwise
@@ -168,6 +177,7 @@ export function principalFromVerify(payload: unknown, fallbackTenant?: string): 
     ...(org ? { org } : {}),
     ...(account ? { account } : {}),
     ...(email ? { email } : {}),
+    ...(username ? { username } : {}),
     ...(claims.kind ? { kind: String(claims.kind) } : {}),
     scopes: scopesOf(claims.scopes),
   };
@@ -507,6 +517,29 @@ export function isMachineCredential(principal: CallerPrincipal): boolean {
   return principal.kind === 'service-account';
 }
 
+/** Narrow machine scope for organization workspace administration. */
+export const WORKSPACE_ADMIN_API_KEY_SCOPE = 'synapsedx:workspace:admin';
+
+/**
+ * Account-level API keys can administer workspace plugins only when an
+ * organization administrator explicitly minted this scope. User-bound keys are
+ * self-mintable by ordinary members and never qualify, even if they carry the
+ * same scope text.
+ */
+export function hasWorkspaceAdminApiKeyScope(principal: CallerPrincipal): boolean {
+  return principal.type === 'apikey'
+    && isMachineCredential(principal)
+    && principal.isServiceCredential !== true
+    && Boolean(principal.org)
+    && Boolean(principal.apiKeyId)
+    && principal.scopes.includes(WORKSPACE_ADMIN_API_KEY_SCOPE);
+}
+
+/** Organization workspace administration, never deployment-wide authority. */
+export function isWorkspaceAdministrator(principal: CallerPrincipal): boolean {
+  return principal.isDxAdmin === true || hasWorkspaceAdminApiKeyScope(principal);
+}
+
 /**
  * A credential may mutate capability data.
  *
@@ -534,6 +567,8 @@ export function hasWriteScope(principal: CallerPrincipal): boolean {
 function explicitWriteScopes(scopes: string[]): boolean {
   return scopes.some((scope) => {
     const value = scope.toLowerCase();
+    // The workspace marker alone manages layouts; it is not dataset authority.
+    if (value === WORKSPACE_ADMIN_API_KEY_SCOPE) return false;
     return (
       value === 'write' ||
       value === 'synapsedx:operator' ||

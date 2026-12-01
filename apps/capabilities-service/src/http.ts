@@ -188,6 +188,8 @@ export const KNOWN_ROUTES: KnownRoute[] = [
   { pattern: /^\/v1\/capabilities\/audit$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/usage$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/usage\/events$/, methods: ['GET'] },
+  { pattern: /^\/v1\/capabilities\/management\/api-keys$/, methods: ['GET', 'POST'] },
+  { pattern: /^\/v1\/capabilities\/management\/api-keys\/[^/]+$/, methods: ['DELETE'] },
   { pattern: /^\/v1\/capabilities\/workspaces\/catalog$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/workspaces\/plugins$/, methods: ['GET', 'POST'] },
   { pattern: /^\/v1\/capabilities\/workspaces\/plugins\/[^/]+$/, methods: ['GET', 'PUT'] },

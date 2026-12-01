@@ -58,4 +58,10 @@ describe("loadConfig", () => {
     assert.equal(config.apiKey, "key-123");
     assert.equal(config.token, undefined);
   });
+
+  it("prefers the API key when both credentials are present", () => {
+    const config = loadConfig({ SYNAPSEDX_API_KEY: "key-123", SYNAPSEDX_TOKEN: TOKEN });
+    assert.equal(config.apiKey, "key-123");
+    assert.equal(config.token, undefined);
+  });
 });

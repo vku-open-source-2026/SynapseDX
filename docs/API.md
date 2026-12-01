@@ -335,6 +335,9 @@ full-access behaviour and resolves to `operator` + `manager`.
 | GET | `/v1/capabilities/management/summary` | verified | Tenant-scoped dataset counts, pending-review count, pending outbox events and recent audit. |
 | GET | `/v1/capabilities/management/settings` | manager+ | Tenant settings (`requireReview`). |
 | PATCH | `/v1/capabilities/management/settings` | admin | Update `{requireReview}`; publication returns `409 review_required` until a moderator approves the dataset. |
+| GET | `/v1/capabilities/management/api-keys` | admin | List account API-key metadata; plaintext secrets are never returned. |
+| POST | `/v1/capabilities/management/api-keys` | admin | Create an account-level key; `key.apiKey` is returned once with `Cache-Control: no-store`. |
+| DELETE | `/v1/capabilities/management/api-keys/:keyId` | admin | Revoke an account key and its DX workspace governance record. |
 | GET | `/v1/capabilities/management/team` | admin | Project Tier-1 IAM members, roles and policies for the console. |
 | GET/POST | `/v1/capabilities/management/team/:userId/roles` | admin | Read or assign a role (`{roleId}`). |
 | DELETE | `/v1/capabilities/management/team/:userId/roles/:roleId` | admin | Remove a role assignment. |

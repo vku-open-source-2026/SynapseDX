@@ -472,43 +472,74 @@ export function AiAssistantDock({
   );
 
   const pageAllowed = !allowedPages || allowedPages.includes(pageSlug);
-  const assistantForm = useMemo(
-    () => findAssistantForm(widgets),
-    [widgets],
-  );
-  const configured =
-    pageAllowed && (!!answer || (!!assistantForm && !!(pageActions || installedId)));
+  // Agent is configured when the page is allowed: prefer the page-declared
+  // assistant form (explicit per-page config), otherwise fall back to direct
+  // RAG so the button works everywhere instead of showing "not configured".
+  const configured = pageAllowed && (!!answer || !!pageActions || !!installedId);
 
   const defaultAnswer = useCallback(
     async (input: AssistantQueryInput): Promise<AssistantAnswerValue> => {
       const form = findAssistantForm(widgets);
-      if (!form || !pageAllowed) throw assistantUnconfiguredError(input.page);
-      const action = findAssistantExecuteAction(widgets, form);
-      if (!action) throw assistantUnconfiguredError(input.page);
-      const values: Record<string, unknown> = {
-        question: input.question,
-        page: input.page,
-      };
-      if (input.record) values.record = input.record;
-      if (input.resource) values.resource = input.resource;
-      let receipt: unknown;
-      if (pageActions) {
-        receipt = await pageActions.run(
-          action.id,
-          { values },
-          { silent: true },
-        );
-      } else if (installedId) {
-        receipt = await executeFormWidget(
-          installedId,
-          form.id,
-          values,
-          action.id,
-        );
-      } else {
-        throw assistantUnconfiguredError(input.page);
+      const action = form ? findAssistantExecuteAction(widgets, form) : null;
+      // Preferred path: page-declared assistant form (explicit per-page config).
+      if (form && action && pageAllowed) {
+        const values: Record<string, unknown> = {
+          question: input.question,
+          page: input.page,
+        };
+        if (input.record) values.record = input.record;
+        if (input.resource) values.resource = input.resource;
+        let receipt: unknown;
+        if (pageActions) {
+          receipt = await pageActions.run(
+            action.id,
+            { values },
+            { silent: true },
+          );
+        } else if (installedId) {
+          receipt = await executeFormWidget(
+            installedId,
+            form.id,
+            values,
+            action.id,
+          );
+        } else {
+          throw assistantUnconfiguredError(input.page);
+        }
+        return parseAssistantReceipt(receipt);
       }
-      return parseAssistantReceipt(receipt);
+      // Fallback: direct RAG query so the agent button works on every page
+      // even before the page declares its own assistant form. Uses the same
+      // member credential as the page, no mocks.
+      try {
+        const res = await api.post<unknown>("/v1/capabilities/rag/query", {
+          question: input.question,
+          topK: 4,
+        });
+        const node = (typeof res === "object" && res !== null ? res as Record<string, unknown> : null);
+        const answer = String(node?.["answer"] ?? "");
+        const rawCites = Array.isArray(node?.["citations"]) ? (node?.["citations"] as unknown[]) : [];
+        const citations = rawCites
+          .map((c) => {
+            const o = (typeof c === "object" && c !== null ? c as Record<string, unknown> : null);
+            const cite = String(o?.["citation"] ?? "");
+            const m = cite.match(/^([^:]+):([^#]+)#(\d+)$/);
+            return {
+              dataset: m ? m[1] : undefined,
+              resource: m ? m[1] : undefined,
+              id: m ? m[2] : String(o?.["sourceId"] ?? ""),
+              title: String(o?.["title"] ?? cite),
+            };
+          })
+          .filter((c) => c.id || c.title)
+          .slice(0, 8);
+        if (!answer) throw assistantUnconfiguredError(input.page);
+        return { text: answer, citations };
+      } catch (e) {
+        if (e instanceof Error && (e as { code?: string }).code === ASSISTANT_UNCONFIGURED) throw e;
+        // If RAG is unreachable, surface honest error (not fake unconfigured).
+        throw e instanceof Error ? e : new Error(String(e));
+      }
     },
     [widgets, pageActions, installedId, pageAllowed],
   );
@@ -962,7 +993,7 @@ export function AiAssistantDock({
     : (lastAssistant?.text || "").replace(/\s+/g, " ").slice(0, 90);
 
   return (
-    <div className="fixed bottom-4 left-4 z-[60] flex flex-col items-start gap-2">
+    <div className="fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-2">
       {mode === "peek" && peekText ? (
         <div className="flex w-[320px] max-w-[calc(100vw-2rem)] items-center gap-2 rounded-2xl border border-dx-line bg-dx-surface p-3 shadow-xl">
           <SparkleBadge />

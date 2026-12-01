@@ -39,6 +39,8 @@ export const COLLECTIONS = {
   workspaceInstalls: 'synapsedx_capability_workspace_installs',
   workspaceMembers: 'synapsedx_capability_workspace_members',
   workspaceTokens: 'synapsedx_capability_workspace_tokens',
+  /** Metadata allowlist for DX-issued workspace-admin API keys; no secrets. */
+  workspaceAdminApiKeys: 'synapsedx_capability_workspace_admin_api_keys',
   people: 'synapsedx_capability_people',
   orgUnits: 'synapsedx_capability_org_units',
   kpis: 'synapsedx_capability_kpis',
