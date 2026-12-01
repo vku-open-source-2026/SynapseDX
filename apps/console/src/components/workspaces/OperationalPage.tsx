@@ -118,29 +118,51 @@ function SosCampaignBanner({
   onJump: (slug: string, formId?: string, prefill?: Record<string, unknown>) => void;
 }) {
   const installed = useInstalledPlugins();
-  const eventsPlugin = useMemo(
-    () =>
-      installed.find(
+  const resolvedEvents = useMemo(() => {
+    const ordered = [
+      ...installed.filter(
         (p) =>
           p.product === "sos" &&
           (p.slug === "sos-event-command" || p.slug === "sos-command-overview"),
       ),
-    [installed],
-  );
-  const eventsWidget = useMemo(
-    () =>
-      eventsPlugin?.widgets.find(
-        (w) =>
-          w.resource === "events" &&
-          (w.type === "table" || w.type === "list"),
+      ...installed.filter(
+        (p) =>
+          p.product === "sos" &&
+          p.slug !== "sos-event-command" &&
+          p.slug !== "sos-command-overview",
       ),
-    [eventsPlugin],
-  );
+    ];
+    for (const p of ordered) {
+      const w = p.widgets.find(
+        (item) =>
+          item.resource === "events" &&
+          Boolean(item.onLoad) &&
+          (item.type === "table" || item.type === "list"),
+      );
+      if (w) return { plugin: p, widget: w };
+    }
+    return null;
+  }, [installed]);
+  const eventsPlugin = resolvedEvents?.plugin;
+  const eventsWidget = resolvedEvents?.widget;
   const eventsQuery = useQuery({
-    queryKey: ["sos-banner-events", cacheScope, eventsPlugin?.id, eventsWidget?.id],
-    enabled: Boolean(eventsPlugin?.id && eventsWidget?.id),
+    queryKey: [
+      "sos-banner-events",
+      cacheScope,
+      eventsPlugin?.id,
+      eventsWidget?.id,
+      eventsWidget?.onLoad,
+    ],
+    enabled: Boolean(
+      eventsPlugin?.id && eventsWidget?.id && eventsWidget?.onLoad,
+    ),
     queryFn: () =>
-      fetchWidgetData(eventsPlugin!.id, eventsWidget!, { limit: 25 }),
+      fetchWidgetData(
+        eventsPlugin!.id,
+        eventsWidget!,
+        { limit: 25 },
+        eventsWidget!.onLoad,
+      ),
     staleTime: 30_000,
     retry: false,
   });

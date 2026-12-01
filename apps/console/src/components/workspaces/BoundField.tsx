@@ -182,20 +182,57 @@ function SmartReferenceField({
   const installed = useInstalledPlugins();
   const [manual, setManual] = useState(false);
 
-  const sourcePlugin = cfg
-    ? installed.find((p) => p.product === cfg.product && cfg.slugs.includes(p.slug))
-    : undefined;
-  const sourceWidget = sourcePlugin?.widgets.find(
-    (w) =>
-      w.resource === cfg?.resource &&
-      ["table", "list", "map"].includes(w.type),
-  );
+  const candidatePlugins = cfg
+    ? [
+        ...installed.filter(
+          (p) => p.product === cfg.product && cfg.slugs.includes(p.slug),
+        ),
+        ...installed.filter(
+          (p) => p.product === cfg.product && !cfg.slugs.includes(p.slug),
+        ),
+      ]
+    : [];
+  const resolvedSource = (() => {
+    if (!cfg) return null;
+    for (const p of candidatePlugins) {
+      const w =
+        p.widgets.find(
+          (item) =>
+            item.resource === cfg.resource &&
+            Boolean(item.onLoad) &&
+            (item.type === "table" || item.type === "list"),
+        ) ||
+        p.widgets.find(
+          (item) =>
+            item.resource === cfg.resource &&
+            Boolean(item.onLoad) &&
+            item.type === "map",
+        );
+      if (w) return { plugin: p, widget: w };
+    }
+    return null;
+  })();
+  const sourcePlugin = resolvedSource?.plugin;
+  const sourceWidget = resolvedSource?.widget;
 
   const lookup = useQuery({
-    queryKey: ["smart-ref", field.name, sourcePlugin?.id, sourceWidget?.id],
-    enabled: Boolean(sourcePlugin?.id && sourceWidget?.id && !manual),
+    queryKey: [
+      "smart-ref",
+      field.name,
+      sourcePlugin?.id,
+      sourceWidget?.id,
+      sourceWidget?.onLoad,
+    ],
+    enabled: Boolean(
+      sourcePlugin?.id && sourceWidget?.id && sourceWidget?.onLoad && !manual,
+    ),
     queryFn: () =>
-      fetchWidgetData(sourcePlugin!.id, sourceWidget!, { limit: 60 }),
+      fetchWidgetData(
+        sourcePlugin!.id,
+        sourceWidget!,
+        { limit: 60 },
+        sourceWidget!.onLoad,
+      ),
     staleTime: 60_000,
     retry: false,
   });

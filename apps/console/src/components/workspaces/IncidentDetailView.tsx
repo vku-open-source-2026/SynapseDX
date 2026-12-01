@@ -5,7 +5,6 @@ import { useContext, useMemo, useState } from "react";
 import { ArrowLeft, ChevronDown, MapPin, MessageSquare, Send, ShieldCheck, Siren, Sparkles, Wrench } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
 import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRecordActions } from "./ActionStyle";
-import { useI18n } from "../../lib/i18n-context";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { MarkdownView } from "./CollectionViews";
@@ -61,7 +60,6 @@ export function IncidentDetailView({
   onCreateMaintenance?: () => void;
   onEscalateSos?: () => void;
 }) {
-  const { lang } = useI18n();
   const actions = useContext(WorkspaceActions);
   const [comment, setComment] = useState("");
   const [internal, setInternal] = useState(false);
@@ -209,7 +207,7 @@ export function IncidentDetailView({
         </span>
         {shownPrimary.map((w) => {
           const { Icon, button } = actionVisualFor(w);
-          const displayTitle = localizeActionTitle(w.title, lang);
+          const displayTitle = localizeActionTitle(w.title, "vi");
           return (
             <button
               key={w.id}
@@ -263,7 +261,7 @@ export function IncidentDetailView({
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
                   >
                     <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
-                    <span className="truncate">{localizeActionTitle(w.title, lang)}</span>
+                    <span className="truncate">{localizeActionTitle(w.title, "vi")}</span>
                   </button>
                 );
               })}

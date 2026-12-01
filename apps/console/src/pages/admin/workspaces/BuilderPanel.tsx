@@ -1029,6 +1029,22 @@ function WidgetEditor({
                   }
                 />
               </Field>
+              {widget.workflowArtifactId &&
+              isSafeWorkflowArtifactId(widget.workflowArtifactId) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs dark:border-sky-900 dark:bg-sky-950/40">
+                  <span className="truncate font-medium text-sky-900 dark:text-sky-200">
+                    {boundArtifact?.name ?? widget.workflowArtifactId}
+                  </span>
+                  <a
+                    href="/admin/workflows"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 font-semibold text-sky-700 hover:underline dark:text-sky-300"
+                  >
+                    Xem đồ thị Workflow (DAG) ↗
+                  </a>
+                </div>
+              ) : null}
 
               {artifactsError ? (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">

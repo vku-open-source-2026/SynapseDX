@@ -92,7 +92,10 @@ export function RecordTable({
   const columns =
     widget.resource === "incidents" && rawColumns.includes("status")
       ? rawColumns.filter(
-          (c) => c !== "ai_suggested_action" && c !== "ai_confidence_score",
+          (c) =>
+            c !== "ai_verification_status" &&
+            c !== "ai_suggested_action" &&
+            c !== "ai_confidence_score",
         )
       : rawColumns;
   const rawRows = data?.rows || [];
@@ -263,7 +266,7 @@ export function RecordTable({
               {columns.map((column) => (
                 <th
                   key={column}
-                  className="whitespace-nowrap px-4 py-3 font-medium text-dx-muted"
+                  className="whitespace-nowrap px-2.5 py-2.5 font-medium text-dx-muted"
                   aria-sort={
                     sort?.field === column
                       ? sort.asc
@@ -274,7 +277,7 @@ export function RecordTable({
                 >
                   <button
                     type="button"
-                    className="flex items-center gap-2"
+                    className="flex items-center gap-1.5"
                     aria-label={fill(m.workspace.sortBy, {
                       field: fieldLabel(column),
                     })}
@@ -290,7 +293,7 @@ export function RecordTable({
                   </button>
                 </th>
               ))}
-              <th className="px-3">
+              <th className="sticky right-0 z-20 bg-dx-subtle px-2.5">
                 <span className="sr-only">{m.workspace.detailsLabel}</span>
               </th>
             </tr>
@@ -305,10 +308,10 @@ export function RecordTable({
                   <td
                     key={column}
                     className={cn(
-                      "px-4 py-3.5",
+                      "px-2.5 py-2.5",
                       column === "status"
-                        ? "min-w-[175px] whitespace-normal"
-                        : "max-w-[19rem] truncate",
+                        ? "min-w-[140px] whitespace-normal"
+                        : "max-w-[13.5rem] truncate",
                     )}
                     title={safeCellText(row[column])}
                   >
@@ -419,7 +422,7 @@ export function RecordTable({
                     )}
                   </td>
                 ))}
-                <td className="px-3">
+                <td className="sticky right-0 bg-dx-surface/95 px-2.5 backdrop-blur-sm group-hover:bg-dx-subtle/95">
                   {(() => {
                     const id = String(row.id ?? "");
                     const params =
