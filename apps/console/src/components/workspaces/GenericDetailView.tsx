@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Generic Redmine-style full-page detail for wiki / iot / tasks / etc. No raw IDs. */
 import { useMemo, useState } from "react";
-import { ArrowLeft, MapPin } from "lucide-react";
+import { ArrowLeft, Cpu, MapPin } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
 import { actionVisualFor } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
@@ -10,6 +10,7 @@ import { StructuredValue } from "./StructuredFieldView";
 import { MarkdownView } from "./CollectionViews";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { Esp32FirmwareDialog } from "./Esp32FirmwareDialog";
 
 function Empty() {
   return (
@@ -92,6 +93,7 @@ export function GenericDetailView({
 
   const mapPoint = useMemo(() => extractLatLng(record), [record]);
   const [mapOpen, setMapOpen] = useState(false);
+  const [firmwareOpen, setFirmwareOpen] = useState(false);
 
   return (
     <div className="space-y-5">
@@ -148,7 +150,19 @@ export function GenericDetailView({
             </button>
           );
         })}
-        {!recordActions.length ? <span className="text-xs text-dx-muted">Không có thao tác khả dụng.</span> : null}
+        {resource === "iot" ? (
+          <button
+            type="button"
+            onClick={() => setFirmwareOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-700"
+          >
+            <Cpu size={14} />
+            Xuất code ESP32
+          </button>
+        ) : null}
+        {!recordActions.length && resource !== "iot" ? (
+          <span className="text-xs text-dx-muted">Không có thao tác khả dụng.</span>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-12 gap-5">
@@ -207,6 +221,11 @@ export function GenericDetailView({
           </div>
         </div>
       </div>
+      <Esp32FirmwareDialog
+        open={firmwareOpen}
+        onClose={() => setFirmwareOpen(false)}
+        record={record}
+      />
       {mapPoint ? (
         <AddressMapPopup
           open={mapOpen}

@@ -338,7 +338,9 @@ function FormWidget({
           if (editedFields.current.has(field.name)) return [field.name, current[field.name] ?? ""];
           const bound = field.selectionPath
             ? field.selectionPath.split(".").reduce<unknown>((value, key) => value && typeof value === "object" && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined, row)
-            : field.name === "record_id" || (field.type !== "file" && index === 0 && /_id$/.test(field.name)) ? row.id : row[field.name];
+            : field.name === "record_id" || (field.type !== "file" && index === 0 && /_id$/.test(field.name))
+              ? (row.id ?? (row as Record<string, unknown>)._id)
+              : row[field.name];
           const transitionValue =
             field.type === "select" && field.options?.length === 1
               ? field.defaultValue ?? field.options[0]
@@ -369,7 +371,19 @@ function FormWidget({
       // rendered read-only/hidden — otherwise workflows reject missing IDs.
       // Other readOnly fields (asset_name, location_address, ...) are display-only.
       if (field.readOnly && field.name !== "incident_id" && field.name !== "record_id") continue;
-      const raw = (values[field.name] ?? "").trim();
+      let raw = (values[field.name] ?? "").trim();
+      // Some dataset rows expose the identifier as `_id`, and a form opened
+      // from a deep link can arrive before the field state is hydrated. Fall
+      // back to the selected record so generic update/delete workflows never
+      // reject a valid ticket with `record_id_invalid`.
+      if (
+        !raw &&
+        (field.name === "incident_id" || field.name === "record_id") &&
+        selected?.row
+      ) {
+        const row = selected.row as Record<string, unknown>;
+        raw = String(row.id ?? row._id ?? "").trim();
+      }
       if (field.required && !raw) {
         setError(fill(m.workspace.fieldRequired, { label: field.label }));
         return;
