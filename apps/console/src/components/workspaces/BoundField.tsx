@@ -211,35 +211,121 @@ export function BoundField({
         onChange={(event) => onChange(String(event.target.checked))}
       />
     );
+  if (field.type === "text" && (field.name === "priority" || field.name === "severity") && !field.options?.length && !field.optionsResource) {
+    const presets = ["low", "medium", "high", "critical"];
+    const hasCustom = Boolean(value && !presets.includes(value));
+    return (
+      <select
+        {...common}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Choose an option</option>
+        {hasCustom ? <option value={value}>{formatEnumLabel(value)}</option> : null}
+        {presets.map((option) => (
+          <option key={option} value={option}>
+            {formatEnumLabel(option)}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (field.type === "text" && field.name === "scheduled_date") {
+    return (
+      <input
+        {...common}
+        type="date"
+        value={value.slice(0, 10)}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
   if (["textarea", "json", "markdown"].includes(field.type)) {
     if (field.type === "markdown") {
       return (
         <MarkdownEditor id={id} value={value} onChange={onChange} disabled={false} />
       );
     }
+    const arrayJson = /objectives|phases|actions|lessons|recommendations|items|tags/.test(field.name);
     return (
-      <textarea
-        {...common}
-        rows={4}
-        maxLength={50000}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        spellCheck={field.type !== "json"}
-      />
+      <div>
+        <textarea
+          {...common}
+          rows={field.type === "json" ? 3 : 4}
+          maxLength={50000}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          spellCheck={field.type !== "json"}
+        />
+        {field.type === "json" && !value.trim() && !field.readOnly ? (
+          <button
+            type="button"
+            onClick={() => onChange(arrayJson ? "[]" : "{}")}
+            className="mt-1 text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300"
+          >
+            Chèn mẫu {arrayJson ? "[]" : "{}"}
+          </button>
+        ) : null}
+      </div>
     );
   }
+  const activeSosEvent =
+    field.name === "emergency_event_id" && !field.readOnly && typeof window !== "undefined"
+      ? (() => {
+          try {
+            const raw = window.sessionStorage.getItem("synapsedx.activeSosEvent");
+            if (!raw) return null;
+            const parsed = JSON.parse(raw) as { id?: string; label?: string };
+            return parsed.id && parsed.id !== value ? parsed : null;
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+  const isPeriodField =
+    field.type === "text" &&
+    (field.name === "reporting_period_start" || field.name === "reporting_period_end");
   return (
-    <input
-      {...common}
-      type={
-        ["number", "date", "datetime-local", "email"].includes(field.type)
-          ? field.type
-          : "text"
-      }
-      step={field.type === "number" ? "any" : undefined}
-      value={value}
-      maxLength={4000}
-      onChange={(event) => onChange(event.target.value)}
-    />
+    <div>
+      <input
+        {...common}
+        type={
+          ["number", "date", "datetime-local", "email"].includes(field.type)
+            ? field.type
+            : "text"
+        }
+        step={field.type === "number" ? "any" : undefined}
+        value={value}
+        maxLength={4000}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {activeSosEvent ? (
+        <button
+          type="button"
+          onClick={() => onChange(activeSosEvent.id!)}
+          className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
+        >
+          Dùng sự kiện đang xem: {activeSosEvent.label || activeSosEvent.id}
+        </button>
+      ) : null}
+      {isPeriodField && !field.readOnly ? (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {[
+            { label: "-24h UTC", offsetMs: -86_400_000 },
+            { label: "Hiện tại UTC", offsetMs: 0 },
+            { label: "+24h UTC", offsetMs: 86_400_000 },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => onChange(new Date(Date.now() + preset.offsetMs).toISOString())}
+              className="rounded-md border border-dx-line bg-dx-subtle px-2 py-0.5 text-[11px] font-medium text-dx-muted hover:text-dx-fg"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }

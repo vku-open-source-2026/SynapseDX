@@ -165,7 +165,7 @@ export function resolveTicketFlow(
     ];
 
     let currentIndex = 0;
-    let recommendedFormKeywords = ["verify", "acknowledge", "reject"];
+    let recommendedFormKeywords = ["acknowledge", "assign", "reject"];
     if (isRejected) {
       currentIndex = 0;
       recommendedFormKeywords = [];
@@ -174,7 +174,7 @@ export function resolveTicketFlow(
       recommendedFormKeywords = [];
     } else if (status === "resolved") {
       currentIndex = 4;
-      recommendedFormKeywords = ["close", "verify"];
+      recommendedFormKeywords = ["verify", "close"];
     } else if (["investigating", "in_progress", "waiting_approval"].includes(status)) {
       currentIndex = 3;
       recommendedFormKeywords = ["resolve", "comment"];
@@ -183,13 +183,13 @@ export function resolveTicketFlow(
       recommendedFormKeywords = ["resolve", "comment"];
     } else if (status === "acknowledged" || aiStatus === "verified") {
       currentIndex = 1;
-      recommendedFormKeywords = ["assign", "reject"];
+      recommendedFormKeywords = ["assign", "investigate", "reject"];
     } else {
       currentIndex = 0;
       recommendedFormKeywords =
         aiTriage?.suggestedAction === "reject"
-          ? ["reject", "verify", "acknowledge"]
-          : ["verify", "acknowledge", "reject"];
+          ? ["reject", "acknowledge", "assign"]
+          : ["acknowledge", "assign", "reject"];
     }
 
     const isTerminal = isRejected || status === "closed";
@@ -493,7 +493,7 @@ export function resolveTicketFlow(
       isUnverified: currentIndex === 0,
       terminalLabel: isRejected ? "Đã hủy sự kiện" : undefined,
       aiTriage,
-      recommendedFormKeywords: currentIndex === 3 ? [] : ["close", "progress", "dispatch"],
+      recommendedFormKeywords: currentIndex === 3 ? [] : ["advance", "progress", "update"],
     };
   }
 
@@ -521,7 +521,7 @@ export function resolveTicketFlow(
       isUnverified: currentIndex === 0,
       terminalLabel: isRejected ? "Bị trả lại / Từ chối" : undefined,
       aiTriage,
-      recommendedFormKeywords: currentIndex === 2 ? [] : ["submit", "approve", "publish"],
+      recommendedFormKeywords: currentIndex === 2 ? [] : ["submit", "review", "approve", "publish"],
     };
   }
 

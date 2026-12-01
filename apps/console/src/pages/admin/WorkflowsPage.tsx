@@ -379,7 +379,7 @@ export function WorkflowsPage() {
         ) : null}
       </Card>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <Card className="overflow-hidden">
           <CardHeader
             eyebrow="Saved artifacts"

@@ -4,7 +4,7 @@
 import { useContext, useMemo, useState } from "react";
 import { ArrowLeft, ChevronDown, MapPin, MessageSquare, Send, Sparkles, Wrench } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
-import { actionVisualFor } from "./ActionStyle";
+import { actionVisualFor, isDestructiveAction, partitionRecordActions } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { MarkdownView } from "./CollectionViews";
@@ -65,18 +65,8 @@ export function IncidentDetailView({
   const [error, setError] = useState<string | null>(null);
 
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
-  const recordActions = useMemo(
-    () =>
-      widgets
-        .filter((w) => w.type === "form" && w.resource === resource && w.action !== "create")
-        .sort((a, b) => {
-          const score = (w: RuntimeWidget) => {
-            const hay = `${w.id} ${w.title}`.toLowerCase();
-            if (!flow.supported || !flow.recommendedFormKeywords.length) return 0;
-            return flow.recommendedFormKeywords.some((kw) => hay.includes(kw)) ? 2 : 0;
-          };
-          return score(b) - score(a);
-        }),
+  const { primary: shownPrimary, secondary } = useMemo(
+    () => partitionRecordActions(widgets, resource, flow, 3),
     [widgets, resource, flow],
   );
 
@@ -188,72 +178,62 @@ export function IncidentDetailView({
       ) : null}
 
       {/* Primary actions for current lifecycle stage + secondary dropdown + 1-click Maintenance bridge */}
-      {(() => {
-        const primary = recordActions.filter((w) => {
-          const hay = `${w.id} ${w.title}`.toLowerCase();
-          return flow.recommendedFormKeywords.some((kw) => hay.includes(kw));
-        }).slice(0, 3);
-        const primarySet = new Set(primary.map((w) => w.id));
-        const shownPrimary = primary.length > 0 ? primary : recordActions.slice(0, 3);
-        const secondary = recordActions.filter((w) => !primarySet.has(w.id) && !shownPrimary.some((p) => p.id === w.id));
-        return (
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
-            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
-              Thao tác bước hiện tại:
-            </span>
-            {shownPrimary.map((w) => {
-              const { Icon, button } = actionVisualFor(w);
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() => onOpenAction(w)}
-                  title={w.title}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}
-                >
-                  <Icon size={14} />
-                  {w.title}
-                </button>
-              );
-            })}
-            {onCreateMaintenance ? (
-              <button
-                type="button"
-                onClick={onCreateMaintenance}
-                title="Chuyển sang Xưởng bảo trì với thông tin tài sản và sự cố được điền sẵn"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 shadow-sm hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
-              >
-                <Wrench size={14} />
-                Tạo lệnh bảo trì ↗
-              </button>
-            ) : null}
-            {secondary.length > 0 ? (
-              <details className="relative ml-auto">
-                <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
-                  Thao tác khác ({secondary.length})
-                  <ChevronDown size={13} />
-                </summary>
-                <div className="absolute right-0 z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
-                  {secondary.map((w) => {
-                    const { Icon } = actionVisualFor(w);
-                    return (
-                      <button
-                        key={w.id}
-                        type="button"
-                        onClick={() => onOpenAction(w)}
-                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle"
-                      >
-                        <Icon size={13} className="shrink-0 text-dx-muted" />
-                        <span className="truncate">{w.title}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </details>
-            ) : null}
-          </div>
-        );
-      })()}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
+        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
+          Thao tác bước hiện tại:
+        </span>
+        {shownPrimary.map((w) => {
+          const { Icon, button } = actionVisualFor(w);
+          return (
+            <button
+              key={w.id}
+              type="button"
+              onClick={() => onOpenAction(w)}
+              title={w.title}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}
+            >
+              <Icon size={14} />
+              {w.title}
+            </button>
+          );
+        })}
+        {onCreateMaintenance ? (
+          <button
+            type="button"
+            onClick={onCreateMaintenance}
+            title="Chuyển sang Xưởng bảo trì với thông tin tài sản và sự cố được điền sẵn"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 shadow-sm hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
+          >
+            <Wrench size={14} />
+            Tạo lệnh bảo trì ↗
+          </button>
+        ) : null}
+        {secondary.length > 0 ? (
+          <details className="relative ml-auto">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
+              Thao tác khác ({secondary.length})
+              <ChevronDown size={13} />
+            </summary>
+            <div className="absolute right-0 z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
+              {secondary.map((w) => {
+                const { Icon } = actionVisualFor(w);
+                const destructive = isDestructiveAction(w);
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => onOpenAction(w)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
+                  >
+                    <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
+                    <span className="truncate">{w.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        ) : null}
+      </div>
 
       {preReviewSlot}
 

@@ -409,6 +409,17 @@ export function StructuredValue({
   }
 
   if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^[a-f0-9]{24}$/i.test(trimmed) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+      return (
+        <span
+          title={trimmed}
+          className="inline-flex items-center rounded-md border border-dx-line bg-dx-subtle/80 px-2 py-0.5 font-mono text-[11px] font-medium text-dx-muted"
+        >
+          #…{trimmed.slice(-6)}
+        </span>
+      );
+    }
     const formattedDate = formatDateTime(value);
     if (formattedDate) {
       return (
@@ -496,7 +507,7 @@ export function StructuredValue({
               className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
             >
               <Tag size={10} />
-              {String(item)}
+              {formatEnumLabel(item)}
             </span>
           ))}
         </div>

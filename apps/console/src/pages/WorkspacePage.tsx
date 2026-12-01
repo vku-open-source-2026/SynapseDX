@@ -323,9 +323,9 @@ export function WorkspacePage() {
         </div>
         <nav
           aria-label="App navigation"
-          className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3"
+          className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-2.5"
         >
-          <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+          <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
             Operations
           </p>
           <WorkspaceSidebarItem
@@ -364,8 +364,8 @@ export function WorkspacePage() {
             })}
           {common ? (
             <>
-              <div className="mx-3 my-2.5 border-t border-dx-line" />
-              <p className="px-3 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+              <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
                 Team collaboration
               </p>
               <WorkspaceSidebarItem
@@ -397,7 +397,7 @@ export function WorkspacePage() {
             </>
           ) : null}
         </nav>
-        <div className="border-t border-dx-line p-3">
+        <div className="border-t border-dx-line p-2.5">
           {access.data?.isOrganizationAdmin ? (
             <>
               <a href="/admin" className="workspace-nav-item">

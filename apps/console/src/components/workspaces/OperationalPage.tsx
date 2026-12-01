@@ -368,8 +368,32 @@ export function OperationalPage({
     "dispatch",
     "eop",
     "sitrep",
+    "events",
+    "afterAction",
     "mutualAid",
   ].includes(selected?.resource || "");
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      plugin.product === "sos" &&
+      selected?.resource === "events" &&
+      current?.row?.id
+    ) {
+      try {
+        const row = current.row as Record<string, unknown>;
+        const id = String(row.id ?? row._id ?? "").trim();
+        const label = String(row.title ?? row.event_code ?? id).trim();
+        if (id) {
+          window.sessionStorage.setItem(
+            "synapsedx.activeSosEvent",
+            JSON.stringify({ id, label }),
+          );
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [plugin.product, selected?.resource, current?.row]);
   const isRecommendedAction = (widget: RuntimeWidget) => {
     if (!currentFlow?.supported || !currentFlow.recommendedFormKeywords.length) {
       return false;
@@ -579,12 +603,17 @@ export function OperationalPage({
                             const title = String(current.row.title ?? "").trim();
                             const desc = String(current.row.description ?? "").trim();
                             const code = String(current.row.incident_number ?? current.row.id ?? "").trim();
+                            const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+                            const sev = String(current.row.severity ?? "").trim().toLowerCase();
+                            const priority = ["low", "medium", "high", "critical"].includes(sev) ? sev : "medium";
                             window.sessionStorage.setItem(
                               "synapsedx.prefill.maintenance-create",
                               JSON.stringify({
                                 ...(assetId ? { asset_id: assetId } : {}),
                                 title: title ? `[Bảo trì từ ${code}] ${title}` : "",
                                 description: desc,
+                                priority,
+                                scheduled_date: tomorrow,
                               }),
                             );
                             window.sessionStorage.setItem("synapsedx.openForm", "maintenance-create");
@@ -626,6 +655,101 @@ export function OperationalPage({
                   sharePath={sharePath}
                   onCopyLink={() => void copyShareLink()}
                   copied={copied}
+                  preReviewSlot={
+                    reviewableResource && current ? (
+                      <DecisionPreReviewCard
+                        resource={selected?.resource}
+                        record={current.row}
+                        onApplySuggestion={handleApplyAiSuggestion}
+                      />
+                    ) : null
+                  }
+                  lifecycleLinks={
+                    plugin.product === "sos" && selected.resource === "events"
+                      ? (() => {
+                          const row = current.row as Record<string, unknown>;
+                          const eventId = String(row.id ?? row._id ?? "").trim();
+                          const eventTitle = String(row.title ?? row.event_code ?? eventId).trim();
+                          const severity = String(row.severity ?? "high").trim().toLowerCase();
+                          const jump = (
+                            pageSlug: string,
+                            formId: string,
+                            prefill: Record<string, unknown>,
+                          ) => {
+                            try {
+                              window.sessionStorage.setItem(
+                                `synapsedx.prefill.${formId}`,
+                                JSON.stringify(prefill),
+                              );
+                              window.sessionStorage.setItem("synapsedx.openForm", formId);
+                            } catch {
+                              // Ignore storage errors
+                            }
+                            void navigate({
+                              to: "/workspace",
+                              search: {
+                                product: "sos",
+                                page: pageSlug,
+                                section: undefined,
+                                module: undefined,
+                                record: undefined,
+                                resource: undefined,
+                                widget: undefined,
+                              },
+                            });
+                          };
+                          const now = new Date();
+                          const minus24 = new Date(now.getTime() - 86_400_000);
+                          return [
+                            {
+                              id: "bridge-eop",
+                              label: "Tạo EOP",
+                              title: "Mở EOP console và điền sẵn Sự kiện khẩn cấp này",
+                              onClick: () =>
+                                jump("sos-eop-console", "eop-create", {
+                                  emergency_event_id: eventId,
+                                  title: `[EOP] ${eventTitle}`,
+                                }),
+                            },
+                            {
+                              id: "bridge-dispatch",
+                              label: "Điều phối",
+                              title: "Mở Dispatch board và tạo lệnh điều phối cho sự kiện này",
+                              onClick: () =>
+                                jump("sos-dispatch-board", "dispatch-create", {
+                                  emergency_event_id: eventId,
+                                  task_title: `Điều phối ứng phó · ${eventTitle}`,
+                                  priority: ["low", "medium", "high", "critical"].includes(severity)
+                                    ? severity
+                                    : "high",
+                                }),
+                            },
+                            {
+                              id: "bridge-sitrep",
+                              label: "Tạo SITREP",
+                              title: "Mở Situation report desk với kỳ báo cáo 24h điền sẵn",
+                              onClick: () =>
+                                jump("sos-sitrep-desk", "sitrep-create", {
+                                  emergency_event_id: eventId,
+                                  title: `SITREP · ${eventTitle}`,
+                                  reporting_period_start: minus24.toISOString(),
+                                  reporting_period_end: now.toISOString(),
+                                }),
+                            },
+                            {
+                              id: "bridge-aar",
+                              label: "Tổng kết AAR",
+                              title: "Mở After-action review và gắn sẵn Sự kiện khẩn cấp",
+                              onClick: () =>
+                                jump("sos-after-action", "aar-create", {
+                                  emergency_event_id: eventId,
+                                  title: `AAR · ${eventTitle}`,
+                                }),
+                            },
+                          ];
+                        })()
+                      : undefined
+                  }
                 />
               )}
             </div>

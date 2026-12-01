@@ -61,6 +61,39 @@ const SOFT: Record<string, string> = {
   rose: "border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200",
 };
 
+export function isDestructiveAction(
+  widget: Pick<RuntimeWidget, "id" | "title" | "action"> & { workflowRef?: { name?: string } },
+): boolean {
+  return widget.action === "delete" || /\b(delete|remove|retire|purge|xóa|gỡ)\b/i.test(hayOf(widget));
+}
+
+export function partitionRecordActions(
+  widgets: RuntimeWidget[],
+  resource: string,
+  flow: { supported: boolean; currentIndex: number; recommendedFormKeywords: string[] },
+  maxPrimary = 3,
+): { primary: RuntimeWidget[]; secondary: RuntimeWidget[] } {
+  const candidates = widgets.filter(
+    (w) => w.type === "form" && w.resource === resource && w.action !== "create",
+  );
+  const rank = (w: RuntimeWidget): number => {
+    if (isDestructiveAction(w)) return 1000;
+    if (!flow.supported || !flow.recommendedFormKeywords.length) return 100;
+    const hay = hayOf(w);
+    const matchIdx = flow.recommendedFormKeywords.findIndex((kw) => hay.includes(kw));
+    if (matchIdx >= 0) return matchIdx;
+    if (flow.currentIndex === 0 && /\b(close|cancel|archive)\b/.test(hay)) return 500;
+    return 100;
+  };
+  const sorted = [...candidates].sort((a, b) => rank(a) - rank(b));
+  const recommended = sorted.filter((w) => rank(w) < 100);
+  const fallbackSafe = sorted.filter((w) => !isDestructiveAction(w) && rank(w) < 500);
+  const primary = (recommended.length > 0 ? recommended : fallbackSafe).slice(0, maxPrimary);
+  const primaryIds = new Set(primary.map((w) => w.id));
+  const secondary = sorted.filter((w) => !primaryIds.has(w.id));
+  return { primary, secondary };
+}
+
 export function actionVisualFor(widget: Pick<RuntimeWidget, "id" | "title" | "action"> & { workflowRef?: { name?: string } }): ActionVisual {
   const hay = hayOf(widget);
   const has = (...keys: string[]) => keys.some((k) => hay.includes(k));

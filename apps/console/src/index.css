@@ -175,10 +175,10 @@ html.dark :is(#admin-main, [role='dialog'], [aria-live]) {
   .designer-tool:disabled { opacity: .3; cursor: default; }
 }
 
-.workspace-nav-item { display:flex; width:100%; align-items:center; gap:.65rem; border-radius:.55rem; padding:.65rem .8rem; text-align:left; font-size:.72rem; color:var(--color-dx-muted); transition:background .15s,color .15s; }
+.workspace-nav-item { display:flex; width:100%; align-items:center; gap:.55rem; border-radius:.55rem; padding:.42rem .65rem; text-align:left; font-size:.73rem; line-height:1.25; color:var(--color-dx-muted); transition:background .15s,color .15s; }
 .workspace-nav-item:hover { background:var(--color-dx-subtle); color:var(--color-dx-fg); }
-.workspace-nav-item.workspace-nav-action { padding-right:2.25rem; }
-.workspace-nav-item.workspace-nav-indent { padding-left:2.25rem; }
+.workspace-nav-item.workspace-nav-action { padding-right:1.85rem; }
+.workspace-nav-item.workspace-nav-indent { padding-left:2rem; }
 .workspace-nav-active { background:#e8f5f2; color:#14796f; font-weight:600; }
 .dark .workspace-nav-active { background:#11372f; color:#70d2bb; }
 .map-control { display:flex; align-items:center; justify-content:center; width:2rem; height:2rem; border-radius:.35rem; color:#425966; }

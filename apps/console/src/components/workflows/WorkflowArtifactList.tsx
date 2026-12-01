@@ -89,12 +89,12 @@ export function WorkflowArtifactList({
       </div>
       <TableShell>
         <Thead>
-          <Th>Workflow</Th>
-          <Th>State</Th>
-          <Th>Rev</Th>
-          <Th>Nodes</Th>
-          <Th>Secrets</Th>
-          <Th>Updated</Th>
+          <Th className="px-2.5 py-2">Workflow</Th>
+          <Th className="px-2.5 py-2">State</Th>
+          <Th className="px-2.5 py-2">Rev</Th>
+          <Th className="px-2.5 py-2">Nodes</Th>
+          <Th className="px-2.5 py-2">Secrets</Th>
+          <Th className="px-2.5 py-2">Updated</Th>
         </Thead>
         <tbody>
           {filtered.map((artifact) => (
@@ -102,7 +102,7 @@ export function WorkflowArtifactList({
               key={artifact.id}
               className={selectedId === artifact.id ? 'bg-sky-50/70 dark:bg-sky-950/30' : undefined}
             >
-              <Td className="max-w-[200px]">
+              <Td className="max-w-[155px] px-2.5 py-2">
                 <button
                   type="button"
                   className="group max-w-full text-left"
@@ -116,19 +116,19 @@ export function WorkflowArtifactList({
                   </span>
                 </button>
               </Td>
-              <Td className="whitespace-nowrap"><Pill tone={stateTone(artifact)}>{stateLabel(artifact)}</Pill></Td>
-              <Td className="whitespace-nowrap">
+              <Td className="whitespace-nowrap px-2.5 py-2"><Pill tone={stateTone(artifact)}>{stateLabel(artifact)}</Pill></Td>
+              <Td className="whitespace-nowrap px-2.5 py-2">
                 <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                   v{artifact.revision}
                 </span>
               </Td>
-              <Td className="whitespace-nowrap">
+              <Td className="whitespace-nowrap px-2.5 py-2">
                 <span className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
                   {artifact.nodeCount}
                 </span>
               </Td>
-              <Td className="whitespace-nowrap font-mono text-xs">{artifact.credentialRedactions.length}</Td>
-              <Td className="whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">{relativeTime(artifact.updatedAt)}</Td>
+              <Td className="whitespace-nowrap px-2.5 py-2 font-mono text-xs">{artifact.credentialRedactions.length}</Td>
+              <Td className="whitespace-nowrap px-2.5 py-2 text-xs text-slate-500 dark:text-slate-400">{relativeTime(artifact.updatedAt)}</Td>
             </Tr>
           ))}
         </tbody>

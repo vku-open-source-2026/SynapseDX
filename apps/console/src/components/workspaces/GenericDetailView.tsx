@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Generic Redmine-style full-page detail for wiki / iot / tasks / etc. No raw IDs. */
 import { useMemo, useState } from "react";
-import { ArrowLeft, Cpu, MapPin } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, Cpu, MapPin } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
-import { actionVisualFor } from "./ActionStyle";
+import { actionVisualFor, isDestructiveAction, partitionRecordActions } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { StructuredValue } from "./StructuredFieldView";
 import { MarkdownView } from "./CollectionViews";
@@ -39,10 +39,27 @@ const HIDE_KEYS = new Set([
 ]);
 
 function friendlyTitle(record: Record<string, unknown>): string {
+  const rec = record as Record<string, unknown>;
   return (
-    safeCellText(record.title ?? record.name ?? (record as Record<string, unknown>).incident_number ?? record.id).trim() ||
-    "Chi tiết"
+    safeCellText(
+      rec.title ??
+        rec.name ??
+        rec.task_title ??
+        rec.event_code ??
+        rec.work_order_number ??
+        rec.report_code ??
+        rec.plan_code ??
+        rec.incident_number ??
+        rec.id,
+    ).trim() || "Chi tiết"
   );
+}
+
+export interface LifecycleLinkAction {
+  id: string;
+  label: string;
+  title?: string;
+  onClick: () => void;
 }
 
 export function GenericDetailView({
@@ -54,6 +71,8 @@ export function GenericDetailView({
   sharePath,
   onCopyLink,
   copied,
+  preReviewSlot,
+  lifecycleLinks,
 }: {
   record: Record<string, unknown>;
   resource: string;
@@ -63,20 +82,12 @@ export function GenericDetailView({
   sharePath: string | null;
   onCopyLink: () => void;
   copied: boolean;
+  preReviewSlot?: React.ReactNode;
+  lifecycleLinks?: LifecycleLinkAction[];
 }) {
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
-  const recordActions = useMemo(
-    () =>
-      widgets
-        .filter((w) => w.type === "form" && w.resource === resource && w.action !== "create")
-        .sort((a, b) => {
-          const score = (w: RuntimeWidget) => {
-            const hay = `${w.id} ${w.title}`.toLowerCase();
-            if (!flow.supported || !flow.recommendedFormKeywords.length) return 0;
-            return flow.recommendedFormKeywords.some((kw) => hay.includes(kw)) ? 2 : 0;
-          };
-          return score(b) - score(a);
-        }),
+  const { primary: shownPrimary, secondary } = useMemo(
+    () => partitionRecordActions(widgets, resource, flow, 3),
     [widgets, resource, flow],
   );
 
@@ -140,8 +151,10 @@ export function GenericDetailView({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
-        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">Thao tác:</span>
-        {recordActions.map((w) => {
+        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
+          {flow.supported ? "Thao tác bước hiện tại:" : "Thao tác:"}
+        </span>
+        {shownPrimary.map((w) => {
           const { Icon, button } = actionVisualFor(w);
           return (
             <button key={w.id} type="button" onClick={() => onOpenAction(w)} title={w.title} className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}>
@@ -150,6 +163,18 @@ export function GenericDetailView({
             </button>
           );
         })}
+        {lifecycleLinks?.map((link) => (
+          <button
+            key={link.id}
+            type="button"
+            onClick={link.onClick}
+            title={link.title}
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 shadow-sm hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
+          >
+            {link.label}
+            <ArrowUpRight size={13} />
+          </button>
+        ))}
         {resource === "iot" ? (
           <button
             type="button"
@@ -160,10 +185,37 @@ export function GenericDetailView({
             Xuất code ESP32
           </button>
         ) : null}
-        {!recordActions.length && resource !== "iot" ? (
+        {secondary.length > 0 ? (
+          <details className="relative ml-auto">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
+              Thao tác khác ({secondary.length})
+              <ChevronDown size={13} />
+            </summary>
+            <div className="absolute right-0 z-30 mt-1.5 w-64 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
+              {secondary.map((w) => {
+                const { Icon } = actionVisualFor(w);
+                const destructive = isDestructiveAction(w);
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => onOpenAction(w)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
+                  >
+                    <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
+                    <span className="truncate">{w.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        ) : null}
+        {!shownPrimary.length && !secondary.length && !lifecycleLinks?.length && resource !== "iot" ? (
           <span className="text-xs text-dx-muted">Không có thao tác khả dụng.</span>
         ) : null}
       </div>
+
+      {preReviewSlot}
 
       <div className="grid grid-cols-12 gap-5">
         <div className="col-span-12 space-y-4 lg:col-span-8">
@@ -208,7 +260,21 @@ export function GenericDetailView({
               </button>
             ) : null}
             <dl className="mt-3 space-y-3">
-              {(["assigned_to", "assignee", "status", "severity", "updated_at", "created_at"] as const).map((k) => {
+              {([
+                "event_code",
+                "work_order_number",
+                "priority",
+                "severity",
+                "status",
+                "assigned_to",
+                "assignee",
+                "technician",
+                "assigned_resource_unit_id",
+                "asset_id",
+                "scheduled_date",
+                "updated_at",
+                "created_at",
+              ] as const).map((k) => {
                 if (!(k in record)) return null;
                 return (
                   <div key={k} className="flex items-start justify-between gap-3 border-b border-dx-line/60 pb-2 last:border-0 last:pb-0">

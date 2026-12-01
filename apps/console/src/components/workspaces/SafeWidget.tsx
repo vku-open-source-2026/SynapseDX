@@ -465,69 +465,104 @@ function FormWidget({
         disabled={disabled || submitting}
         className="space-y-3 disabled:opacity-60"
       >
-        {fields.map((field) => {
-          const id = `${prefix}-${field.name}`;
-          const setValue = (next: string) => {
-            editedFields.current.add(field.name);
-            setValues((current) => ({ ...current, [field.name]: next }));
-            setSaved(false);
-          };
-          // Hide raw technical IDs (incident_id/record_id) when bound to the
-          // open ticket — show a friendly ticket reference instead. The raw ID
-          // stays in form state for submit, but never clutters the UI.
-          const isSystemId =
-            (field.name === "incident_id" || field.name === "record_id") &&
-            widget.action !== "create" &&
-            selected &&
-            selected.resource === widget.resource;
-          if (isSystemId) {
-            const ticketRef =
-              String(
-                (selected.row as Record<string, unknown>)["incident_number"] ??
-                  (selected.row as Record<string, unknown>)["incident_code"] ??
-                  "",
-              ).trim() ||
-              String(selected.row.title ?? selected.row.name ?? "").trim() ||
-              String(selected.row.id ?? "").slice(0, 8);
-            return (
-              <div
-                key={JSON.stringify([field.name, selected.row.id])}
-                className="rounded-xl border border-dx-line bg-dx-subtle/50 px-3.5 py-2.5"
-              >
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-                  {m.workspace.processingTicket}
-                </p>
-                <p className="mt-1 truncate text-sm font-semibold text-dx-fg" title={String(selected.row.id)}>
-                  {ticketRef}
-                </p>
-              </div>
-            );
-          }
-          return (
-            <label
-              key={JSON.stringify([field.name, widget.action !== "create" && selected && selected.resource === widget.resource ? selected.row.id : null])}
-              htmlFor={id}
-              className="block text-sm font-medium text-slate-700 dark:text-slate-200"
-            >
-              <span>
-                {field.label}
-                {field.required ? (
-                  <span className="ml-0.5 text-red-500">*</span>
-                ) : null}
-              </span>
-              <div className="mt-1.5">
-                <BoundField
-                  field={field}
-                  id={id}
-                  value={values[field.name] ?? ""}
-                  onChange={setValue}
-                  installedId={preview ? undefined : installedId}
-                  widgetId={widget.id}
-                />
-              </div>
-            </label>
+        {(() => {
+          const optionalJsonSet = new Set(
+            fields
+              .filter((f) => f.type === "json" && !f.required)
+              .map((f) => f.name),
           );
-        })}
+          const collapseOptionalJson = optionalJsonSet.size >= 2;
+          const mainFields = collapseOptionalJson
+            ? fields.filter((f) => !optionalJsonSet.has(f.name))
+            : fields;
+          const advancedJsonFields = collapseOptionalJson
+            ? fields.filter((f) => optionalJsonSet.has(f.name))
+            : [];
+          const renderFieldItem = (field: (typeof fields)[number]) => {
+            const id = `${prefix}-${field.name}`;
+            const setValue = (next: string) => {
+              editedFields.current.add(field.name);
+              setValues((current) => ({ ...current, [field.name]: next }));
+              setSaved(false);
+            };
+            const isSystemId =
+              (field.name === "incident_id" || field.name === "record_id") &&
+              widget.action !== "create" &&
+              selected &&
+              selected.resource === widget.resource;
+            if (isSystemId) {
+              const rowRec = selected.row as Record<string, unknown>;
+              const rawId = String(rowRec.id ?? rowRec._id ?? "").trim();
+              const isOpaque =
+                /^[a-f0-9]{24}$/i.test(rawId) ||
+                /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawId);
+              const ticketRef =
+                String(
+                  rowRec["incident_number"] ??
+                    rowRec["incident_code"] ??
+                    rowRec["work_order_number"] ??
+                    rowRec["event_code"] ??
+                    rowRec["report_code"] ??
+                    rowRec["plan_code"] ??
+                    "",
+                ).trim() ||
+                String(rowRec["task_title"] ?? selected.row.title ?? selected.row.name ?? "").trim() ||
+                (isOpaque ? `#…${rawId.slice(-6)}` : rawId);
+              return (
+                <div
+                  key={JSON.stringify([field.name, selected.row.id])}
+                  className="rounded-xl border border-dx-line bg-dx-subtle/50 px-3.5 py-2.5"
+                >
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
+                    {m.workspace.processingTicket}
+                  </p>
+                  <p className="mt-1 truncate text-sm font-semibold text-dx-fg" title={rawId}>
+                    {ticketRef}
+                  </p>
+                </div>
+              );
+            }
+            return (
+              <label
+                key={JSON.stringify([field.name, widget.action !== "create" && selected && selected.resource === widget.resource ? selected.row.id : null])}
+                htmlFor={id}
+                className="block text-sm font-medium text-slate-700 dark:text-slate-200"
+              >
+                <span>
+                  {field.label}
+                  {field.required ? (
+                    <span className="ml-0.5 text-red-500">*</span>
+                  ) : null}
+                </span>
+                <div className="mt-1.5">
+                  <BoundField
+                    field={field}
+                    id={id}
+                    value={values[field.name] ?? ""}
+                    onChange={setValue}
+                    installedId={preview ? undefined : installedId}
+                    widgetId={widget.id}
+                  />
+                </div>
+              </label>
+            );
+          };
+          return (
+            <>
+              {mainFields.map(renderFieldItem)}
+              {advancedJsonFields.length > 0 ? (
+                <details className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
+                  <summary className="cursor-pointer text-xs font-semibold text-dx-fg">
+                    Cấu hình JSON nâng cao ({advancedJsonFields.length} trường — tuỳ chọn)
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    {advancedJsonFields.map(renderFieldItem)}
+                  </div>
+                </details>
+              ) : null}
+            </>
+          );
+        })()}
       </fieldset>
       {widget.action === "delete" ? (
         <label className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
