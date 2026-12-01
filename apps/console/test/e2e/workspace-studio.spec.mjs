@@ -273,6 +273,18 @@ async function setup(page, admin = true, apps = ["city", "sos"]) {
         items: [{ id: "project-1", name: "City improvements" }],
         total: 1,
       };
+    else if (path.endsWith("/workspace-overview"))
+      json = {
+        product: "city",
+        tenant: "org-a",
+        tasks: { total: 1, todo: 1, doing: 0, done: 0, mine: 0, completionPct: 0 },
+        projects: { total: 1 },
+        processes: { instances: 0, running: 0, completed: 0, completionPct: 0 },
+        approvals: { total: 0, pending: 0, decided: 0, throughputPct: 0 },
+        ocr: { jobs: 0, fields: 0, autoFields: 0, autoPct: 0 },
+        inbox: { total: 0, unread: 0 },
+        automation: { taskCompletionPct: 0, processCompletionPct: 0, approvalThroughputPct: 0, ocrAutoPct: 0, overallPct: 0 },
+      };
     else if (path.endsWith("/project-tasks"))
       json = {
         items: [
@@ -322,7 +334,7 @@ test("City and SOS keep separate Common workspace plugins and send the selected 
     .getByRole("button", { name: "SynapseCity SOS", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Response overview", exact: true })
+    .getByRole("link", { name: "Response overview", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Response overview" }),
@@ -339,7 +351,7 @@ test("City and SOS keep separate Common workspace plugins and send the selected 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(
-    page.getByRole("button", { name: "Common workspace", exact: true }),
+    page.getByRole("link", { name: "Common workspace", exact: true }),
   ).toBeVisible();
   await page.screenshot({
     path: TMP + "/dx-workspace-mobile.png",
@@ -515,15 +527,18 @@ test("map and record details preserve geometry, prefill contextual actions and c
   await page.getByRole("button", { name: "Fit all locations" }).click();
   await page.screenshot({ path: TMP + "/dx-business-map.png", fullPage: true });
   await page.getByRole("button", { name: "View Han River bridge" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Han River bridge", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Inspected this morning")).toBeVisible();
   await page.getByRole("button", { name: "Edit asset", exact: true }).click();
-  await expect(page.getByLabel("Record ID")).toHaveValue(record.id);
+  await expect(
+    page.getByRole("heading", { name: "Edit asset", exact: true }).first(),
+  ).toBeVisible();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
     record.name,
   );
-  await page.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByRole("button", { name: "View Han River bridge" }).click();
+  await page.getByRole("button", { name: "Quay lại", exact: true }).click();
   await page.getByRole("button", { name: "Delete asset", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Request deletion" }),
@@ -1329,7 +1344,7 @@ test("read-only query functions transform only declared widget sources", async (
   });
   await page.goto("/workspace?product=city&page=city-overview");
   await expect(
-    page.getByRole("button", { name: "Working lamp", exact: true }),
+    page.getByRole("link", { name: "View Working lamp", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Retired lamp", { exact: true })).toHaveCount(0);
   expect(reads).toEqual(["filtered-query"]);
@@ -1497,8 +1512,11 @@ test("query pagination honors a preset page size and record details use the clic
   await expect(page.getByText("51–60 of 60", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Previous", exact: true }).last().click();
   await expect(page.getByText("26–50 of 60", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "View second item 25", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("Details from second widget");
+  await page.getByRole("link", { name: "View second item 25", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "second item 25", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Details from second widget", { exact: true })).toBeVisible();
   expect(details).toEqual([{ widget: "second", action: "act-second-row" }]);
   expect(reads.filter(r => r.id === "second").map(r => r.offset)).toContain(25);
   expect(reads.every(r => r.limit === 25)).toBe(true);

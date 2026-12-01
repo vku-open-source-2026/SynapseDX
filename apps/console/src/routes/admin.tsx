@@ -37,9 +37,9 @@ export const Route = createFileRoute('/admin')({
     if (!loadSession()) {
       throw redirect({ to: '/login', search: { redirect: location.href }, replace: true });
     }
+    let context: ManagementContext;
     try {
-      const context = await api.get<ManagementContext>('/v1/capabilities/management/context');
-      if (!hasManagementAccess(context)) throw redirect({ to: '/workspace', search: { product: 'dx', page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }, replace: true });
+      context = await api.get<ManagementContext>('/v1/capabilities/management/context');
     } catch (error) {
       const status = (error as { status?: number })?.status;
       if (status === 401) {
@@ -50,6 +50,10 @@ export const Route = createFileRoute('/admin')({
       // context and render its dedicated unavailable state with Retry/Sign out.
       return;
     }
+    // Redirects must be thrown outside the try/catch above: TanStack Router
+    // signals navigation with a thrown object, and swallowing it here left
+    // non-admin sessions stuck on the admin shell.
+    if (!hasManagementAccess(context)) throw redirect({ to: '/workspace', search: { product: 'dx', page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }, replace: true });
   },
   component: () => <AdminLayout />,
   errorComponent: AdminError,

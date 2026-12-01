@@ -136,12 +136,40 @@ export function CommonDashboard({ product }: { product?: string }) {
     }
   };
 
-  const data = overview.data;
+  // The overview endpoint may be served by an older Tier-1 build while a
+  // console deploy rolls out. Normalise every section so a partial response
+  // cannot crash the tasks module with "reading 'total' of undefined".
+  const data: OverviewResponse = {
+    product: overview.data?.product ?? null,
+    tenant: overview.data?.tenant ?? "",
+    tasks: {
+      total: 0, todo: 0, doing: 0, done: 0, mine: 0, completionPct: 0,
+      ...overview.data?.tasks,
+    },
+    projects: { total: 0, ...overview.data?.projects },
+    processes: {
+      instances: 0, running: 0, completed: 0, completionPct: 0,
+      ...overview.data?.processes,
+    },
+    approvals: {
+      total: 0, pending: 0, decided: 0, throughputPct: 0,
+      ...overview.data?.approvals,
+    },
+    ocr: {
+      jobs: 0, fields: 0, autoFields: 0, autoPct: 0,
+      ...overview.data?.ocr,
+    },
+    inbox: { total: 0, unread: 0, ...overview.data?.inbox },
+    automation: {
+      taskCompletionPct: 0, processCompletionPct: 0, approvalThroughputPct: 0,
+      ocrAutoPct: 0, overallPct: 0, ...overview.data?.automation,
+    },
+  };
   const isEmpty =
     !overview.isLoading &&
     !overview.isError &&
-    (data?.tasks.total ?? 0) === 0 &&
-    (data?.projects.total ?? 0) === 0;
+    data.tasks.total === 0 &&
+    data.projects.total === 0;
 
   return (
     <section aria-label="Common workspace dashboard" className="space-y-4">

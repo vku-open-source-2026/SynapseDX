@@ -53,10 +53,27 @@ export function MapWidget({widget,data,preview,onSpatialSearch,onRetry}:{widget:
         const color = isIncident
           ? (["critical", "high"].includes(sev) ? "#dc2626" : "#ef4444")
           : (['critical','high','active','in_progress'].includes(String(row.severity??row.status))?'#e46d47':'#13a89e');
+        const rowLabel=safeCellText(row.name??row.title??row.id);
         const layer=L.geoJSON(geometry as GeoJSON.Geometry,{style:{color,weight:2,fillOpacity:.12},pointToLayer:(_,latlng)=>L.circleMarker(latlng,{radius:8,color:'#fff',weight:2,fillColor:color,fillOpacity:1})});
-        const popup=document.createElement('div');const title=document.createElement('strong');title.textContent=safeCellText(row.name??row.title??row.id);popup.append(title);
+        const popup=document.createElement('div');const title=document.createElement('strong');title.textContent=rowLabel;popup.append(title);
         const info=document.createElement('p');info.textContent=[row.status,row.address,row.district].filter(Boolean).join(' · ');popup.append(info);
         const open=document.createElement('button');open.textContent='View details';open.className='mt-2 font-semibold text-teal-700';open.onclick=()=>select?.(widget.resource||'',row);popup.append(open);
+        // Leaflet renders paths as anonymous <path> elements. Give each feature
+        // a real accessible name and keyboard activation so the map is usable
+        // without a mouse (and so E2E can target a specific record).
+        layer.eachLayer((feature)=>{
+          feature.once('add',()=>{
+            const el=(feature as L.Path).getElement?.();
+            if(!el)return;
+            el.setAttribute('role','button');
+            el.setAttribute('aria-label',`View ${rowLabel}`);
+            el.setAttribute('tabindex','0');
+            el.addEventListener('keydown',(event)=>{
+              const key=(event as KeyboardEvent).key;
+              if(key==='Enter'||key===' '){event.preventDefault();select?.(widget.resource||'',row);}
+            });
+          });
+        });
         layer.bindPopup(popup);layer.on('click',()=>select?.(widget.resource||'',row));group.addLayer(layer);
       }catch{/* Malformed geometry is excluded without breaking other features. */}
     }
