@@ -198,8 +198,8 @@ test('login form exchanges credentials and opens the administrator overview', as
 
 test('business modules expose every H/P/D/I lane with empty states', async ({ page }) => {
   await openAs(page, 'admin', '/admin/modules');
-  await expect(page.locator('[data-action="module-tab"]')).toHaveCount(11);
-  for (const lane of ['inbox', 'workspace', 'people', 'projects', 'forms', 'reports', 'quality', 'ocr', 'agents', 'assistant']) {
+  await expect(page.locator('[data-action="module-tab"]')).toHaveCount(12);
+  for (const lane of ['chat', 'inbox', 'workspace', 'tasks', 'people', 'projects', 'forms', 'reports', 'quality', 'ocr', 'agents', 'assistant']) {
     await expect(page.locator(`[data-action="module-tab"][data-id="${lane}"]`)).toBeVisible();
   }
   await page.click('[data-action="module-tab"][data-id="inbox"]');

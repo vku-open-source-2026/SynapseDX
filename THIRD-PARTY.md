@@ -31,8 +31,14 @@ is loaded on demand in Studio; map rendering uses Leaflet. Geocoding is not bund
 operator-configured external provider is called server-side only when
 `SYNAPSEDX_GEOCODER_BASE_URL` is set.
 
+| Lightning CSS | build lockfile | MPL-2.0 | Console and SDK CSS build tooling |
+
 The release does not bundle `node_modules`; `npm ci` resolves the exact
 versions recorded in `package-lock.json`. Run `npm ls --all` and inspect each
 package metadata before changing dependencies. No GPL, AGPL, LGPL, SSPL,
 RSAL, BUSL, Hippocratic, Commons-Clause, PolyForm, Elastic or other
-source-available dependency is part of the release tree.
+source-available dependency is part of the release tree. MPL-2.0 Lightning CSS
+is build-only; its full text is in `licenses/MPL-2.0.txt` and source
+availability is described in [`licenses/SOURCE-OFFER.md`](licenses/SOURCE-OFFER.md).
+Concise notices are in
+[`licenses/THIRD-PARTY-NOTICES.txt`](licenses/THIRD-PARTY-NOTICES.txt).

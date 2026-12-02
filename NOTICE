@@ -1,8 +1,19 @@
 SynapseDX — Tier-2 reusable capabilities
 Copyright 2026 VKU.VIC Contributors
 
+Source code is licensed under the Apache License, Version 2.0. A complete copy
+of the license is provided in LICENSE. The license grants the rights to use,
+modify, and distribute this software, subject to the terms in that file.
+
 Team: VKU.VIC
 Members:
 - Ho Sy Bao Nhan
 - Tran Thi Thuy Duong
 - Vo Thanh Nam
+
+Third-party components retain their upstream licenses. The release includes
+THIRD-PARTY.md, licenses/THIRD-PARTY-NOTICES.txt, and full license texts under
+licenses/. MPL-2.0 source availability for build-only Lightning CSS is
+described in licenses/SOURCE-OFFER.md.
+
+This notice does not change the terms of any third-party license.

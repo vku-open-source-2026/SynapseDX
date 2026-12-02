@@ -1,0 +1,20 @@
+SynapseDX third-party notices
+=============================
+
+SynapseDX source is Apache-2.0. Dependencies remain under their upstream
+licenses. See LICENSE, NOTICE, THIRD-PARTY.md, and SOURCE-OFFER.md in this
+bundle.
+
+Notable components and obligations:
+
+* Lightning CSS — MPL-2.0 in the console and SDK build graphs. Full MPL text is
+  in MPL-2.0.txt; source availability is in SOURCE-OFFER.md.
+* Leaflet — BSD-2-Clause map rendering. Upstream copyright notices are retained
+  in package metadata.
+* CodeMirror and Lezer — MIT syntax editor and parser libraries.
+* Tesseract OCR and Leptonica — Apache-2.0 and BSD-2-Clause; distributed as
+  separate operating-system packages in the capabilities image.
+
+The repository does not relicense third-party components. Release bundles
+include the full Apache-2.0 LICENSE and this notice directory; dependency
+versions are pinned in the committed npm and Cargo lockfiles.
