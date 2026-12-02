@@ -8,13 +8,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Bot,
   ExternalLink,
   LayoutTemplate,
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
 import { Button, Card, Pill, Skeleton } from "../../components/ui";
-import { ModalError } from "../../components/Modal";
+import { Modal, ModalError } from "../../components/Modal";
 import { BuilderPanel } from "./workspaces/BuilderPanel";
 import { McpConnectCard } from "./workspaces/McpConnectCard";
 import { WorkspaceManager } from "./workspaces/WorkspaceManager";
@@ -42,6 +43,7 @@ function errorText(error: unknown): string {
 
 export function WorkspacesPage() {
   const [dirty, setDirty] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const canLeave = () =>
     !dirty || window.confirm("Discard unsaved changes to this draft?");
   const search = useSearch({ from: "/admin/workspaces" });
@@ -219,6 +221,13 @@ export function WorkspacesPage() {
           </a>
           <Button
             variant="ghost"
+            onClick={() => setMcpOpen(true)}
+            title="AI builder via MCP — vibe code a workspace"
+          >
+            <Bot size={13} /> AI MCP
+          </Button>
+          <Button
+            variant="ghost"
             aria-label="Refresh Studio"
             onClick={refresh}
             disabled={catalogQuery.isFetching || pluginsQuery.isFetching}
@@ -339,9 +348,17 @@ export function WorkspacesPage() {
         </Card>
       ) : null}
 
+      <Modal
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        title="AI builder via MCP"
+        wide
+      >
+        <McpConnectCard />
+      </Modal>
+
       {tab === "builder" ? (
         <>
-          <McpConnectCard />
           {pluginsQuery.isError ? (
           <Card className="p-5">
             <ModalError message={errorText(pluginsQuery.error)} />
@@ -357,32 +374,10 @@ export function WorkspacesPage() {
           <Skeleton className="h-[420px] w-full" />
         ) : (
           <>
-          {search.plugin ? (
-            <details className="rounded-xl border border-dx-line bg-dx-surface">
-              <summary className="cursor-pointer px-4 py-2.5 text-xs font-semibold text-dx-muted hover:text-dx-fg">
-                All workspace pages ({(pluginsQuery.data ?? []).length}) — click to switch, duplicate or create
-              </summary>
-              <div className="p-3 pt-0">
-                <WorkspaceManager
-                  product={product}
-                  plugins={pluginsQuery.data ?? []}
-                  roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
-                  selectedId={search.plugin}
-                  onOpen={(id) =>
-                    void navigate({
-                      to: "/admin/workspaces",
-                      search: { product, plugin: id || undefined, tab: search.tab },
-                      replace: true,
-                    })
-                  }
-                  onChanged={() => void pluginsQuery.refetch()}
-                />
-              </div>
-            </details>
-          ) : (
+          {(pluginsQuery.data ?? []).length === 0 ? (
             <WorkspaceManager
               product={product}
-              plugins={pluginsQuery.data ?? []}
+              plugins={[]}
               roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
               selectedId={search.plugin}
               onOpen={(id) =>
@@ -394,7 +389,7 @@ export function WorkspacesPage() {
               }
               onChanged={() => void pluginsQuery.refetch()}
             />
-          )}
+          ) : null}
           <BuilderPanel
             key={product}
             requestedPluginId={search.plugin}

@@ -26,6 +26,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   Copy,
   History,
   Download,
@@ -33,10 +34,17 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
   Upload,
   Wand2,
 } from "lucide-react";
+import {
+  FORM_FIELD_PRESETS,
+  RESOURCE_COLUMN_SUGGESTIONS,
+  STUDIO_BLUEPRINTS,
+  instantiateBlueprint,
+} from "./StudioBlueprints";
 import {
   Button,
   Card,
@@ -352,6 +360,7 @@ function WidgetEditor({
   product,
   draftSlug,
   onChange,
+  onAutoWire,
 }: {
   widget: WorkspaceWidget;
   widgets: WorkspaceWidget[];
@@ -369,14 +378,16 @@ function WidgetEditor({
   product: WorkspaceProduct;
   draftSlug: string;
   onChange: (patch: Partial<WorkspaceWidget>) => void;
+  onAutoWire?: () => void;
 }) {
+  const [inspectorTab, setInspectorTab] = useState<"content" | "events" | "layout">("content");
   const [columnsText, setColumnsText] = useState(
     (widget.columns ?? []).join(", "),
   );
 
   useEffect(() => {
     setColumnsText((widget.columns ?? []).join(", "));
-  }, [widget.id]);
+  }, [widget.id, widget.columns]);
 
   const issues = validateWidget(widget, index);
   const draftSections = useMemo(
@@ -430,184 +441,334 @@ function WidgetEditor({
       </Suspense>
     );
 
+  const isDataType = [
+    "metric",
+    "table",
+    "chart",
+    "list",
+    "map",
+    "kanban",
+    "timeline",
+  ].includes(widget.type);
+  const isColumnType = ["table", "chart", "list", "map", "kanban", "timeline"].includes(
+    widget.type,
+  );
+  const suggestedColumns =
+    widget.resource && RESOURCE_COLUMN_SUGGESTIONS[widget.resource]
+      ? RESOURCE_COLUMN_SUGGESTIONS[widget.resource]
+      : [];
+  const currentColumns = widget.columns ?? [];
+
   return (
     <div className="space-y-3">
-      <div className="grid gap-3">
-        <Field label="Widget title" required>
-          <input
-            className={inputClassName}
-            value={widget.title}
-            maxLength={200}
-            onChange={(event) => onChange({ title: event.target.value })}
-          />
-        </Field>
-        <Field label="Width">
-          <select
-            className={selectClassName}
-            value={widget.width ?? "half"}
-            onChange={(event) =>
-              onChange({
-                width: event.target.value as WorkspaceWidget["width"],
-              })
-            }
+      <div className="grid grid-cols-3 rounded-xl border border-dx-line bg-dx-subtle p-1 text-[11px] font-semibold">
+        {(
+          [
+            { id: "content", label: "Dữ liệu" },
+            { id: "events", label: "Sự kiện" },
+            { id: "layout", label: "Bố cục" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setInspectorTab(t.id)}
+            className={`rounded-lg px-2 py-1.5 transition ${
+              inspectorTab === t.id
+                ? "bg-dx-surface text-dx-fg shadow-2xs"
+                : "text-dx-muted hover:text-dx-fg"
+            }`}
           >
-            <option value="half">Half</option>
-            <option value="full">Full</option>
-            <option value="third">Third</option>
-            <option value="quarter">Quarter</option>
-          </select>
-        </Field>
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      <Field
-        label="Section"
-        help="Widgets with the same section id appear together. Leave blank to appear in every section."
-      >
-        <input
-          aria-label="Widget section"
-          className={inputClassName}
-          value={widget.section || ""}
-          placeholder="tasks"
-          onChange={(event) =>
-            onChange({ section: event.target.value || undefined })
-          }
-        />
-      </Field>
-      {widget.type === "form" ? (
-        <Field label="Form display">
-          <select
-            className={selectClassName}
-            value={widget.presentation || "dialog"}
-            onChange={(event) =>
-              onChange({
-                presentation: event.target.value as "inline" | "dialog",
-              })
-            }
+      {inspectorTab === "layout" ? (
+        <div className="space-y-3">
+          <Field label="Widget title" required>
+            <input
+              className={inputClassName}
+              value={widget.title}
+              maxLength={200}
+              onChange={(event) => onChange({ title: event.target.value })}
+            />
+          </Field>
+          <Field label="Width">
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: "quarter", label: "1/4" },
+                  { id: "third", label: "1/3" },
+                  { id: "half", label: "1/2" },
+                  { id: "full", label: "Full" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChange({ width: opt.id })}
+                  className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                    (widget.width ?? "half") === opt.id
+                      ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-200"
+                      : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field
+            label="Section"
+            help="Widgets with the same section id appear together. Leave blank to appear in every section."
           >
-            <option value="dialog">Action dialog</option>
-            <option value="inline">Inline on page</option>
-          </select>
-        </Field>
+            <input
+              aria-label="Widget section"
+              className={inputClassName}
+              value={widget.section || ""}
+              placeholder="tasks"
+              onChange={(event) =>
+                onChange({ section: event.target.value || undefined })
+              }
+            />
+          </Field>
+          {widget.type === "form" ? (
+            <Field label="Form display">
+              <select
+                className={selectClassName}
+                value={widget.presentation || "dialog"}
+                onChange={(event) =>
+                  onChange({
+                    presentation: event.target.value as "inline" | "dialog",
+                  })
+                }
+              >
+                <option value="dialog">Action dialog</option>
+                <option value="inline">Inline on page</option>
+              </select>
+            </Field>
+          ) : null}
+          {widget.type === "kanban" ? (
+            <>
+              <Field label="Group field">
+                <input
+                  className={inputClassName}
+                  value={widget.groupBy || ""}
+                  onChange={(event) =>
+                    onChange({ groupBy: event.target.value || undefined })
+                  }
+                />
+              </Field>
+              <Field
+                label="Group values"
+                help="Comma-separated status values in display order."
+              >
+                <input
+                  className={inputClassName}
+                  value={widget.groups?.join(", ") || ""}
+                  onChange={(event) =>
+                    onChange({
+                      groups: event.target.value
+                        .split(",")
+                        .map((value) => value.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </Field>
+              <Field
+                label="Update form id"
+                help="Dragging submits this page’s authorized update form. It must declare record_id and the group field."
+              >
+                <input
+                  className={inputClassName}
+                  value={widget.updateForm || ""}
+                  onChange={(event) =>
+                    onChange({ updateForm: event.target.value || undefined })
+                  }
+                />
+              </Field>
+            </>
+          ) : null}
+          {widget.type === "progress" ? (
+            <Field label="Progress (%)">
+              <input
+                className={inputClassName}
+                type="number"
+                min={0}
+                max={100}
+                value={widget.value ?? 0}
+                onChange={(event) =>
+                  onChange({ value: Number(event.target.value) })
+                }
+              />
+            </Field>
+          ) : null}
+        </div>
       ) : null}
-      {widget.type === "kanban" ? (
+
+      {inspectorTab === "content" ? (
         <>
-          <Field label="Group field">
-            <input
-              className={inputClassName}
-              value={widget.groupBy || ""}
-              onChange={(event) =>
-                onChange({ groupBy: event.target.value || undefined })
-              }
-            />
-          </Field>
-          <Field
-            label="Group values"
-            help="Comma-separated status values in display order."
-          >
-            <input
-              className={inputClassName}
-              value={widget.groups?.join(", ") || ""}
-              onChange={(event) =>
-                onChange({
-                  groups: event.target.value
-                    .split(",")
-                    .map((value) => value.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-          </Field>
-          <Field
-            label="Update form id"
-            help="Dragging submits this page’s authorized update form. It must declare record_id and the group field."
-          >
-            <input
-              className={inputClassName}
-              value={widget.updateForm || ""}
-              onChange={(event) =>
-                onChange({ updateForm: event.target.value || undefined })
-              }
-            />
-          </Field>
+          <div className="grid gap-2.5">
+            <Field label="Widget title" required>
+              <input
+                className={inputClassName}
+                value={widget.title}
+                maxLength={200}
+                onChange={(event) => onChange({ title: event.target.value })}
+              />
+            </Field>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-dx-muted">Kích thước:</span>
+              <div className="flex gap-1">
+                {(
+                  [
+                    { id: "quarter", label: "1/4" },
+                    { id: "third", label: "1/3" },
+                    { id: "half", label: "1/2" },
+                    { id: "full", label: "Full" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChange({ width: opt.id })}
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      (widget.width ?? "half") === opt.id
+                        ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-200"
+                        : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {TEXT_WIDGETS.includes(widget.type) ? (
+            <Field
+              label="Plain text"
+              help="No HTML, JavaScript, eval or URLs. Line breaks are preserved."
+            >
+              <textarea
+                className={`${inputClassName} min-h-[120px]`}
+                value={widget.text ?? ""}
+                maxLength={4000}
+                onChange={(event) => onChange({ text: event.target.value })}
+              />
+            </Field>
+          ) : null}
+
+          {isDataType ? (
+            <Field
+              label="Catalog resource"
+              required
+              help="Only resource keys are stored. The browser never receives a product URL or dataset id."
+            >
+              <select
+                className={selectClassName}
+                value={widget.resource ?? ""}
+                onChange={(event) => {
+                  const nextRes = event.target.value || undefined;
+                  const nextSuggested =
+                    nextRes && isColumnType
+                      ? RESOURCE_COLUMN_SUGGESTIONS[nextRes]
+                      : undefined;
+                  onChange({
+                    resource: nextRes,
+                    ...(nextRes?.startsWith("common")
+                      ? { workflowArtifactId: undefined }
+                      : {}),
+                    ...(nextSuggested &&
+                    (currentColumns.length === 0 ||
+                      (currentColumns.length === 1 && currentColumns[0] === "id"))
+                      ? { columns: nextSuggested }
+                      : {}),
+                  });
+                }}
+              >
+                <option value="">Choose a resource</option>
+                {resources.map((resource) => (
+                  <option key={resource} value={resource}>
+                    {resource}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+
+          {isColumnType ? (
+            <div className="space-y-2">
+              <Field
+                label="Columns"
+                help="Comma-separated field names or toggle suggestions below."
+              >
+                <input
+                  className={inputClassName}
+                  value={columnsText}
+                  placeholder="id, status, updatedAt"
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setColumnsText(next);
+                    const columns = next
+                      .split(",")
+                      .map((column) => column.trim())
+                      .filter(Boolean);
+                    onChange({ columns });
+                  }}
+                />
+              </Field>
+              {suggestedColumns.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {suggestedColumns.map((col) => {
+                    const activeCol = currentColumns.includes(col);
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => {
+                          const next = activeCol
+                            ? currentColumns.filter((c) => c !== col)
+                            : [...currentColumns.filter((c) => c !== "id"), col];
+                          if (next.length > 0) {
+                            onChange({ columns: next });
+                            setColumnsText(next.join(", "));
+                          }
+                        }}
+                        className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition ${
+                          activeCol
+                            ? "border-teal-500 bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
+                            : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg"
+                        }`}
+                      >
+                        {activeCol ? "✓ " : "+ "}
+                        {col}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </>
       ) : null}
-      {TEXT_WIDGETS.includes(widget.type) ? (
-        <Field
-          label="Plain text"
-          help="No HTML, JavaScript, eval or URLs. Line breaks are preserved."
-        >
-          <textarea
-            className={`${inputClassName} min-h-[120px]`}
-            value={widget.text ?? ""}
-            maxLength={4000}
-            onChange={(event) => onChange({ text: event.target.value })}
-          />
-        </Field>
-      ) : null}
 
-      {[
-        "metric",
-        "table",
-        "chart",
-        "list",
-        "map",
-        "kanban",
-        "timeline",
-      ].includes(widget.type) ? (
-        <Field
-          label="Catalog resource"
-          required
-          help="Only resource keys are stored. The browser never receives a product URL or dataset id."
-        >
-          <select
-            className={selectClassName}
-            value={widget.resource ?? ""}
-            onChange={(event) =>
-              onChange({
-                resource: event.target.value || undefined,
-                ...(event.target.value.startsWith("common")
-                  ? { workflowArtifactId: undefined }
-                  : {}),
-              })
-            }
-          >
-            <option value="">Choose a resource</option>
-            {resources.map((resource) => (
-              <option key={resource} value={resource}>
-                {resource}
-              </option>
-            ))}
-          </select>
-        </Field>
-      ) : null}
-
-      {["table", "chart", "list", "map", "kanban", "timeline"].includes(
-        widget.type,
-      ) ? (
-        <Field
-          label="Columns"
-          help="Comma-separated field names. Leave empty to use columns returned by the capability service."
-        >
-          <input
-            className={inputClassName}
-            value={columnsText}
-            placeholder="id, status, updatedAt"
-            onChange={(event) => {
-              const next = event.target.value;
-              setColumnsText(next);
-              const columns = next
-                .split(",")
-                .map((column) => column.trim())
-                .filter(Boolean);
-              onChange({ columns });
-            }}
-          />
-        </Field>
-      ) : null}
-
-      {widget.type !== "code" && (
-        <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/30 p-3">
-          <p className="text-xs font-semibold">Declared widget events</p>
+      {inspectorTab === "events" && widget.type !== "code" ? (
+        <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold">Declared widget events</p>
+            {onAutoWire ? (
+              <button
+                type="button"
+                onClick={onAutoWire}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-500"
+              >
+                <Sparkles size={11} /> Auto-wire
+              </button>
+            ) : null}
+          </div>
           {ACTION_EVENTS.filter((event) =>
             event === "onLoad"
               ? ACTION_DATA_TYPES.includes(widget.type)
@@ -677,11 +838,13 @@ function WidgetEditor({
             </Field>
           ))}
           <p className="text-[10px] text-dx-muted">
-            Create actions in the Actions panel first. Unassigned events cannot
-            execute.
+            Bấm Auto-wire hoặc tạo action trong panel Actions bên trái.
           </p>
         </div>
-      )}
+      ) : null}
+
+      {inspectorTab === "content" ? (
+        <>
       {widget.type === "chart" && (
         <>
           <Field label="Chart type">
@@ -1084,7 +1247,7 @@ function WidgetEditor({
             </>
           )}
           <div>
-            <div className="mb-1 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between">
               <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Declared fields
               </p>
@@ -1107,118 +1270,207 @@ function WidgetEditor({
                 <Plus size={13} /> Add field
               </SmallButton>
             </div>
+            <div className="mb-2 flex flex-wrap gap-1">
+              {FORM_FIELD_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={(widget.fields?.length ?? 0) >= 30}
+                  onClick={() => {
+                    const currentFields = widget.fields ?? [];
+                    const candidate = preset.create(currentFields.length + 1);
+                    const used = new Set(currentFields.map((f) => f.name));
+                    let nextName = candidate.name;
+                    let n = 2;
+                    while (used.has(nextName)) nextName = `${candidate.name}_${n++}`;
+                    onChange({
+                      fields: [...currentFields, { ...candidate, name: nextName }],
+                    });
+                  }}
+                  className="rounded-md border border-dx-line bg-dx-subtle/70 px-1.5 py-0.5 text-[10px] font-medium text-dx-muted transition hover:border-indigo-400 hover:text-dx-fg disabled:opacity-50"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <div className="space-y-2">
               {(widget.fields ?? []).map((field, fieldIndex) => (
                 <div
                   key={fieldIndex}
-                  className="grid gap-2 rounded-xl border border-slate-200 p-2 dark:border-[#26354d] lg:grid-cols-[1fr_1fr_110px_70px_auto]"
+                  className="space-y-2 rounded-xl border border-slate-200 bg-dx-subtle/30 p-2.5 dark:border-[#26354d]"
                 >
-                  <input
-                    className={`${inputClassName} py-1.5 text-xs`}
-                    value={field.name}
-                    placeholder="name"
-                    maxLength={64}
-                    onChange={(event) =>
-                      updateField(fieldIndex, { name: event.target.value })
-                    }
-                  />
-                  <input
-                    className={`${inputClassName} py-1.5 text-xs`}
-                    value={field.label}
-                    placeholder="Label"
-                    maxLength={200}
-                    onChange={(event) =>
-                      updateField(fieldIndex, { label: event.target.value })
-                    }
-                  />
-                  <select
-                    className={`${selectClassName} py-1.5 text-xs`}
-                    value={field.type}
-                    onChange={(event) =>
-                      updateField(fieldIndex, {
-                        type: event.target.value as WorkspaceField["type"],
-                        ...(event.target.value !== "json" ? { editor: undefined } : {}),
-                        ...(event.target.value !== "file" ? { uploadAction: undefined, accept: undefined, maxBytes: undefined } : { defaultValue: undefined }),
-                        ...(event.target.value !== "select"
-                          ? { options: undefined, optionsResource: undefined, optionRole: undefined, optionStatus: undefined }
-                          : {}),
-                      })
-                    }
-                  >
-                    {FIELD_TYPES.map((type) => (
-                      <option key={type} value={type}>
-                        {type}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <input
-                      type="checkbox"
-                      checked={field.required === true}
+                      className={`${inputClassName} py-1 text-xs`}
+                      value={field.name}
+                      placeholder="name"
+                      maxLength={64}
                       onChange={(event) =>
-                        updateField(fieldIndex, {
-                          required: event.target.checked,
-                        })
+                        updateField(fieldIndex, { name: event.target.value })
                       }
                     />
-                    Req.
-                  </label>
-                  <div className="flex items-center justify-end gap-1">
-                    <SmallButton
-                      type="button"
-                      variant="ghost"
-                      aria-label={`Move field ${field.label} up`}
-                      disabled={fieldIndex === 0}
-                      onClick={() => moveField(fieldIndex, fieldIndex - 1)}
-                    >
-                      <ArrowUp size={13} />
-                    </SmallButton>
-                    <SmallButton
-                      type="button"
-                      variant="ghost"
-                      aria-label={`Move field ${field.label} down`}
-                      disabled={fieldIndex === (widget.fields?.length ?? 0) - 1}
-                      onClick={() => moveField(fieldIndex, fieldIndex + 1)}
-                    >
-                      <ArrowDown size={13} />
-                    </SmallButton>
-                    <SmallButton
-                      type="button"
-                      variant="ghost"
-                      aria-label={`Duplicate field ${field.label}`}
-                      disabled={(widget.fields?.length ?? 0) >= 30}
-                      onClick={() => duplicateField(fieldIndex)}
-                    >
-                      <Copy size={13} />
-                    </SmallButton>
-                    <SmallButton
-                      type="button"
-                      variant="danger"
-                      aria-label={`Remove field ${field.label}`}
-                      onClick={() =>
-                        onChange({
-                          fields: (widget.fields ?? []).filter(
-                            (_, current) => current !== fieldIndex,
-                          ),
+                    <input
+                      className={`${inputClassName} py-1 text-xs`}
+                      value={field.label}
+                      placeholder="Label"
+                      maxLength={200}
+                      onChange={(event) =>
+                        updateField(fieldIndex, { label: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      className={`${selectClassName} min-w-[110px] flex-1 py-1 text-xs`}
+                      value={field.type}
+                      onChange={(event) =>
+                        updateField(fieldIndex, {
+                          type: event.target.value as WorkspaceField["type"],
+                          ...(event.target.value !== "json" ? { editor: undefined } : {}),
+                          ...(event.target.value !== "file" ? { uploadAction: undefined, accept: undefined, maxBytes: undefined } : { defaultValue: undefined }),
+                          ...(event.target.value !== "select"
+                            ? { options: undefined, optionsResource: undefined, optionRole: undefined, optionStatus: undefined }
+                            : {}),
                         })
                       }
                     >
-                      <Trash2 size={13} />
-                    </SmallButton>
+                      {FIELD_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="flex shrink-0 items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={field.required === true}
+                        onChange={(event) =>
+                          updateField(fieldIndex, {
+                            required: event.target.checked,
+                          })
+                        }
+                      />
+                      Req.
+                    </label>
+                    <div className="ml-auto flex items-center gap-0.5">
+                      <SmallButton
+                        type="button"
+                        variant="ghost"
+                        aria-label={`Move field ${field.label} up`}
+                        disabled={fieldIndex === 0}
+                        onClick={() => moveField(fieldIndex, fieldIndex - 1)}
+                      >
+                        <ArrowUp size={13} />
+                      </SmallButton>
+                      <SmallButton
+                        type="button"
+                        variant="ghost"
+                        aria-label={`Move field ${field.label} down`}
+                        disabled={fieldIndex === (widget.fields?.length ?? 0) - 1}
+                        onClick={() => moveField(fieldIndex, fieldIndex + 1)}
+                      >
+                        <ArrowDown size={13} />
+                      </SmallButton>
+                      <SmallButton
+                        type="button"
+                        variant="ghost"
+                        aria-label={`Duplicate field ${field.label}`}
+                        disabled={(widget.fields?.length ?? 0) >= 30}
+                        onClick={() => duplicateField(fieldIndex)}
+                      >
+                        <Copy size={13} />
+                      </SmallButton>
+                      <SmallButton
+                        type="button"
+                        variant="danger"
+                        aria-label={`Remove field ${field.label}`}
+                        onClick={() =>
+                          onChange({
+                            fields: (widget.fields ?? []).filter(
+                              (_, current) => current !== fieldIndex,
+                            ),
+                          })
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </SmallButton>
+                    </div>
                   </div>
-                  <div className="space-y-2 lg:col-span-5">
-                    <label className="block text-xs text-dx-muted">Selected record field<input aria-label={`Selected record field for ${field.label}`} className={inputClassName + " mt-1"} placeholder={field.name} value={field.selectionPath || ""} onChange={e => updateField(fieldIndex, { selectionPath: e.target.value || undefined })} /></label>
-                    {field.type === "json" && <label className="block text-xs text-dx-muted">Editor
-                      <select aria-label={`Editor for ${field.label}`} className={selectClassName + " mt-1"} value={field.editor || "json"} onChange={e => updateField(fieldIndex, { editor: e.target.value as WorkspaceField["editor"] })}>
-                        <option value="json">JSON</option><option value="schema">Form schema designer</option><option value="query">Report query builder</option><option value="geometry">Map geometry editor</option>
-                      </select></label>}
-                    {field.type === "file" && <>
-                      <select aria-label={`Upload action for ${field.label}`} className={selectClassName} value={field.uploadAction || ""} onChange={e => updateField(fieldIndex, { uploadAction: e.target.value || undefined })}>
-                        <option value="">Choose upload action</option>{widgets.filter(w => w.type === "action" && w.operation?.kind === "upload" && w.operation.target === widget.id && w.operation.source === field.name).map(w => <option key={w.id} value={w.id}>{w.title}</option>)}
-                      </select>
-                      <input aria-label={`Accepted MIME types for ${field.label}`} className={inputClassName} placeholder="image/*,application/pdf,text/csv" value={field.accept || ""} onChange={e => updateField(fieldIndex, { accept: e.target.value || undefined })} />
-                      <input aria-label={`File size limit for ${field.label}`} className={inputClassName} type="number" min={1} max={20971520} placeholder="10485760 bytes" value={field.maxBytes || ""} onChange={e => updateField(fieldIndex, { maxBytes: Number(e.target.value) || undefined })} />
-                    </>}
+                  <div className="space-y-2">
+                    {field.type === "json" && (
+                      <label className="block text-xs text-dx-muted">
+                        Editor
+                        <select
+                          aria-label={`Editor for ${field.label}`}
+                          className={selectClassName + " mt-1"}
+                          value={field.editor || "json"}
+                          onChange={(e) =>
+                            updateField(fieldIndex, {
+                              editor: e.target.value as WorkspaceField["editor"],
+                            })
+                          }
+                        >
+                          <option value="json">JSON</option>
+                          <option value="schema">Form schema designer</option>
+                          <option value="query">Report query builder</option>
+                          <option value="geometry">Map geometry editor</option>
+                        </select>
+                      </label>
+                    )}
+                    {field.type === "file" && (
+                      <>
+                        <select
+                          aria-label={`Upload action for ${field.label}`}
+                          className={selectClassName}
+                          value={field.uploadAction || ""}
+                          onChange={(e) =>
+                            updateField(fieldIndex, {
+                              uploadAction: e.target.value || undefined,
+                            })
+                          }
+                        >
+                          <option value="">Choose upload action</option>
+                          {widgets
+                            .filter(
+                              (w) =>
+                                w.type === "action" &&
+                                w.operation?.kind === "upload" &&
+                                w.operation.target === widget.id &&
+                                w.operation.source === field.name,
+                            )
+                            .map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.title}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          aria-label={`Accepted MIME types for ${field.label}`}
+                          className={inputClassName}
+                          placeholder="image/*,application/pdf,text/csv"
+                          value={field.accept || ""}
+                          onChange={(e) =>
+                            updateField(fieldIndex, {
+                              accept: e.target.value || undefined,
+                            })
+                          }
+                        />
+                        <input
+                          aria-label={`File size limit for ${field.label}`}
+                          className={inputClassName}
+                          type="number"
+                          min={1}
+                          max={20971520}
+                          placeholder="10485760 bytes"
+                          value={field.maxBytes || ""}
+                          onChange={(e) =>
+                            updateField(fieldIndex, {
+                              maxBytes: Number(e.target.value) || undefined,
+                            })
+                          }
+                        />
+                      </>
+                    )}
 
                     {field.type === "select" ? (
                       <>
@@ -1252,20 +1504,28 @@ function WidgetEditor({
                           ))}
                         </select>
                         {field.optionsResource && (
-                          <div className="grid gap-2 lg:grid-cols-2">
+                          <div className="grid grid-cols-2 gap-1.5">
                             <input
                               aria-label={`Allowed roles for ${field.label}`}
                               className={inputClassName}
-                              placeholder="Role filter: operator,technician"
+                              placeholder="Role: technician"
                               value={field.optionRole || ""}
-                              onChange={(e) => updateField(fieldIndex, { optionRole: e.target.value || undefined })}
+                              onChange={(e) =>
+                                updateField(fieldIndex, {
+                                  optionRole: e.target.value || undefined,
+                                })
+                              }
                             />
                             <input
                               aria-label={`Allowed status for ${field.label}`}
                               className={inputClassName}
-                              placeholder="Status filter: active"
+                              placeholder="Status: active"
                               value={field.optionStatus || ""}
-                              onChange={(e) => updateField(fieldIndex, { optionStatus: e.target.value || undefined })}
+                              onChange={(e) =>
+                                updateField(fieldIndex, {
+                                  optionStatus: e.target.value || undefined,
+                                })
+                              }
                             />
                           </div>
                         )}
@@ -1300,17 +1560,39 @@ function WidgetEditor({
                         )}
                       </>
                     ) : null}
-                    <input
-                      aria-label={`Default for ${field.label}`}
-                      className={inputClassName}
-                      placeholder="Default value (optional)"
-                      value={field.defaultValue || ""}
-                      onChange={(event) =>
-                        updateField(fieldIndex, {
-                          defaultValue: event.target.value || undefined,
-                        })
-                      }
-                    />
+
+                    <details className="rounded-lg border border-dx-line/70 bg-dx-surface/60 px-2 py-1">
+                      <summary className="cursor-pointer text-[11px] font-medium text-dx-muted">
+                        Mặc định &amp; Ánh xạ bản ghi
+                      </summary>
+                      <div className="mt-2 space-y-1.5 pb-1">
+                        <label className="block text-[11px] text-dx-muted">
+                          Selected record field
+                          <input
+                            aria-label={`Selected record field for ${field.label}`}
+                            className={inputClassName + " mt-1"}
+                            placeholder={field.name}
+                            value={field.selectionPath || ""}
+                            onChange={(e) =>
+                              updateField(fieldIndex, {
+                                selectionPath: e.target.value || undefined,
+                              })
+                            }
+                          />
+                        </label>
+                        <input
+                          aria-label={`Default for ${field.label}`}
+                          className={inputClassName}
+                          placeholder="Default value (optional)"
+                          value={field.defaultValue || ""}
+                          onChange={(event) =>
+                            updateField(fieldIndex, {
+                              defaultValue: event.target.value || undefined,
+                            })
+                          }
+                        />
+                      </div>
+                    </details>
                   </div>
                 </div>
               ))}
@@ -1322,6 +1604,8 @@ function WidgetEditor({
             </div>
           </div>
         </div>
+      ) : null}
+        </>
       ) : null}
 
       <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1529,11 +1813,43 @@ export function BuilderPanel({
       draft.widgets.map((item) => item.id),
       resources,
     );
+    if (
+      widget.resource &&
+      RESOURCE_COLUMN_SUGGESTIONS[widget.resource] &&
+      ["table", "list"].includes(widget.type)
+    ) {
+      widget.columns = [...RESOURCE_COLUMN_SUGGESTIONS[widget.resource]];
+    }
     const widgets = [...draft.widgets];
     widgets.splice(index ?? widgets.length, 0, widget);
-    patchDraft({ widgets });
+    const wired =
+      DATA_WIDGETS.includes(type) || NAV_WIDGETS.includes(type)
+        ? materializeActions(widgets)
+        : widgets;
+    patchDraft({ widgets: wired });
     setSelectedWidgetId(widget.id);
     setPreview(false);
+  };
+
+  const addBlueprint = (blueprintId: string, index?: number) => {
+    if (!draft) return;
+    const result = instantiateBlueprint(
+      blueprintId,
+      draft.widgets,
+      product,
+      resources,
+      artifactOptions,
+      index,
+    );
+    if (!result || result.insertedIds.length === 0) {
+      toast("Không thể thêm khối (vượt giới hạn widget hoặc không hợp lệ).", "warn");
+      return;
+    }
+    lastEdit.current = 0;
+    patchDraft({ widgets: result.widgets });
+    setSelectedWidgetId(result.insertedIds[0]);
+    setPreview(false);
+    toast(`Đã thêm ${result.insertedIds.length} widget và tự động nối action.`);
   };
 
   const moveWidget = (from: number, to: number) => {
@@ -1911,23 +2227,24 @@ export function BuilderPanel({
       setIssues([{ path: "name", message: "A name and slug are required." }]);
       return;
     }
-    const plugin: WorkspacePlugin = {
-      id: "",
-      product,
-      name,
-      slug,
-      audience: newAudience,
-      roles: roles.includes("admin") ? ["admin"] : roles.slice(0, 1),
-      widgets: [
-        "tasks",
-        "projects",
-        "workspace",
-        "inbox",
-        "forms",
-        "reports",
-        "ocr",
-        "assistant",
-      ].includes(template)
+    const pluginWidgets: WorkspaceWidget[] = template.startsWith("blueprint:")
+      ? (instantiateBlueprint(
+          template.slice(10),
+          [],
+          product,
+          resources,
+          artifactOptions,
+        )?.widgets ?? [])
+      : [
+            "tasks",
+            "projects",
+            "workspace",
+            "inbox",
+            "forms",
+            "reports",
+            "ocr",
+            "assistant",
+          ].includes(template)
         ? commonTemplateForSection(template)
         : template !== "blank"
           ? [
@@ -1948,11 +2265,6 @@ export function BuilderPanel({
                   target: `module:${item.id}`,
                 })),
               },
-              // A governed scaffold, never a legacy `capability` widget:
-              // publish governance refuses that type, so a template that
-              // seeded it could never be published without manual surgery.
-              // Add data/form components from the palette and bind them to
-              // catalog resources instead.
               {
                 id: "module-intro",
                 type: "text",
@@ -1963,7 +2275,15 @@ export function BuilderPanel({
                 width: "full",
               },
             ]
-          : [],
+          : [];
+    const plugin: WorkspacePlugin = {
+      id: "",
+      product,
+      name,
+      slug,
+      audience: newAudience,
+      roles: roles.includes("admin") ? ["admin"] : roles.slice(0, 1),
+      widgets: pluginWidgets,
       status: "draft",
       version: 0,
       createdAt: new Date().toISOString(),
@@ -2016,6 +2336,10 @@ export function BuilderPanel({
   }, [roles, draft]);
 
   const artifactOptions = artifactsQuery.data ?? [];
+  const availableBlueprints = useMemo(
+    () => STUDIO_BLUEPRINTS.filter((bp) => bp.products.includes(product)),
+    [product],
+  );
   const libraryResults = plugins.filter((plugin) =>
     (plugin.name + " " + plugin.slug)
       .toLowerCase()
@@ -2027,11 +2351,10 @@ export function BuilderPanel({
       aria-label="Studio toolbar"
       className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-dx-line px-3 py-2"
     >
-      <div role="group" aria-label="Draft" className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-dx-muted">Plugin</span>
+      <div role="group" aria-label="Draft" className="flex flex-wrap items-center gap-1.5">
         <select
           aria-label="Choose page"
-          className="min-w-32 max-w-64 rounded-lg border border-dx-line bg-dx-subtle px-3 py-2 text-xs font-medium"
+          className="min-w-32 max-w-56 rounded-lg border border-dx-line bg-dx-subtle px-2.5 py-1.5 text-xs font-semibold"
           value={draft?.id || ""}
           onChange={(event) => {
             const plugin = plugins.find((item) => item.id === event.target.value);
@@ -2049,11 +2372,30 @@ export function BuilderPanel({
             </option>
           ))}
         </select>
+        {draft ? (
+          <span
+            className={`hidden sm:inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              isDirty
+                ? "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                : draft.status === "published"
+                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+            }`}
+          >
+            {loading
+              ? "Syncing…"
+              : isDirty
+                ? "Unsaved"
+                : draft.status === "published"
+                  ? `published · v${draft.publishedVersion ?? draft.version}`
+                  : `${draft.status} · v${draft.version}`}
+          </span>
+        ) : null}
         <Button variant="ghost" onClick={() => setLibraryOpen(true)}>
           Plugin library
         </Button>
         <Button
-          variant="primary"
+          variant="ghost"
           onClick={() => {
             if (
               !isDirty ||
@@ -2065,27 +2407,48 @@ export function BuilderPanel({
         >
           <Plus size={14} /> New plugin
         </Button>
-        {draft ? (
-          <Button variant="ghost" onClick={() => setSettingsOpen(true)}>
-            Page settings
-          </Button>
-        ) : null}
-        <span className="mr-auto hidden text-xs tabular-nums text-dx-muted 2xl:block">
-          {loading ? "Syncing…" : `${plugins.length} saved pages`}
-        </span>
       </div>
-      <span aria-hidden="true" className="hidden h-5 border-l border-dx-line sm:block" />
-      <div role="group" aria-label="Edit" className="flex flex-wrap items-center gap-2">
-        {draft && (
+      <div
+        role="group"
+        aria-label="Ship: preview, save, publish and bundle"
+        className="ml-auto flex flex-wrap items-center gap-1.5"
+      >
+        {draft ? (
           <>
+            <Button
+              variant="ghost"
+              onClick={() => setPreview((value) => !value)}
+            >
+              <Wand2 size={14} /> {preview ? "Edit" : "Preview"}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void save()}
+              disabled={Boolean(busy) || (!isDirty && Boolean(draft.id))}
+            >
+              <Save size={14} /> {busy === "save" ? "Saving…" : "Save draft"}
+            </Button>
+            <Button
+              variant="ok"
+              onClick={() => void publish()}
+              disabled={
+                Boolean(busy) ||
+                !draft.id ||
+                isDirty ||
+                allIssues.length > 0
+              }
+            >
+              {busy === "publish" ? "Publishing…" : "Publish"}
+            </Button>
             {draft.id ? (
               <Button
                 variant="ghost"
                 onClick={() => void openRevisions()}
                 disabled={Boolean(busy)}
                 aria-label="Revision history"
+                title="Revision history"
               >
-                <History size={14} /> Revisions
+                <History size={14} />
               </Button>
             ) : null}
             {draft.id ? (
@@ -2093,9 +2456,10 @@ export function BuilderPanel({
                 variant="ghost"
                 onClick={() => void duplicateCurrent()}
                 disabled={Boolean(busy)}
-                title="Save a copy of this page as a new draft"
+                aria-label="Duplicate"
+                title="Duplicate page as a new draft"
               >
-                <Copy size={14} /> Duplicate
+                <Copy size={14} />
               </Button>
             ) : null}
             {draft.id ? (
@@ -2103,32 +2467,86 @@ export function BuilderPanel({
                 variant="warn"
                 onClick={() => void deleteCurrent()}
                 disabled={Boolean(busy) || draft.installed}
+                aria-label="Delete"
                 title={
                   draft.installed
                     ? "Uninstall this page for your organization before deleting it."
                     : "Delete this page and its history permanently"
                 }
               >
-                <Trash2 size={14} /> Delete
+                <Trash2 size={14} />
               </Button>
             ) : null}
           </>
-        )}
-        <Button
-          variant="ghost"
-          onClick={() => void onChanged()}
-          disabled={Boolean(busy)}
-          aria-label="Refresh pages"
-        >
-          <RefreshCw size={14} />
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => fileInput.current?.click()}
-          disabled={Boolean(busy)}
-        >
-          <Upload size={14} /> Import bundles
-        </Button>
+        ) : null}
+        <details className="relative">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
+            More <ChevronDown size={13} />
+          </summary>
+          <div className="absolute right-0 z-30 mt-1.5 w-48 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
+            {draft ? (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+              >
+                Page settings
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              disabled={Boolean(busy)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle disabled:opacity-50"
+            >
+              <Upload size={13} /> Import bundles
+            </button>
+            {draft ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void exportBundle()}
+                  disabled={Boolean(busy) || !draft.id || isDirty}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle disabled:opacity-50"
+                >
+                  <Download size={13} /> Export draft
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void buildForTier3()}
+                  disabled={
+                    Boolean(busy) ||
+                    !draft.id ||
+                    isDirty ||
+                    draft.status !== "published"
+                  }
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle disabled:opacity-50"
+                >
+                  <Download size={13} />{" "}
+                  {busy === "build" ? "Building…" : "Build bundle"}
+                </button>
+                {draft.id && draft.status === "published" ? (
+                  <button
+                    type="button"
+                    onClick={() => void unpublish()}
+                    disabled={Boolean(busy)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40 disabled:opacity-50"
+                  >
+                    {busy === "unpublish" ? "Working…" : "Unpublish"}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void onChanged()}
+              disabled={Boolean(busy)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle disabled:opacity-50"
+            >
+              <RefreshCw size={13} /> Refresh pages
+            </button>
+          </div>
+        </details>
       </div>
     </div>
   );
@@ -2272,112 +2690,6 @@ export function BuilderPanel({
       <div className="space-y-4">
         {draft ? (
           <div className="space-y-4">
-            {header &&
-              createPortal(
-                <div
-                  role="group"
-                  aria-label="Ship: preview, save, publish and bundle"
-                  className="flex flex-wrap items-center gap-2 border-t border-dx-line px-3 py-2"
-                >
-                  <div className="mr-auto min-w-32">
-                    <h2 className="text-sm font-semibold text-dx-fg">
-                      {draft.name || "Untitled page"}
-                    </h2>
-                    <p className="mt-0.5 text-[10px] text-dx-muted">
-                      {isDirty
-                        ? "Unsaved changes"
-                        : draft.id
-                          ? "All changes saved"
-                          : "New draft"}{" "}
-                      · {draft.status}
-                    </p>
-                  </div>
-                  <div role="group" aria-label="Preview" className="flex flex-wrap gap-2">
-                    <>
-                      <Button
-                        variant="ghost"
-                        onClick={() => setPreview((value) => !value)}
-                      >
-                        <Wand2 size={14} /> {preview ? "Edit" : "Preview"}
-                      </Button>
-                    </>
-                  </div>
-                  <span aria-hidden="true" className="hidden h-5 border-l border-dx-line sm:block" />
-                  <div role="group" aria-label="Save" className="flex flex-wrap gap-2">
-                    <>
-                      <Button
-                        variant="primary"
-                        onClick={() => void save()}
-                        disabled={
-                          Boolean(busy) || (!isDirty && Boolean(draft.id))
-                        }
-                      >
-                        <Save size={14} />{" "}
-                        {busy === "save" ? "Saving…" : "Save draft"}
-                      </Button>
-                    </>
-                  </div>
-                  <span aria-hidden="true" className="hidden h-5 border-l border-dx-line sm:block" />
-                  <div role="group" aria-label="Publish and bundle" className="flex flex-wrap gap-2">
-                    <>
-                      <Button
-                        variant="ok"
-                        onClick={() => void publish()}
-                        disabled={
-                          Boolean(busy) ||
-                          !draft.id ||
-                          isDirty ||
-                          allIssues.length > 0
-                        }
-                      >
-                        {busy === "publish" ? "Publishing…" : "Publish"}
-                      </Button>
-                      {draft.id && draft.status === "published" ? (
-                        <Button
-                          variant="warn"
-                          onClick={() => void unpublish()}
-                          disabled={Boolean(busy)}
-                        >
-                          {busy === "unpublish" ? "Working…" : "Unpublish"}
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="ghost"
-                        onClick={() => void exportBundle()}
-                        disabled={Boolean(busy) || !draft.id || isDirty}
-                        title={
-                          isDirty
-                            ? "Save the draft before exporting it."
-                            : undefined
-                        }
-                      >
-                        <Download size={14} /> Export draft
-                      </Button>
-                      <Button
-                        variant="primary"
-                        onClick={() => void buildForTier3()}
-                        disabled={
-                          Boolean(busy) ||
-                          !draft.id ||
-                          isDirty ||
-                          draft.status !== "published"
-                        }
-                        title={
-                          isDirty
-                            ? "Save and publish the current draft before building a Tier-3 artifact."
-                            : draft.status === "published"
-                              ? `Builds the immutable published snapshot${draft.publishedVersion !== undefined ? ` (v${draft.publishedVersion})` : ""}. Publish again to include newer draft changes.`
-                              : "Publish the plugin before building a Tier-3 artifact."
-                        }
-                      >
-                        <Download size={14} />{" "}
-                        {busy === "build" ? "Building…" : "Build bundle"}
-                      </Button>
-                    </>
-                  </div>
-                </div>,
-                header,
-              )}
             <Modal
               open={settingsOpen}
               onClose={() => setSettingsOpen(false)}
@@ -2519,6 +2831,8 @@ export function BuilderPanel({
                 selected={selectedWidgetId}
                 onSelect={setSelectedWidgetId}
                 onAdd={addWidget}
+                blueprints={availableBlueprints}
+                onAddBlueprint={addBlueprint}
                 onMove={moveWidget}
                 onPatch={patchWidget}
                 onRemove={(id) => {
@@ -2585,6 +2899,10 @@ export function BuilderPanel({
                       onChange={(patch) =>
                         patchWidget(selectedWidget.id, patch)
                       }
+                      onAutoWire={() => {
+                        patchDraft({ widgets: materializeActions(draft.widgets) });
+                        toast("Đã tự động nối action cho các widget.");
+                      }}
                     />
                   ) : (
                     <EmptyState
@@ -2629,18 +2947,27 @@ export function BuilderPanel({
       >
         <div className="space-y-3">
           {
-            <Field label="Start from your existing workspace">
+            <Field label="Start from a blueprint or workspace">
               <select
                 className={selectClassName}
                 value={template}
                 onChange={(event) => setTemplate(event.target.value)}
               >
                 <option value="blank">Blank page</option>
-                {MODULE_CATALOG.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.lane} · {item.label}
-                  </option>
-                ))}
+                <optgroup label="Khối nghiệp vụ kéo thả (Blueprints)">
+                  {availableBlueprints.map((bp) => (
+                    <option key={bp.id} value={`blueprint:${bp.id}`}>
+                      {bp.glyph} {bp.name} ({bp.badge})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="H-P-D-I Modules">
+                  {MODULE_CATALOG.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.lane} · {item.label}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </Field>
           }

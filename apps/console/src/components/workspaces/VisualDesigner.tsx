@@ -53,6 +53,14 @@ export const COMPONENTS: Array<{
   { type: "timeline", label: "Timeline", group: "Data", glyph: "⋮" },
   { type: "markdown", label: "Rich text", group: "Content", glyph: "M↓" },
 ];
+export interface BlueprintPaletteItem {
+  id: string;
+  name: string;
+  description: string;
+  badge: string;
+  glyph: string;
+}
+
 export function VisualDesigner({
   widgets,
   types,
@@ -68,6 +76,8 @@ export function VisualDesigner({
   redo,
   canUndo,
   canRedo,
+  blueprints = [],
+  onAddBlueprint,
 }: {
   widgets: WorkspaceWidget[];
   types: WorkspaceWidgetType[];
@@ -83,9 +93,12 @@ export function VisualDesigner({
   redo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  blueprints?: BlueprintPaletteItem[];
+  onAddBlueprint?: (blueprintId: string, index?: number) => void;
 }) {
   const [search, setSearch] = useState("");
   const [section, setSection] = useState("");
+  const [canvasScope, setCanvasScope] = useState<"page" | "all">("page");
   const sections = [
     ...new Set(widgets.map((widget) => widget.section).filter(Boolean)),
   ] as string[];
@@ -105,24 +118,81 @@ export function VisualDesigner({
     event.preventDefault();
     event.stopPropagation();
     setOver(null);
+    const blueprintId = event.dataTransfer.getData("application/x-dx-blueprint");
     const type = event.dataTransfer.getData(
       "application/x-dx-component",
     ) as WorkspaceWidgetType;
     const id = event.dataTransfer.getData("application/x-dx-widget");
-    if (type && types.includes(type)) onAdd(type, index);
+    if (blueprintId && onAddBlueprint) onAddBlueprint(blueprintId, index);
+    else if (type && types.includes(type)) onAdd(type, index);
     else if (id) {
       const from = widgets.findIndex((widget) => widget.id === id);
       if (from >= 0) onMove(from, Math.min(index, widgets.length - 1));
     }
   };
+  const visibleWidgets = widgets.filter(
+    (w) =>
+      w.type !== "action" &&
+      (!section || !w.section || w.section === section),
+  );
+  const dialogForms = visibleWidgets.filter(
+    (w) => w.type === "form" && w.presentation !== "inline",
+  );
+  const layerCount = widgets.filter((w) => w.type !== "action").length;
+  const actionCount = widgets.filter((w) => w.type === "action").length;
+  const matchedBlueprints = blueprints.filter(
+    (bp) =>
+      !search.trim() ||
+      `${bp.name} ${bp.description} ${bp.badge}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+  );
+  const WIDTH_ORDER: Array<NonNullable<WorkspaceWidget["width"]>> = [
+    "quarter",
+    "third",
+    "half",
+    "full",
+  ];
+  const WIDTH_LABEL: Record<NonNullable<WorkspaceWidget["width"]>, string> = {
+    quarter: "1/4",
+    third: "1/3",
+    half: "1/2",
+    full: "Full",
+  };
   return (
     <div className="overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-sm">
-      <div className="flex flex-wrap items-center gap-2 border-b border-dx-line px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-dx-line px-4 py-2">
         <MousePointer2 size={14} className="text-indigo-500" />
         <span className="mr-auto text-xs font-semibold">Design canvas</span>
         <p role="status" aria-live="polite" className="sr-only">
           {announce}
         </p>
+        <div className="inline-flex rounded-lg border border-dx-line bg-dx-subtle p-0.5 text-[11px] font-medium">
+          <button
+            type="button"
+            onClick={() => setCanvasScope("page")}
+            className={cn(
+              "rounded-md px-2 py-1 transition",
+              canvasScope === "page"
+                ? "bg-dx-surface text-dx-fg shadow-2xs"
+                : "text-dx-muted hover:text-dx-fg",
+            )}
+          >
+            Bố cục trang
+          </button>
+          <button
+            type="button"
+            onClick={() => setCanvasScope("all")}
+            className={cn(
+              "rounded-md px-2 py-1 transition",
+              canvasScope === "all"
+                ? "bg-dx-surface text-dx-fg shadow-2xs"
+                : "text-dx-muted hover:text-dx-fg",
+            )}
+          >
+            Tất cả (+{dialogForms.length} form)
+          </button>
+        </div>
         <button
           type="button"
           className="designer-tool"
@@ -182,36 +252,91 @@ export function VisualDesigner({
           <Smartphone size={15} />
         </button>
       </div>
-      <div className="grid xl:h-[calc(100dvh-340px)] xl:min-h-[640px] xl:max-h-[1200px] xl:grid-cols-[240px_minmax(0,1fr)_320px]">
+      <div className="grid xl:h-[calc(100dvh-175px)] xl:min-h-[680px] xl:max-h-[1200px] xl:grid-cols-[264px_minmax(0,1fr)_380px]">
         <aside className="order-1 overflow-y-auto border-b border-dx-line bg-dx-surface xl:border-b-0 xl:border-r">
           <div className="grid grid-cols-3 border-b border-dx-line p-1">
-            {(["components", "layers", "actions"] as const).map((value) => (
+            {(
+              [
+                { id: "components", label: "Blocks" },
+                { id: "layers", label: `Layers (${layerCount})` },
+                { id: "actions", label: `Actions (${actionCount})` },
+              ] as const
+            ).map((item) => (
               <button
-                key={value}
+                key={item.id}
                 type="button"
-                aria-label={value.charAt(0).toUpperCase() + value.slice(1)}
-                onClick={() => setPanel(value)}
+                aria-label={
+                  item.id === "components"
+                    ? "Components"
+                    : item.id === "layers"
+                      ? "Layers"
+                      : "Actions"
+                }
+                onClick={() => setPanel(item.id)}
                 className={cn(
-                  "min-w-0 rounded-lg px-0.5 py-2 text-[10px] font-semibold capitalize",
-                  panel === value ? "bg-dx-subtle text-dx-fg" : "text-dx-muted",
+                  "min-w-0 truncate rounded-lg px-0.5 py-2 text-[10px] font-semibold",
+                  panel === item.id ? "bg-dx-subtle text-dx-fg" : "text-dx-muted",
                 )}
               >
-                {value}
+                {item.label}
               </button>
             ))}
           </div>
           {panel === "components" ? (
             <div className="p-3">
-              <label className="mb-4 flex items-center gap-2 rounded-lg border border-dx-line px-2 py-2 text-dx-muted">
+              <label className="mb-3 flex items-center gap-2 rounded-lg border border-dx-line px-2 py-2 text-dx-muted">
                 <Search size={13} />
                 <input
                   aria-label="Find component"
-                  placeholder="Find component"
+                  placeholder="Tìm block hoặc widget…"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   className="min-w-0 bg-transparent text-xs outline-none"
                 />
               </label>
+              {matchedBlueprints.length > 0 && onAddBlueprint ? (
+                <div className="mb-4">
+                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-teal-600">
+                    Khối nghiệp vụ kéo thả
+                  </p>
+                  <div className="space-y-1.5">
+                    {matchedBlueprints.map((bp) => (
+                      <button
+                        key={bp.id}
+                        type="button"
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData(
+                            "application/x-dx-blueprint",
+                            bp.id,
+                          );
+                          event.dataTransfer.effectAllowed = "copy";
+                        }}
+                        onClick={() => onAddBlueprint(bp.id)}
+                        title={bp.description}
+                        className="group flex w-full cursor-grab items-start gap-2 rounded-xl border border-dx-line bg-dx-subtle/40 p-2 text-left transition hover:border-teal-500 hover:bg-teal-50/60 dark:hover:bg-teal-950/30"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-dx-surface text-sm shadow-2xs">
+                          {bp.glyph}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-1">
+                            <span className="truncate text-[11px] font-semibold text-dx-fg group-hover:text-teal-700 dark:group-hover:text-teal-300">
+                              {bp.name}
+                            </span>
+                            <span className="shrink-0 rounded bg-dx-surface px-1 py-0.5 text-[9px] font-medium text-dx-muted">
+                              {bp.badge}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 line-clamp-2 block text-[10px] leading-3.5 text-dx-muted">
+                            {bp.description}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {[
                 "Content",
                 "Navigation",
@@ -393,9 +518,22 @@ export function VisualDesigner({
               </span>
             </div>
             <div className={cn("grid grid-cols-12 gap-4 pt-3")}>
-              {widgets.map((widget, index) =>
-                widget.type !== "action" &&
-                (!section || !widget.section || widget.section === section) ? (
+              {widgets.map((widget, index) => {
+                const isDialogForm =
+                  widget.type === "form" && widget.presentation !== "inline";
+                if (
+                  widget.type === "action" ||
+                  (section && widget.section && widget.section !== section) ||
+                  (canvasScope === "page" && isDialogForm)
+                ) {
+                  return null;
+                }
+                const wWidth = widget.width ?? "half";
+                const nextWidth =
+                  WIDTH_ORDER[
+                    (WIDTH_ORDER.indexOf(wWidth) + 1) % WIDTH_ORDER.length
+                  ];
+                return (
                   <div
                     key={widget.id}
                     draggable
@@ -433,9 +571,7 @@ export function VisualDesigner({
                         handleMove(index, index + 1);
                       }
                       // Undo/redo shortcuts: Ctrl/Cmd+Z reverts the last edit,
-                      // +Shift (or Ctrl/Cmd+Y) re-applies it. The buttons stay
-                      // the visible affordance; this only removes the round
-                      // trip to the toolbar.
+                      // +Shift (or Ctrl/Cmd+Y) re-applies it.
                       if (
                         (event.ctrlKey || event.metaKey) &&
                         !event.altKey &&
@@ -519,21 +655,56 @@ export function VisualDesigner({
                         </button>
                         <button
                           type="button"
-                          className="designer-tool"
+                          className="designer-tool flex items-center gap-1 px-1.5 text-[10px] font-semibold"
                           aria-label="Toggle component width"
+                          title={`Đổi kích thước (hiện tại: ${WIDTH_LABEL[wWidth]} -> ${WIDTH_LABEL[nextWidth]})`}
                           onClick={() =>
-                            onPatch(widget.id, {
-                              width: widget.width === "full" ? "half" : "full",
-                            })
+                            onPatch(widget.id, { width: nextWidth })
                           }
                         >
                           <PanelLeft size={12} />
+                          <span>{WIDTH_LABEL[wWidth]}</span>
                         </button>
                       </div>
                     ) : null}
                   </div>
-                ) : null,
-              )}
+                );
+              })}
+              {canvasScope === "page" && dialogForms.length > 0 ? (
+                <div className="col-span-12 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-dx-fg">
+                      Action Dialog Forms ({dialogForms.length})
+                    </span>
+                    <span className="text-[10px] text-dx-muted">
+                      Form mở qua nút thao tác · Nhấp để sửa trong Properties
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {dialogForms.map((formWidget) => (
+                      <button
+                        key={formWidget.id}
+                        type="button"
+                        onClick={() => onSelect(formWidget.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition",
+                          selected === formWidget.id
+                            ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200"
+                            : "border-dx-line bg-dx-surface text-dx-fg hover:border-indigo-300",
+                        )}
+                      >
+                        <span className="rounded bg-indigo-100 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200">
+                          {formWidget.action || "create"}
+                        </span>
+                        <span>{formWidget.title}</span>
+                        <span className="text-[10px] text-dx-muted">
+                          ({formWidget.fields?.length ?? 0}f)
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <div
                 className={cn(
                   "flex min-h-28 items-center justify-center rounded-xl border-2 border-dashed border-dx-line text-center text-dx-muted",
