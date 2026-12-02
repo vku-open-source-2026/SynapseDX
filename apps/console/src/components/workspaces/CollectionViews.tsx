@@ -726,14 +726,14 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
     return { nodes, edges, maxCol, maxRow };
   }, [parsed, steps, m.workspace.workflowStep]);
 
-  const NODE_W = 166;
-  const NODE_H = 66;
+  const NODE_W = 186;
+  const NODE_H = 104;
   const COL_GAP = 42;
-  const ROW_GAP = 26;
+  const ROW_GAP = 28;
   const PAD_X = 16;
   const PAD_Y = 18;
-  const svgW = Math.max(360, PAD_X * 2 + (graph.maxCol + 1) * NODE_W + graph.maxCol * COL_GAP);
-  const svgH = Math.max(120, PAD_Y * 2 + (graph.maxRow + 1) * NODE_H + graph.maxRow * ROW_GAP + (graph.edges.some((e) => e.kind === "loop") ? 28 : 0));
+  const svgW = Math.max(380, PAD_X * 2 + (graph.maxCol + 1) * NODE_W + graph.maxCol * COL_GAP);
+  const svgH = Math.max(150, PAD_Y * 2 + (graph.maxRow + 1) * NODE_H + graph.maxRow * ROW_GAP + (graph.edges.some((e) => e.kind === "loop") ? 30 : 0));
   const posOf = (col: number, row: number) => ({
     x: PAD_X + col * (NODE_W + COL_GAP),
     y: PAD_Y + row * (NODE_H + ROW_GAP),
@@ -880,8 +880,8 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
                   className={cn("overflow-hidden rounded-xl border shadow-2xs", style.card)}
                 >
                   <div className={cn("h-1 w-full bg-gradient-to-r", style.bar)} />
-                  <div className="flex h-[calc(100%-4px)] flex-col justify-center px-2.5 py-1.5">
-                    <div className="flex items-center justify-between gap-1">
+                  <div className="flex h-[calc(100%-4px)] flex-col justify-start px-3 py-2">
+                    <div className="flex shrink-0 items-center justify-between gap-1">
                       <span className={cn("inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase", style.badge)}>
                         <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} />
                         {node.kind === "gate" ? `◆ ${node.stepBadge}` : node.stepBadge}
@@ -892,11 +892,11 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
                         <CheckCircle2 size={11} className="shrink-0 text-emerald-600 dark:text-emerald-300" />
                       ) : null}
                     </div>
-                    <h5 className="mt-1 truncate text-[11px] font-bold text-dx-fg" title={node.step.label}>
+                    <h5 className="mt-1.5 shrink-0 line-clamp-2 text-[11px] font-bold leading-4 text-dx-fg" title={node.step.label}>
                       {node.step.label}
                     </h5>
                     {node.step.description ? (
-                      <p className="truncate text-[9.5px] text-dx-muted" title={node.step.description}>
+                      <p className="mt-1 line-clamp-2 text-[10px] leading-3.5 text-dx-muted" title={node.step.description}>
                         {node.step.description}
                       </p>
                     ) : null}
