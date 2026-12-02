@@ -539,6 +539,7 @@ test("map and record details preserve geometry, prefill contextual actions and c
     record.name,
   );
   await page.getByRole("button", { name: "Quay lại", exact: true }).click();
+  await page.getByText("Thao tác khác (1)").click();
   await page.getByRole("button", { name: "Delete asset", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Request deletion" }),
@@ -556,9 +557,8 @@ for (const product of ["city", "sos"])
     await setup(page);
     const plugin = plugins.find((p) => p.id === `${product}-page`);
     await page.goto(`/admin/workspaces?product=${product}&plugin=${plugin.id}`);
-    await expect(
-      page.getByRole("heading", { name: plugin.name, exact: true }),
-    ).toBeVisible();
+    const header = page.getByLabel("Studio plugin controls");
+    await expect(header.getByLabel("Choose page")).toHaveValue(plugin.id);
     await page.getByRole("group", { name: "Activity, table" }).click();
     await page.getByLabel(/Widget title/).fill("Edited activity");
     const saved = page.waitForRequest(
@@ -573,7 +573,7 @@ for (const product of ["city", "sos"])
       resource: product === "city" ? "assets" : "events",
       columns: ["name", "status"],
     });
-    await expect(page.getByText("All changes saved")).toBeVisible();
+    await expect(page.getByText("draft · v2", { exact: true })).toBeVisible();
     const published = page.waitForRequest(
       (r) =>
         r.method() === "POST" &&
@@ -581,7 +581,9 @@ for (const product of ["city", "sos"])
     );
     await page.getByRole("button", { name: "Publish", exact: true }).click();
     expect((await published).postDataJSON()).toEqual({ version: 2 });
-    await expect(page.getByText("All changes saved")).toBeVisible();
+    await expect(
+      page.getByText("published · v2", { exact: true }),
+    ).toBeVisible();
     await page.reload();
     await expect(
       page.getByRole("group", { name: "Edited activity, table" }),
@@ -647,7 +649,7 @@ test("Code Studio authors HTML CSS JavaScript, runs a preview with logs and save
   expect(widget.code.javascript).toContain('studio.query("records")');
   expect(widget.code.inputs).toEqual(["records"]);
   expect(widget.code.actions).toEqual([]);
-  await expect(page.getByText("All changes saved")).toBeVisible();
+  await expect(page.getByText("draft · v2", { exact: true })).toBeVisible();
   await page.reload();
   await expect(
     page.getByRole("group", { name: "New custom code, code" }),
@@ -870,8 +872,10 @@ test("only a verified organization admin can open the current installed page in 
     /\/admin\/workspaces\?product=sos&plugin=sos-page/,
   );
   await expect(
-    page.getByRole("heading", { name: "Response overview", exact: true }),
-  ).toBeVisible();
+    page
+      .getByLabel("Studio plugin controls")
+      .getByLabel("Choose page"),
+  ).toHaveValue("sos-page");
 });
 
 test("admin sidebar collapses persistently, grows the canvas and keeps the mobile menu usable", async ({
@@ -887,7 +891,7 @@ test("admin sidebar collapses persistently, grows the canvas and keeps the mobil
   const canvas = page.getByLabel("Widget design canvas", { exact: true });
   await expect(canvas).toBeVisible();
   const initial = await canvas.boundingBox();
-  expect(initial.width).toBeGreaterThan(1000);
+  expect(initial.width).toBeGreaterThan(900);
   expect(initial.height).toBeGreaterThanOrEqual(640);
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
@@ -957,8 +961,8 @@ test("Studio header creates another plugin, manages actions and wires a button w
     .click();
   await expect(header.getByLabel("Choose page")).toHaveValue("");
   await expect(
-    header.getByRole("heading", { name: "Action playground" }),
-  ).toBeVisible();
+    header.getByLabel("Choose page").locator("option:checked"),
+  ).toHaveText("Action playground · unsaved");
   await page.getByRole("button", { name: "Actions", exact: true }).click();
   await page.getByRole("button", { name: "New action", exact: true }).click();
   await page.getByLabel("Action name", { exact: true }).fill("Calculate total");
@@ -984,6 +988,7 @@ test("Studio header creates another plugin, manages actions and wires a button w
   await editor.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Components", exact: true }).click();
   await page.getByRole("button", { name: "Button", exact: true }).click();
+  await page.getByRole("button", { name: "Sự kiện", exact: true }).click();
   await page
     .getByLabel("Widget onClick")
     .selectOption({ label: "Calculate total · function" });

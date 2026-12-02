@@ -247,12 +247,13 @@ test('OCR lane uploads an image, runs the engine and lists the job', async ({ pa
     return route.fulfill({ json: { items: created ? [job] : [], total: created ? 1 : 0 } });
   });
   await page.click('[data-action="module-tab"][data-id="ocr"]');
-  await expect(page.getByText('No OCR jobs yet')).toBeVisible();
+  await page.getByRole('tab', { name: /Tải ảnh quét/ }).click();
+  await expect(page.getByText('Chưa có hồ sơ OCR phù hợp')).toBeVisible();
   await page.setInputFiles('#ocr-file', { name: 'phieu.png', mimeType: 'image/png', buffer: Buffer.from('fake') });
   await page.getByRole('button', { name: 'Read image' }).click();
   await expect(page.getByText('OCR read 2 fields; 1 need review.')).toBeVisible();
   await expect(page.getByText('tesseract vie+eng · 407 ms')).toBeVisible();
-  await expect(page.getByText('Nguyễn Thị Bình')).toBeVisible();
+  await expect(page.getByText('Nguyễn Thị Bình').first()).toBeVisible();
   expect(calls).toEqual(['POST files image/png', 'PUT content image/png', 'POST ocr file-1']);
 });
 
