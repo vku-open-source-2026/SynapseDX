@@ -232,6 +232,17 @@ describe("AiAssistantDock & Studio action payload filtering", () => {
     expect(next?.text).toContain("Create an EOP plan");
 
     expect(
+      buildLivePageContextAnswer("summary this page", {
+        lang: "en",
+        pageSlug: "sos-eop-console",
+        pageTitle: "Emergency EOP console",
+        role: "Admin",
+        widgets: pageWidgets,
+        widgetSnapshots: [],
+      })?.text,
+    ).toContain("Emergency EOP console (sos-eop-console)");
+
+    expect(
       buildLivePageContextAnswer("Latest KTTV hazard warnings?", {
         lang: "en",
         pageSlug: "sos-eop-console",

@@ -452,7 +452,7 @@ export function buildLivePageContextAnswer(
   const pageName = ctx.pageTitle ? `${ctx.pageTitle} (${ctx.pageSlug})` : ctx.pageSlug;
 
   const isSummarize =
-    /(?:^|\b)(summarize this page|page summary|tóm tắt trang|tóm tắt trang này|trang này có gì)(?:\b|$)/i.test(
+    /(?:^|\b)(summar(?:ize|y)\s+(?:of\s+)?this\s+page|summarize\s+page|page\s+summary|tóm\s+tắt\s+trang(?:\s+này)?|tổng\s+quan\s+trang|trang\s+này\s+có\s+gì)(?:\b|$)/i.test(
       q,
     );
   const isRecordAbout =
@@ -822,8 +822,11 @@ export function AiAssistantDock({
 
       const form = findAssistantForm(widgets);
       const action = form ? findAssistantExecuteAction(widgets, form) : null;
-      // Preferred path: page-declared assistant form (explicit per-page config).
-      if (form && action && pageAllowed) {
+      // Preferred path: page-declared custom assistant form (non-commonAssistant).
+      // Pages backed by commonAssistant forward to POST /v1/capabilities/rag/query,
+      // which cannot accept undeclared pageContext through validateCommonValues,
+      // so let them fall through directly to the direct RAG + pageContext LLM call.
+      if (form && action && pageAllowed && (form.resource || "") !== "commonAssistant") {
         const values = buildDeclaredAssistantValues(form, action, input);
         let receipt: unknown;
         if (pageActions) {
