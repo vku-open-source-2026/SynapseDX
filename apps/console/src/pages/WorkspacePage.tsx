@@ -713,9 +713,11 @@ export function WorkspacePage() {
             </>
           )}
         </main>
-        <footer className="px-8 pb-5 text-[10px] text-dx-muted">
-          {theme.name} · Organization workspace
-        </footer>
+        {!isChatView ? (
+          <footer className="px-8 pb-5 text-[10px] text-dx-muted">
+            {theme.name} · Organization workspace
+          </footer>
+        ) : null}
       </div>
       <WorkspaceIconDialog
         open={!!iconEditor}

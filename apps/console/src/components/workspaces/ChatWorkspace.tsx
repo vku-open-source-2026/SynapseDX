@@ -426,7 +426,9 @@ function ChatAttachmentCard({
               onClick={handleOpenFull}
               className="w-full border-t border-dx-line/60 bg-dx-subtle/20 px-3 py-1.5 text-left text-[11px] font-medium text-[#5B5FC7] hover:bg-dx-subtle/50 dark:text-[#a8acf5]"
             >
-              + Xem thêm {Math.max(0, totalCount - previewRows.length)} bản ghi &amp; đầy đủ cột…
+              {totalCount > previewRows.length
+                ? `+ Xem thêm ${totalCount - previewRows.length} bản ghi & đầy đủ cột…`
+                : 'Xem đầy đủ tất cả các cột…'}
             </button>
           ) : null}
         </div>
@@ -585,7 +587,7 @@ export function ChatWorkspace({
 
   const [linkPreview, setLinkPreview] = useState<UnfurlResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const timelineRef = useRef<HTMLDivElement>(null);
   const streamCursorRef = useRef<string | null>(null);
 
   const directoryQuery = useQuery({
@@ -651,8 +653,11 @@ export function ChatWorkspace({
         void queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
       });
     }
-    if (activeTab === 'chat') {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (activeTab === 'chat' && timelineRef.current) {
+      timelineRef.current.scrollTo({
+        top: timelineRef.current.scrollHeight,
+        behavior: 'smooth',
+      });
     }
   }, [activeRoomId, activeRoom?.unreadCount, messages.length, activeTab, queryClient]);
 
@@ -1231,14 +1236,17 @@ export function ChatWorkspace({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="hidden items-center gap-1.5 rounded-full border border-dx-line px-2.5 py-1 text-[11px] font-medium text-dx-muted sm:inline-flex">
+                  <span
+                    title={streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ SynapseStream…'}
+                    className="hidden items-center gap-1.5 rounded-full border border-dx-line px-2.5 py-1 text-[11px] font-medium text-dx-muted sm:inline-flex"
+                  >
                     <span
                       className={cn(
                         'h-2 w-2 rounded-full',
                         streamConnected ? 'animate-pulse bg-emerald-500' : 'bg-amber-400',
                       )}
                     />
-                    {streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ'}
+                    {streamConnected ? 'Live' : 'Đồng bộ…'}
                   </span>
                   <button
                     type="button"
@@ -1334,7 +1342,7 @@ export function ChatWorkspace({
             {/* TAB 1: CHAT TIMELINE + ANCHORED COMPOSER */}
             {activeTab === 'chat' ? (
               <>
-                <div className="flex-1 overflow-y-auto px-6 py-4">
+                <div ref={timelineRef} className="flex-1 overflow-y-auto px-6 py-4">
                   {messagesQuery.isLoading ? (
                     <p className="py-8 text-center text-xs text-dx-muted">
                       Đang tải lịch sử tin nhắn…
@@ -1523,7 +1531,6 @@ export function ChatWorkspace({
                           </Fragment>
                         );
                       })}
-                      <div ref={messagesEndRef} />
                     </div>
                   )}
                 </div>
