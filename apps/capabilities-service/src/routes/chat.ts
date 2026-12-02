@@ -215,6 +215,10 @@ function callerProfileOf(principal: CallerPrincipal): ChatMemberInfo {
   return { subject, ...(email ? { email } : {}), displayName };
 }
 
+function isUuidLike(value?: string): boolean {
+  return Boolean(value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim()));
+}
+
 function mergeMemberProfile(
   map: Map<string, ChatMemberInfo>,
   candidate: { subject?: string; email?: string; displayName?: string; roles?: string[] },
@@ -223,8 +227,11 @@ function mergeMemberProfile(
   if (!subject) return;
   const prev = map.get(subject);
   const email = candidate.email || prev?.email || (subject.includes('@') ? subject : undefined);
+  const cleanCandidate =
+    candidate.displayName && !isUuidLike(candidate.displayName) ? candidate.displayName.trim() : undefined;
+  const cleanPrev = prev?.displayName && !isUuidLike(prev.displayName) ? prev.displayName.trim() : undefined;
   const displayName =
-    candidate.displayName || prev?.displayName || (email ? email.split('@')[0] : subject);
+    cleanCandidate || cleanPrev || (email ? email.split('@')[0] : subject);
   const roles = Array.from(new Set([...(prev?.roles || []), ...(candidate.roles || [])]));
   map.set(subject, {
     subject,

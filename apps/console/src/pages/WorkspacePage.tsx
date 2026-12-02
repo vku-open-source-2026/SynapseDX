@@ -561,16 +561,26 @@ export function WorkspacePage() {
             <SiteToggles />
           </div>
         </header>
-        <main className="mx-auto max-w-[1560px] space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6">
+        <main
+          className={
+            isChatView
+              ? "h-[calc(100vh-4rem)] overflow-hidden p-0"
+              : "mx-auto max-w-[1560px] space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6"
+          }
+        >
           {installed.isLoading ? (
-            <Skeleton className="h-96 w-full" />
+            <div className={isChatView ? "p-6" : undefined}>
+              <Skeleton className="h-96 w-full" />
+            </div>
           ) : installed.isError ? (
-            <Card className="p-6">
-              <p role="alert">{installed.error.message}</p>
-              <button onClick={() => void installed.refetch()}>
-                Try again
-              </button>
-            </Card>
+            <div className={isChatView ? "p-6" : undefined}>
+              <Card className="p-6">
+                <p role="alert">{installed.error.message}</p>
+                <button onClick={() => void installed.refetch()}>
+                  Try again
+                </button>
+              </Card>
+            </div>
           ) : isChatView ? (
             <ChatWorkspace product={app} initialRoomId={search.room} />
           ) : search.page && !page ? (

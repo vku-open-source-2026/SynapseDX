@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /**
- * Org-internal Common Workspace Chat & Inbox backed by Tier-1 SynapseBase + SynapseStream.
+ * Org-internal Common Workspace Chat & Inbox (Microsoft Teams layout) backed by Tier-1 SynapseBase + SynapseStream.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
   ArrowUpRight,
   AtSign,
+  ChevronDown,
+  ChevronRight,
   Download,
   ExternalLink,
   FileText,
   Hash,
-  Inbox as InboxIcon,
   Link2,
+  Maximize2,
   MessageSquare,
-  PanelRightClose,
-  PanelRightOpen,
   Paperclip,
   Pin,
   Plus,
@@ -25,9 +26,11 @@ import {
   Search,
   Send,
   Siren,
+  SquarePen,
   Table2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   addChatRoomMembers,
@@ -46,15 +49,17 @@ import {
   type ChatAttachment,
   type ChatMemberInfo,
   type ChatMessage,
+  type ChatRoom,
   type UnfurlResult,
 } from '../../lib/chatApi';
-import { relativeTime } from '../../lib/format';
 import { useToastStore } from '../../stores/toastStore';
 import { Button, EmptyState, Pill } from '../ui';
 import { Modal } from '../Modal';
 import { cn } from '../../lib/utils';
 
 const REACTION_CHOICES = ['👍', '✅', '🚨', '👀', '🙏', '❤️'] as const;
+
+type TeamsTab = 'chat' | 'resources' | 'tasks' | 'shared';
 
 const LINK_PRESETS = [
   {
@@ -84,23 +89,168 @@ const LINK_PRESETS = [
   },
 ];
 
-function LiveResourceTableCard({
-  item,
-  compact = false,
-}: {
-  item: ChatAttachment;
-  compact?: boolean;
-}) {
+function isUuidLike(value?: string): boolean {
+  return Boolean(
+    value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim()),
+  );
+}
+
+function friendlyDisplayName(
+  prof?: Partial<ChatMemberInfo> | null,
+  fallbackSubject?: string,
+): string {
+  if (prof?.displayName && !isUuidLike(prof.displayName)) return prof.displayName;
+  if (prof?.email) return prof.email.split('@')[0] || prof.email;
+  if (fallbackSubject && !isUuidLike(fallbackSubject)) {
+    return fallbackSubject.includes('@') ? fallbackSubject.split('@')[0] : fallbackSubject;
+  }
+  return 'Thành viên tổ chức';
+}
+
+function friendlyMentionHandle(member: ChatMemberInfo, allMembers: ChatMemberInfo[]): string {
+  const emailPrefix = member.email ? member.email.split('@')[0] : '';
+  const cleanDisplay =
+    member.displayName && !isUuidLike(member.displayName) ? member.displayName.trim() : '';
+  if (cleanDisplay && /^[A-Za-z0-9._-]+$/.test(cleanDisplay)) {
+    return cleanDisplay;
+  }
+  if (emailPrefix && /^[A-Za-z0-9._%+-]+$/.test(emailPrefix)) {
+    const conflicts = allMembers.filter(
+      (m) => (m.email?.split('@')[0] || '').toLowerCase() === emailPrefix.toLowerCase(),
+    );
+    if (conflicts.length <= 1) return emailPrefix;
+  }
+  return member.email || emailPrefix || member.subject;
+}
+
+function stripMarkdownPreview(text?: string): string {
+  if (!text) return '';
+  return text.replace(/\*\*(.*?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+}
+
+function initialsOf(name: string): string {
+  const cleaned = name.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return (cleaned || name || 'DX').slice(0, 2).toUpperCase();
+}
+
+function dayKeyOf(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatTimeHm(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatRailTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  if (dayKeyOf(iso) === dayKeyOf(now.toISOString())) {
+    return formatTimeHm(iso);
+  }
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (dayKeyOf(iso) === dayKeyOf(yest.toISOString())) return 'Hôm qua';
+  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+}
+
+function formatDateDivider(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  if (dayKeyOf(iso) === dayKeyOf(now.toISOString())) return 'Hôm nay';
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (dayKeyOf(iso) === dayKeyOf(yest.toISOString())) return 'Hôm qua';
+  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function renderInlineTokens(text: string): ReactNode[] {
+  const tokenRegex =
+    /(\*\*[^*]+\*\*|`[^`]+`|@[A-Za-z0-9._%+-]+(?:@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?|(?:https?:\/\/[^\s]+|\/workspace\?[^\s]+|\/admin\/[^\s]+))/g;
+  const out: ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(<Fragment key={`t-${keyIdx++}`}>{text.slice(lastIndex, match.index)}</Fragment>);
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      out.push(
+        <strong key={`b-${keyIdx++}`} className="font-semibold">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      out.push(
+        <code
+          key={`c-${keyIdx++}`}
+          className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[12px] dark:bg-white/10"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('@')) {
+      out.push(
+        <span
+          key={`m-${keyIdx++}`}
+          className="mx-0.5 inline-block rounded bg-[#5B5FC7]/15 px-1.5 py-0.2 font-semibold text-[#4b4fb8] dark:text-[#a8acf5]"
+        >
+          {token}
+        </span>,
+      );
+    } else {
+      const isInternal = token.startsWith('/');
+      out.push(
+        <a
+          key={`u-${keyIdx++}`}
+          href={token}
+          target={isInternal ? undefined : '_blank'}
+          rel={isInternal ? undefined : 'noreferrer'}
+          className="underline decoration-[#5B5FC7]/50 underline-offset-2 text-[#5B5FC7] hover:text-[#4b4fb8] dark:text-[#9ea2f5]"
+        >
+          {token}
+        </a>,
+      );
+    }
+    lastIndex = tokenRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    out.push(<Fragment key={`e-${keyIdx++}`}>{text.slice(lastIndex)}</Fragment>);
+  }
+  return out;
+}
+
+function useResolvedAttachmentData(item: ChatAttachment) {
   const isLiveType =
     item.kind === 'sos_resources' ||
     item.kind === 'sos_tasks' ||
     item.kind === 'dataset_table' ||
     item.kind === 'synapse_link';
-
   const hasInlineTable = Array.isArray(item.columns) && Array.isArray(item.rows);
 
   const unfurl = useQuery({
-    queryKey: ['chat-unfurl', item.kind, item.url || '', item.datasetSlug || '', item.emergencyEventId || ''],
+    queryKey: [
+      'chat-unfurl',
+      item.kind,
+      item.url || '',
+      item.datasetSlug || '',
+      item.emergencyEventId || '',
+    ],
     enabled: isLiveType && !hasInlineTable,
     queryFn: () =>
       unfurlChatResource({
@@ -113,31 +263,6 @@ function LiveResourceTableCard({
     retry: false,
   });
 
-  if (item.kind === 'file') {
-    return (
-      <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-dx-line bg-dx-subtle/50 px-3 py-2 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
-          <FileText size={16} className="shrink-0 text-teal-600" />
-          <div className="min-w-0">
-            <p className="truncate font-semibold text-dx-fg">{item.filename || item.title}</p>
-            <p className="text-[10px] text-dx-muted">
-              {item.contentType || 'file'} · {item.size ? `${Math.max(1, Math.round(item.size / 1024))} KB` : '—'}
-            </p>
-          </div>
-        </div>
-        {item.fileId ? (
-          <button
-            type="button"
-            onClick={() => void downloadChatAttachmentFile(item.fileId!, item.filename || item.title)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
-          >
-            <Download size={12} /> Tải về
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-
   const data: Partial<UnfurlResult> | null = hasInlineTable
     ? {
         kind: item.kind,
@@ -149,6 +274,47 @@ function LiveResourceTableCard({
       }
     : (unfurl.data ?? null);
 
+  return { hasInlineTable, unfurl, data };
+}
+
+function ChatAttachmentCard({
+  item,
+  onExpandTable,
+  onSwitchTab,
+}: {
+  item: ChatAttachment;
+  onExpandTable: (item: ChatAttachment, data: Partial<UnfurlResult>) => void;
+  onSwitchTab?: (tab: TeamsTab) => void;
+}) {
+  const { hasInlineTable, unfurl, data } = useResolvedAttachmentData(item);
+
+  if (item.kind === 'file') {
+    return (
+      <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs shadow-2xs">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#5B5FC7]/10 text-[#5B5FC7]">
+            <FileText size={16} />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-dx-fg">{item.filename || item.title}</p>
+            <p className="text-[11px] text-dx-muted">
+              {item.contentType || 'file'} · {item.size ? `${Math.max(1, Math.round(item.size / 1024))} KB` : '—'}
+            </p>
+          </div>
+        </div>
+        {item.fileId ? (
+          <button
+            type="button"
+            onClick={() => void downloadChatAttachmentFile(item.fileId!, item.filename || item.title)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+          >
+            <Download size={12} /> Tải về
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
   if (item.kind === 'link' || (data && (!data.columns || !data.rows))) {
     const href = data?.href || data?.url || item.href || item.url || '#';
     const isInternal = href.startsWith('/');
@@ -157,13 +323,15 @@ function LiveResourceTableCard({
         href={href}
         target={isInternal ? undefined : '_blank'}
         rel={isInternal ? undefined : 'noreferrer'}
-        className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs hover:bg-dx-subtle"
+        className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs hover:bg-dx-subtle"
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <Link2 size={14} className="shrink-0 text-sky-600" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-sky-500/10 text-sky-600">
+            <Link2 size={15} />
+          </span>
           <div className="min-w-0">
             <p className="truncate font-semibold text-dx-fg">{data?.title || item.title}</p>
-            <p className="truncate text-[10px] text-dx-muted">{data?.subtitle || href}</p>
+            <p className="truncate text-[11px] text-dx-muted">{data?.subtitle || href}</p>
           </div>
         </div>
         <ExternalLink size={13} className="shrink-0 text-dx-muted" />
@@ -171,35 +339,52 @@ function LiveResourceTableCard({
     );
   }
 
-  const cols = data?.columns || [];
-  const rows = (data?.rows || []).slice(0, compact ? 5 : 10);
+  const allCols = data?.columns || [];
+  const previewCols = allCols.slice(0, 4);
+  const allRows = data?.rows || [];
+  const previewRows = allRows.slice(0, 3);
   const href = data?.href || item.href || item.url;
+  const totalCount = data?.total ?? allRows.length;
+
+  const handleOpenFull = () => {
+    if (onSwitchTab && item.kind === 'sos_resources') {
+      onSwitchTab('resources');
+      return;
+    }
+    if (
+      onSwitchTab &&
+      (item.kind === 'sos_tasks' || (item.url || '').includes('sos-eop-console'))
+    ) {
+      onSwitchTab('tasks');
+      return;
+    }
+    if (data) onExpandTable(item, data);
+  };
 
   return (
-    <div className="mt-2 overflow-hidden rounded-xl border border-dx-line bg-dx-surface shadow-2xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dx-line bg-dx-subtle/50 px-3 py-2">
+    <div className="mt-2 overflow-hidden rounded-lg border border-dx-line bg-dx-surface shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dx-line bg-dx-subtle/40 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <Table2 size={14} className="shrink-0 text-teal-600" />
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-dx-fg">{data?.title || item.title}</p>
-            {data?.subtitle ? <p className="truncate text-[10px] text-dx-muted">{data.subtitle}</p> : null}
-          </div>
+          <Table2 size={14} className="shrink-0 text-[#5B5FC7]" />
+          <p className="truncate text-xs font-semibold text-dx-fg">{data?.title || item.title}</p>
+          <span className="shrink-0 rounded-full bg-[#5B5FC7]/10 px-2 py-0.5 text-[10px] font-semibold text-[#5B5FC7] dark:text-[#a8acf5]">
+            {totalCount} bản ghi
+          </span>
         </div>
         <div className="flex items-center gap-1.5">
-          {!hasInlineTable ? (
+          {data?.columns?.length ? (
             <button
               type="button"
-              onClick={() => void unfurl.refetch()}
-              title="Làm mới dữ liệu trực tiếp"
-              className="inline-flex items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2 py-0.5 text-[10px] font-medium text-dx-muted hover:text-dx-fg"
+              onClick={handleOpenFull}
+              className="inline-flex items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2 py-0.5 text-[11px] font-semibold text-[#5B5FC7] hover:bg-[#5B5FC7]/10 dark:text-[#a8acf5]"
             >
-              <RefreshCw size={11} className={unfurl.isFetching ? 'animate-spin' : ''} /> Làm mới
+              <Maximize2 size={11} /> Xem đầy đủ
             </button>
           ) : null}
           {href ? (
             <a
               href={href}
-              className="inline-flex items-center gap-1 rounded-md bg-teal-600/10 px-2 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-600/20 dark:text-teal-300"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
             >
               Mở <ArrowUpRight size={11} />
             </a>
@@ -208,27 +393,137 @@ function LiveResourceTableCard({
       </div>
 
       {unfurl.isLoading && !hasInlineTable ? (
-        <div className="p-3 text-[11px] text-dx-muted">Đang tải dữ liệu trực tiếp từ SynapseDX…</div>
-      ) : rows.length === 0 ? (
-        <div className="p-3 text-[11px] text-dx-muted">Chưa có bản ghi nào trong bảng này.</div>
+        <div className="px-3 py-2.5 text-[11px] text-dx-muted">Đang tải bản xem trước…</div>
+      ) : previewRows.length === 0 ? (
+        <div className="px-3 py-2.5 text-[11px] text-dx-muted">Chưa có bản ghi nào.</div>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-[11px]">
             <thead>
-              <tr className="border-b border-dx-line bg-dx-subtle/30 text-[10px] uppercase tracking-wider text-dx-muted">
-                {cols.map((col) => (
-                  <th key={col} className="whitespace-nowrap px-2.5 py-1.5 font-semibold">
+              <tr className="border-b border-dx-line bg-dx-subtle/20 text-[10px] uppercase tracking-wider text-dx-muted">
+                {previewCols.map((col) => (
+                  <th key={col} className="whitespace-nowrap px-3 py-1.5 font-semibold">
                     {col}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, idx) => (
-                <tr key={String(row.id || idx)} className="border-b border-dx-line/60 last:border-0 hover:bg-dx-subtle/20">
-                  {cols.map((col) => (
-                    <td key={col} className="max-w-[190px] truncate px-2.5 py-1.5 text-dx-fg">
+              {previewRows.map((row, idx) => (
+                <tr key={String(row.id || idx)} className="border-b border-dx-line/50 last:border-0">
+                  {previewCols.map((col) => (
+                    <td key={col} className="max-w-[180px] truncate px-3 py-1.5 text-dx-fg">
                       {String(row[col] ?? '—')}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {allRows.length > 3 || allCols.length > 4 ? (
+            <button
+              type="button"
+              onClick={handleOpenFull}
+              className="w-full border-t border-dx-line/60 bg-dx-subtle/20 px-3 py-1.5 text-left text-[11px] font-medium text-[#5B5FC7] hover:bg-dx-subtle/50 dark:text-[#a8acf5]"
+            >
+              + Xem thêm {Math.max(0, totalCount - previewRows.length)} bản ghi &amp; đầy đủ cột…
+            </button>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FullWidthResourceTable({ item }: { item: ChatAttachment }) {
+  const { hasInlineTable, unfurl, data } = useResolvedAttachmentData(item);
+  const [tableFilter, setTableFilter] = useState('');
+
+  const cols = data?.columns || [];
+  const rawRows = data?.rows || [];
+  const filteredRows = useMemo(() => {
+    const q = tableFilter.trim().toLowerCase();
+    if (!q) return rawRows;
+    return rawRows.filter((row) =>
+      cols.some((col) => String(row[col] ?? '').toLowerCase().includes(q)),
+    );
+  }, [rawRows, cols, tableFilter]);
+
+  const href = data?.href || item.href || item.url;
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-dx-line bg-dx-surface shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dx-line bg-dx-subtle/30 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <Table2 size={16} className="shrink-0 text-[#5B5FC7]" />
+            <h3 className="truncate text-sm font-semibold text-dx-fg">{data?.title || item.title}</h3>
+            <span className="rounded-full bg-[#5B5FC7]/10 px-2 py-0.5 text-[11px] font-semibold text-[#5B5FC7] dark:text-[#a8acf5]">
+              {data?.total ?? rawRows.length} bản ghi
+            </span>
+          </div>
+          {data?.subtitle ? (
+            <p className="mt-0.5 truncate text-xs text-dx-muted">{data.subtitle}</p>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search size={13} className="absolute left-2.5 top-2 text-dx-muted" />
+            <input
+              value={tableFilter}
+              onChange={(e) => setTableFilter(e.target.value)}
+              placeholder="Lọc trong bảng…"
+              className="h-7 w-44 rounded-md border border-dx-line bg-dx-surface pl-8 pr-2.5 text-xs text-dx-fg placeholder:text-dx-muted focus:border-[#5B5FC7] focus:outline-none"
+            />
+          </div>
+          {!hasInlineTable ? (
+            <button
+              type="button"
+              onClick={() => void unfurl.refetch()}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+            >
+              <RefreshCw size={12} className={unfurl.isFetching ? 'animate-spin' : ''} /> Làm mới
+            </button>
+          ) : null}
+          {href ? (
+            <a
+              href={href}
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-[#5B5FC7] px-2.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
+            >
+              Mở trang nguồn <ArrowUpRight size={12} />
+            </a>
+          ) : null}
+        </div>
+      </div>
+
+      {unfurl.isLoading && !hasInlineTable ? (
+        <div className="p-6 text-xs text-dx-muted">Đang tải dữ liệu trực tiếp từ SynapseDX…</div>
+      ) : filteredRows.length === 0 ? (
+        <div className="p-6 text-center text-xs text-dx-muted">
+          {rawRows.length === 0 ? 'Chưa có bản ghi nào trong bảng này.' : 'Không có dòng nào khớp bộ lọc.'}
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-dx-line bg-dx-subtle/30 text-[11px] uppercase tracking-wider text-dx-muted">
+                {cols.map((col) => (
+                  <th key={col} className="whitespace-nowrap px-4 py-2.5 font-semibold">
+                    {col}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filteredRows.map((row, idx) => (
+                <tr
+                  key={String(row.id || idx)}
+                  className="border-b border-dx-line/60 last:border-0 hover:bg-dx-subtle/30"
+                >
+                  {cols.map((col) => (
+                    <td key={col} className="max-w-[320px] px-4 py-2.5 align-top text-dx-fg">
+                      <span className="line-clamp-2">{String(row[col] ?? '—')}</span>
                     </td>
                   ))}
                 </tr>
@@ -238,22 +533,6 @@ function LiveResourceTableCard({
         </div>
       )}
     </div>
-  );
-}
-
-function renderBodyWithMentions(body: string) {
-  const parts = body.split(/(@[A-Za-z0-9._%+-]+(?:@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?)/g);
-  return parts.map((part, i) =>
-    part.startsWith('@') && part.length > 1 ? (
-      <span
-        key={i}
-        className="mx-0.5 inline-block rounded bg-sky-500/15 px-1.5 py-0.2 font-semibold text-sky-700 dark:text-sky-300"
-      >
-        {part}
-      </span>
-    ) : (
-      <span key={i}>{part}</span>
-    ),
   );
 }
 
@@ -270,8 +549,10 @@ export function ChatWorkspace({
   const [filterKind, setFilterKind] = useState<'all' | 'dm' | 'group' | 'sos_campaign'>('all');
   const [searchText, setSearchText] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string>(initialRoomId || '');
-  const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<'tables' | 'files' | 'links' | 'members'>('tables');
+  const [activeTab, setActiveTab] = useState<TeamsTab>('chat');
+  const [membersPanelOpen, setMembersPanelOpen] = useState(false);
+  const [mobileShowRoom, setMobileShowRoom] = useState(Boolean(initialRoomId));
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [streamConnected, setStreamConnected] = useState(false);
 
   const [draftBody, setDraftBody] = useState('');
@@ -285,6 +566,12 @@ export function ChatWorkspace({
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [expandedTable, setExpandedTable] = useState<{
+    title: string;
+    columns: string[];
+    rows: Record<string, unknown>[];
+    href?: string;
+  } | null>(null);
 
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
@@ -327,6 +614,7 @@ export function ChatWorkspace({
   useEffect(() => {
     if (initialRoomId) {
       setActiveRoomId(initialRoomId);
+      setMobileShowRoom(true);
     }
   }, [initialRoomId]);
 
@@ -337,6 +625,10 @@ export function ChatWorkspace({
       setActiveRoomId(preferred.id);
     }
   }, [activeRoomId, product, rooms]);
+
+  useEffect(() => {
+    setActiveTab('chat');
+  }, [activeRoomId]);
 
   const activeRoom = useMemo(
     () => rooms.find((r) => r.id === activeRoomId) || null,
@@ -359,8 +651,10 @@ export function ChatWorkspace({
         void queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
       });
     }
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeRoomId, messages.length]);
+    if (activeTab === 'chat') {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeRoomId, activeRoom?.unreadCount, messages.length, activeTab, queryClient]);
 
   // SynapseStream live incremental consumer loop
   useEffect(() => {
@@ -456,6 +750,7 @@ export function ChatWorkspace({
       setNewGroupDesc('');
       setSelectedSubs([]);
       setActiveRoomId(room.id);
+      setMobileShowRoom(true);
       void queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
       pushToast(`Đã mở phòng: ${room.name}`);
     },
@@ -477,7 +772,11 @@ export function ChatWorkspace({
     const q = searchText.trim().toLowerCase();
     return rooms.filter((r) => {
       if (filterKind !== 'all' && r.kind !== filterKind) return false;
-      if (q && !r.name.toLowerCase().includes(q) && !(r.lastMessagePreview || '').toLowerCase().includes(q)) {
+      if (
+        q &&
+        !r.name.toLowerCase().includes(q) &&
+        !(r.lastMessagePreview || '').toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -504,7 +803,7 @@ export function ChatWorkspace({
   };
 
   const insertMention = (member: ChatMemberInfo) => {
-    const handle = member.email || member.displayName || member.subject;
+    const handle = friendlyMentionHandle(member, members);
     setDraftBody((prev) => prev.replace(/@[^\s@]*$/, `@${handle} `));
     setMentionQuery(null);
   };
@@ -536,7 +835,7 @@ export function ChatWorkspace({
       if (pinNow && activeRoomId) {
         await pinSharedResource(activeRoomId, att);
         void queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
-        pushToast('Đã ghim liên kết vào mục Chia sẻ của nhóm');
+        pushToast('Đã ghim liên kết vào Tệp & Chia sẻ');
       } else {
         setStagedAttachments((prev) => [...prev, att]);
       }
@@ -593,187 +892,326 @@ export function ChatWorkspace({
     setTableModalOpen(false);
   };
 
-  const sharedTables = (activeRoom?.sharedResources || []).filter((s) =>
+  // Partition shared resources for clean Teams tabs
+  const sharedResources = activeRoom?.sharedResources || [];
+  const sosResourceItems = useMemo(() => {
+    const items = sharedResources.filter((s) => s.kind === 'sos_resources');
+    if (items.length === 0 && activeRoom?.emergencyEventId) {
+      return [
+        {
+          id: `auto-sos-res-${activeRoom.emergencyEventId}`,
+          kind: 'sos_resources' as const,
+          title: 'Bảng tài nguyên được phân bổ',
+          emergencyEventId: activeRoom.emergencyEventId,
+          href: '/workspace?product=sos&page=sos-resource-registry',
+        },
+      ];
+    }
+    return items;
+  }, [sharedResources, activeRoom?.emergencyEventId]);
+
+  const sosTaskItems = useMemo(() => {
+    const items = sharedResources.filter(
+      (s) =>
+        s.kind === 'sos_tasks' ||
+        (s.kind === 'synapse_link' && (s.url || '').includes('sos-eop-console')),
+    );
+    if (items.length === 0 && activeRoom?.emergencyEventId) {
+      return [
+        {
+          id: `auto-sos-tasks-${activeRoom.emergencyEventId}`,
+          kind: 'sos_tasks' as const,
+          title: 'Bảng công việc & nhiệm vụ liên quan',
+          emergencyEventId: activeRoom.emergencyEventId,
+          href: '/workspace?product=sos&page=sos-eop-console',
+        },
+      ];
+    }
+    return items;
+  }, [sharedResources, activeRoom?.emergencyEventId]);
+
+  const showSosTabs =
+    activeRoom?.kind === 'sos_campaign' || sosResourceItems.length > 0 || sosTaskItems.length > 0;
+
+  const sharedFiles = sharedResources.filter((s) => s.kind === 'file');
+  const sharedTables = sharedResources.filter((s) =>
     ['sos_resources', 'sos_tasks', 'dataset_table', 'table', 'synapse_link'].includes(s.kind),
   );
-  const sharedFiles = (activeRoom?.sharedResources || []).filter((s) => s.kind === 'file');
-  const sharedLinks = (activeRoom?.sharedResources || []).filter((s) =>
-    ['link', 'synapse_link'].includes(s.kind),
-  );
+  const sharedLinks = sharedResources.filter((s) => ['link', 'synapse_link'].includes(s.kind));
+
+  const renderRoomItem = (r: ChatRoom) => {
+    const isActive = r.id === activeRoomId;
+    return (
+      <button
+        key={r.id}
+        type="button"
+        onClick={() => {
+          setActiveRoomId(r.id);
+          setMobileShowRoom(true);
+        }}
+        className={cn(
+          'relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition',
+          isActive
+            ? 'bg-dx-surface shadow-2xs ring-1 ring-black/5 dark:ring-white/10'
+            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]',
+        )}
+      >
+        {isActive ? (
+          <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-[#5B5FC7]" />
+        ) : null}
+
+        <div className="relative shrink-0">
+          <span
+            className={cn(
+              'flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white',
+              r.kind === 'sos_campaign'
+                ? 'bg-orange-600'
+                : r.kind === 'dm'
+                  ? 'bg-sky-600'
+                  : 'bg-[#5B5FC7]',
+            )}
+          >
+            {r.kind === 'sos_campaign' ? (
+              <Siren size={16} />
+            ) : r.kind === 'dm' ? (
+              initialsOf(r.name)
+            ) : (
+              <Hash size={15} />
+            )}
+          </span>
+          {r.kind === 'dm' ? (
+            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#F5F5F7] bg-emerald-500 dark:border-dx-surface" />
+          ) : null}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-1.5">
+            <p
+              className={cn(
+                'truncate text-[13px]',
+                isActive || (r.unreadCount || 0) > 0
+                  ? 'font-semibold text-dx-fg'
+                  : 'font-medium text-dx-fg',
+              )}
+            >
+              {r.name}
+            </p>
+            <span className="shrink-0 text-[10px] text-dx-muted">
+              {formatRailTime(r.lastMessageAt || r.updatedAt)}
+            </span>
+          </div>
+          <div className="mt-0.5 flex items-center justify-between gap-1.5">
+            <p className="truncate text-[11px] text-dx-muted">
+              {stripMarkdownPreview(r.lastMessagePreview) || `${r.memberSubjects.length} thành viên`}
+            </p>
+            {(r.unreadCount || 0) > 0 ? (
+              <span className="shrink-0 rounded-full bg-[#5B5FC7] px-1.5 py-0.2 text-[10px] font-bold text-white">
+                {r.unreadCount}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </button>
+    );
+  };
+
+  const renderGroupedRail = () => {
+    const useGroups = filterKind === 'all' && !searchText.trim();
+    if (!useGroups) {
+      return filteredRooms.map(renderRoomItem);
+    }
+    const sections: Array<{ key: string; title: string; list: ChatRoom[] }> = [
+      {
+        key: 'sos',
+        title: 'Chiến dịch SOS',
+        list: filteredRooms.filter((r) => r.kind === 'sos_campaign'),
+      },
+      {
+        key: 'group',
+        title: 'Nhóm chat',
+        list: filteredRooms.filter((r) => r.kind === 'group'),
+      },
+      {
+        key: 'dm',
+        title: 'Trò chuyện gần đây',
+        list: filteredRooms.filter((r) => r.kind === 'dm'),
+      },
+    ];
+    return sections
+      .filter((s) => s.list.length > 0)
+      .map((sec) => {
+        const collapsed = Boolean(collapsedSections[sec.key]);
+        return (
+          <div key={sec.key} className="pt-1">
+            <button
+              type="button"
+              onClick={() =>
+                setCollapsedSections((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }))
+              }
+              className="flex w-full items-center gap-1 px-2 py-1 text-[11px] font-semibold text-dx-muted hover:text-dx-fg"
+            >
+              {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              <span>{sec.title}</span>
+              <span className="ml-auto text-[10px] font-normal">{sec.list.length}</span>
+            </button>
+            {!collapsed ? <div className="space-y-0.5">{sec.list.map(renderRoomItem)}</div> : null}
+          </div>
+        );
+      });
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
-            SynapseDX Common Workspace · H-Layer Communications
-          </p>
-          <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-dx-fg">
-            Chat nhóm &amp; Hộp thư nội bộ tổ chức
-          </h1>
-          <p className="text-xs text-dx-muted">
-            Nhắn tin nội bộ trong cùng tổ chức, @tag thành viên đồng bộ Inbox, chia sẻ file, bảng biểu &amp; tài nguyên trực tiếp qua SynapseStream.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-dx-line bg-dx-surface px-3 py-1 text-[11px] font-medium text-dx-fg">
+    <div className="flex h-full min-h-[480px] w-full overflow-hidden bg-dx-surface">
+      {/* LEFT RAIL: Microsoft Teams Chat List */}
+      <aside
+        className={cn(
+          'w-full shrink-0 flex-col border-r border-dx-line bg-[#F5F5F7] md:flex md:w-[290px] xl:w-[320px] dark:bg-dx-subtle/30',
+          mobileShowRoom ? 'hidden' : 'flex',
+        )}
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-dx-line px-4">
+          <div className="flex items-center gap-2">
+            <h1 className="text-[17px] font-bold tracking-tight text-dx-fg">Chat</h1>
             <span
+              title={streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ SynapseStream…'}
               className={cn(
                 'h-2 w-2 rounded-full',
                 streamConnected ? 'animate-pulse bg-emerald-500' : 'bg-amber-400',
               )}
             />
-            {streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ stream…'}
-          </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Nhắn riêng"
+              title="Tin nhắn mới (1-1)"
+              onClick={() => setDmModalOpen(true)}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-dx-muted transition hover:bg-black/5 hover:text-dx-fg dark:hover:bg-white/10"
+            >
+              <SquarePen size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="Tạo nhóm"
+              title="Tạo nhóm chat mới"
+              onClick={() => {
+                setSelectedSubs([]);
+                setGroupModalOpen(true);
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-dx-muted transition hover:bg-black/5 hover:text-dx-fg dark:hover:bg-white/10"
+            >
+              <UserPlus size={16} />
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div className="grid min-h-[680px] grid-cols-1 overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-sm lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1fr)_auto]">
-        {/* LEFT RAIL: Inbox & Group Chat list */}
-        <aside className="flex flex-col border-b border-dx-line bg-dx-subtle/30 lg:border-b-0 lg:border-r">
-          <div className="space-y-2.5 border-b border-dx-line p-3">
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="ghost"
-                className="flex-1 justify-center text-xs"
-                onClick={() => setDmModalOpen(true)}
-              >
-                <InboxIcon size={13} /> Nhắn riêng
-              </Button>
-              <Button
-                variant="primary"
-                className="flex-1 justify-center text-xs"
-                onClick={() => {
-                  setSelectedSubs([]);
-                  setGroupModalOpen(true);
-                }}
-              >
-                <Plus size={13} /> Tạo nhóm
-              </Button>
-            </div>
-            <div className="relative">
-              <Search size={13} className="absolute left-2.5 top-2.5 text-dx-muted" />
-              <input
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Tìm nhóm hoặc thành viên…"
-                className="w-full rounded-xl border border-dx-line bg-dx-surface py-1.5 pl-8 pr-3 text-xs text-dx-fg placeholder:text-dx-muted focus:border-teal-500 focus:outline-none"
-              />
-            </div>
-            <div className="flex gap-1">
-              {(
-                [
-                  { id: 'all', label: 'Tất cả' },
-                  { id: 'dm', label: 'Hộp thư' },
-                  { id: 'group', label: 'Nhóm' },
-                  { id: 'sos_campaign', label: 'SOS' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilterKind(tab.id)}
-                  className={cn(
-                    'flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition',
-                    filterKind === tab.id
-                      ? 'bg-teal-600 text-white'
-                      : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+        <div className="shrink-0 space-y-2 border-b border-dx-line px-3 py-2.5">
+          <div className="relative">
+            <Search size={13} className="absolute left-2.5 top-2.5 text-dx-muted" />
+            <input
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Tìm kiếm nhóm hoặc thành viên…"
+              className="h-8 w-full rounded-md border border-dx-line bg-dx-surface pl-8 pr-3 text-xs text-dx-fg placeholder:text-dx-muted focus:border-[#5B5FC7] focus:outline-none"
+            />
           </div>
-
-          <div className="flex-1 space-y-1 overflow-y-auto p-2">
-            {roomsQuery.isLoading ? (
-              <div className="space-y-2 p-2">
-                <div className="h-12 animate-pulse rounded-xl bg-dx-subtle" />
-                <div className="h-12 animate-pulse rounded-xl bg-dx-subtle" />
-              </div>
-            ) : filteredRooms.length === 0 ? (
-              <div className="p-4 text-center text-xs text-dx-muted">
-                Chưa có cuộc hội thoại nào. Tạo tin nhắn DM hoặc nhóm mới ở trên!
-              </div>
-            ) : (
-              filteredRooms.map((r) => {
-                const isActive = r.id === activeRoomId;
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setActiveRoomId(r.id)}
-                    className={cn(
-                      'flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left transition',
-                      isActive
-                        ? 'bg-teal-600/10 ring-1 ring-teal-500/40'
-                        : 'hover:bg-dx-subtle/80',
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white',
-                        r.kind === 'sos_campaign'
-                          ? 'bg-orange-600'
-                          : r.kind === 'dm'
-                            ? 'bg-sky-600'
-                            : 'bg-teal-600',
-                      )}
-                    >
-                      {r.kind === 'sos_campaign' ? (
-                        <Siren size={14} />
-                      ) : r.kind === 'dm' ? (
-                        <InboxIcon size={14} />
-                      ) : (
-                        <Hash size={14} />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <p className="truncate text-xs font-semibold text-dx-fg">{r.name}</p>
-                        {(r.unreadCount || 0) > 0 ? (
-                          <span className="rounded-full bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                            {r.unreadCount}
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-0.5 truncate text-[11px] text-dx-muted">
-                        {r.lastMessagePreview || `${r.memberSubjects.length} thành viên`}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-dx-muted/80">
-                        {relativeTime(r.lastMessageAt || r.updatedAt)}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })
-            )}
+          <div className="grid grid-cols-4 gap-0.5 rounded-md bg-black/[0.04] p-0.5 dark:bg-white/[0.05]">
+            {(
+              [
+                { id: 'all', label: 'Tất cả' },
+                { id: 'sos_campaign', label: 'SOS' },
+                { id: 'group', label: 'Nhóm' },
+                { id: 'dm', label: '1-1' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterKind(tab.id)}
+                className={cn(
+                  'rounded py-1 text-[11px] font-semibold transition',
+                  filterKind === tab.id
+                    ? 'bg-dx-surface text-[#5B5FC7] shadow-2xs dark:text-[#a8acf5]'
+                    : 'text-dx-muted hover:text-dx-fg',
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
-        </aside>
+        </div>
 
-        {/* CENTER PANE: Message Stream + Rich Composer */}
-        <section className="flex min-h-[600px] min-w-0 flex-col bg-dx-surface">
-          {!activeRoom ? (
-            <div className="flex flex-1 items-center justify-center p-8">
-              <EmptyState
-                icon={<MessageSquare size={28} />}
-                title="Chọn hoặc tạo một phòng chat"
-                message="Nhắn tin 1-1 trong tổ chức hoặc mở phòng điều phối SOS kèm bảng tài nguyên & công việc."
-                action={
-                  <Button variant="primary" onClick={() => setGroupModalOpen(true)}>
-                    <Plus size={14} /> Tạo nhóm chat mới
-                  </Button>
-                }
-              />
+        <div className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
+          {roomsQuery.isLoading ? (
+            <div className="space-y-2 p-2">
+              <div className="h-12 animate-pulse rounded-md bg-black/5 dark:bg-white/5" />
+              <div className="h-12 animate-pulse rounded-md bg-black/5 dark:bg-white/5" />
+              <div className="h-12 animate-pulse rounded-md bg-black/5 dark:bg-white/5" />
+            </div>
+          ) : filteredRooms.length === 0 ? (
+            <div className="p-4 text-center text-xs text-dx-muted">
+              Chưa có cuộc hội thoại nào. Bấm biểu tượng góc trên để bắt đầu!
             </div>
           ) : (
-            <>
-              {/* Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dx-line px-4 py-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-sm font-semibold text-dx-fg">{activeRoom.name}</h2>
+            renderGroupedRail()
+          )}
+        </div>
+      </aside>
+
+      {/* CENTER CONVERSATION STAGE */}
+      <section
+        className={cn(
+          'min-w-0 flex-1 flex-col overflow-hidden bg-dx-surface md:flex',
+          mobileShowRoom ? 'flex' : 'hidden',
+        )}
+      >
+        {!activeRoom ? (
+          <div className="flex flex-1 items-center justify-center p-8">
+            <EmptyState
+              icon={<MessageSquare size={28} />}
+              title="Chọn hoặc tạo một cuộc trò chuyện"
+              message="Nhắn tin 1-1 trong tổ chức hoặc mở phòng điều phối SOS kèm bảng tài nguyên & công việc."
+              action={
+                <Button variant="primary" onClick={() => setGroupModalOpen(true)}>
+                  <Plus size={14} /> Tạo nhóm chat mới
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {/* Teams Top Header & Navigation Tabs */}
+            <header className="shrink-0 border-b border-dx-line bg-dx-surface px-5 pt-2.5">
+              <div className="flex items-center justify-between gap-3 pb-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    aria-label="Quay lại danh sách"
+                    onClick={() => setMobileShowRoom(false)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-dx-muted hover:bg-dx-subtle md:hidden"
+                  >
+                    <ArrowLeft size={16} />
+                  </button>
+                  <span
+                    className={cn(
+                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white',
+                      activeRoom.kind === 'sos_campaign'
+                        ? 'bg-orange-600'
+                        : activeRoom.kind === 'dm'
+                          ? 'bg-sky-600'
+                          : 'bg-[#5B5FC7]',
+                    )}
+                  >
+                    {activeRoom.kind === 'sos_campaign' ? (
+                      <Siren size={15} />
+                    ) : activeRoom.kind === 'dm' ? (
+                      initialsOf(activeRoom.name)
+                    ) : (
+                      <Hash size={14} />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex items-center gap-2">
+                    <h2 className="truncate text-[15px] font-bold text-dx-fg">{activeRoom.name}</h2>
                     <Pill
                       tone={
                         activeRoom.kind === 'sos_campaign'
@@ -784,398 +1222,776 @@ export function ChatWorkspace({
                       }
                     >
                       {activeRoom.kind === 'sos_campaign'
-                        ? 'Chiến dịch SOS'
+                        ? 'SOS'
                         : activeRoom.kind === 'dm'
-                          ? 'Hộp thư DM'
-                          : 'Nhóm chat'}
+                          ? '1-1'
+                          : 'Nhóm'}
                     </Pill>
                   </div>
-                  <p className="mt-0.5 truncate text-[11px] text-dx-muted">
-                    {activeRoom.memberSubjects.length} thành viên · {activeRoom.sharedResources.length} mục đã chia sẻ
-                    {activeRoom.description ? ` · ${activeRoom.description}` : ''}
-                  </p>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {activeRoom.kind !== 'dm' ? (
-                    <Button
-                      variant="ghost"
-                      className="text-xs"
-                      onClick={() => {
-                        setSelectedSubs([]);
-                        setAddMemberOpen(true);
-                      }}
-                    >
-                      <UserPlus size={14} /> Thêm người
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="ghost"
-                    className="text-xs"
-                    onClick={() => setDrawerOpen((v) => !v)}
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="hidden items-center gap-1.5 rounded-full border border-dx-line px-2.5 py-1 text-[11px] font-medium text-dx-muted sm:inline-flex">
+                    <span
+                      className={cn(
+                        'h-2 w-2 rounded-full',
+                        streamConnected ? 'animate-pulse bg-emerald-500' : 'bg-amber-400',
+                      )}
+                    />
+                    {streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLinkModalOpen(true)}
+                    title="Ghim liên kết hoặc tài nguyên SynapseDX"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-dx-line bg-dx-surface px-2.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                   >
-                    {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-                    Chia sẻ ({activeRoom.sharedResources.length})
-                  </Button>
+                    <Pin size={13} />
+                    <span className="hidden sm:inline">Ghim</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={membersPanelOpen}
+                    onClick={() => setMembersPanelOpen((v) => !v)}
+                    className={cn(
+                      'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition',
+                      membersPanelOpen
+                        ? 'border-[#5B5FC7]/40 bg-[#5B5FC7]/10 text-[#5B5FC7] dark:text-[#a8acf5]'
+                        : 'border-dx-line bg-dx-surface text-dx-fg hover:bg-dx-subtle',
+                    )}
+                  >
+                    <Users size={13} />
+                    <span>Thành viên ({activeRoom.memberSubjects.length})</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Timeline */}
-              <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-                {messagesQuery.isLoading ? (
-                  <p className="text-xs text-dx-muted">Đang tải lịch sử tin nhắn…</p>
-                ) : messages.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-dx-muted">
-                    Chưa có tin nhắn nào. Hãy gõ @ để tag thành viên hoặc chia sẻ liên kết / bảng biểu!
-                  </p>
-                ) : (
-                  messages.map((msg) => (
-                    <div
-                      key={msg.id}
+              {/* MS Teams Top Tabs */}
+              <nav aria-label="Chat room tabs" className="-mb-px flex items-center gap-6 overflow-x-auto">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'chat'}
+                  onClick={() => setActiveTab('chat')}
+                  className={cn(
+                    'whitespace-nowrap border-b-2 pb-2.5 pt-1 text-[13px] font-semibold transition',
+                    activeTab === 'chat'
+                      ? 'border-[#5B5FC7] text-[#5B5FC7] dark:text-[#a8acf5]'
+                      : 'border-transparent text-dx-muted hover:text-dx-fg',
+                  )}
+                >
+                  Trò chuyện
+                </button>
+                {showSosTabs ? (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'resources'}
+                      onClick={() => setActiveTab('resources')}
                       className={cn(
-                        'group rounded-2xl border p-3 transition',
-                        msg.senderSubject === selfSubject
-                          ? 'border-teal-500/25 bg-teal-500/[0.04]'
-                          : 'border-dx-line bg-dx-subtle/20',
+                        'whitespace-nowrap border-b-2 pb-2.5 pt-1 text-[13px] font-semibold transition',
+                        activeTab === 'resources'
+                          ? 'border-[#5B5FC7] text-[#5B5FC7] dark:text-[#a8acf5]'
+                          : 'border-transparent text-dx-muted hover:text-dx-fg',
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[10px] font-bold text-white">
-                            {msg.senderName.slice(0, 2).toUpperCase()}
-                          </span>
-                          <span className="truncate text-xs font-semibold text-dx-fg">{msg.senderName}</span>
-                          {msg.senderEmail ? (
-                            <span className="hidden truncate text-[10px] text-dx-muted sm:inline">
-                              {msg.senderEmail}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[10px] text-dx-muted">
-                          {msg.streamEventId ? (
-                            <span title={`SynapseStream event ${msg.streamEventId}`} className="font-mono text-emerald-600">
-                              ⚡ stream
-                            </span>
-                          ) : null}
-                          <span>{relativeTime(msg.createdAt)}</span>
-                          <button
-                            type="button"
-                            onClick={() => setReplyTo(msg)}
-                            className="rounded p-1 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
-                            title="Trả lời"
-                          >
-                            <Reply size={12} />
-                          </button>
-                        </div>
-                      </div>
-
-                      {msg.replyPreview ? (
-                        <div className="mt-1.5 rounded-lg border-l-2 border-teal-500 bg-dx-subtle/60 px-2.5 py-1 text-[11px] text-dx-muted">
-                          <span className="font-semibold">{msg.replyPreview.senderName}:</span>{' '}
-                          {msg.replyPreview.body}
-                        </div>
-                      ) : null}
-
-                      <div className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-dx-fg">
-                        {renderBodyWithMentions(msg.body)}
-                      </div>
-
-                      {msg.attachments?.map((att) => (
-                        <LiveResourceTableCard key={att.id} item={att} />
-                      ))}
-
-                      <div className="mt-2 flex flex-wrap items-center gap-1">
-                        {Object.entries(msg.reactions || {}).map(([emoji, users]) => (
-                          <button
-                            key={emoji}
-                            type="button"
-                            onClick={() => reactMut.mutate({ messageId: msg.id, emoji })}
-                            className={cn(
-                              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
-                              users.includes(selfSubject)
-                                ? 'border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300'
-                                : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg',
-                            )}
-                          >
-                            <span>{emoji}</span>
-                            <span className="font-semibold">{users.length}</span>
-                          </button>
-                        ))}
-                        <div className="ml-1 flex items-center gap-0.5 opacity-60 transition group-hover:opacity-100">
-                          {REACTION_CHOICES.map((emoji) => (
-                            <button
-                              key={emoji}
-                              type="button"
-                              onClick={() => reactMut.mutate({ messageId: msg.id, emoji })}
-                              className="rounded px-1 py-0.5 text-[11px] hover:bg-dx-subtle"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* Composer */}
-              <div className="relative border-t border-dx-line bg-dx-subtle/20 p-3">
-                {mentionCandidates.length > 0 ? (
-                  <div
-                    role="listbox"
-                    aria-label="Chọn thành viên để tag"
-                    className="absolute bottom-full left-3 z-20 mb-2 w-72 overflow-hidden rounded-xl border border-dx-line bg-dx-surface shadow-lg"
-                  >
-                    <p className="border-b border-dx-line px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-                      Tag thành viên cùng tổ chức
-                    </p>
-                    {mentionCandidates.map((m) => (
-                      <button
-                        key={m.subject}
-                        type="button"
-                        onClick={() => insertMention(m)}
-                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-dx-subtle"
-                      >
-                        <span className="font-semibold text-dx-fg">{m.displayName || m.subject}</span>
-                        <span className="truncate text-[10px] text-dx-muted">{m.email || m.roles?.[0]}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                {replyTo ? (
-                  <div className="mb-2 flex items-center justify-between rounded-lg bg-dx-subtle px-3 py-1.5 text-xs">
-                    <span className="truncate text-dx-muted">
-                      Đang trả lời <strong>{replyTo.senderName}</strong>: {replyTo.body.slice(0, 70)}
-                    </span>
-                    <button type="button" onClick={() => setReplyTo(null)} className="text-[11px] font-semibold text-dx-muted hover:text-dx-fg">
-                      Hủy
+                      Tài nguyên phân bổ
                     </button>
-                  </div>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'tasks'}
+                      onClick={() => setActiveTab('tasks')}
+                      className={cn(
+                        'whitespace-nowrap border-b-2 pb-2.5 pt-1 text-[13px] font-semibold transition',
+                        activeTab === 'tasks'
+                          ? 'border-[#5B5FC7] text-[#5B5FC7] dark:text-[#a8acf5]'
+                          : 'border-transparent text-dx-muted hover:text-dx-fg',
+                      )}
+                    >
+                      Công việc &amp; EOP
+                    </button>
+                  </>
                 ) : null}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'shared'}
+                  onClick={() => setActiveTab('shared')}
+                  className={cn(
+                    'whitespace-nowrap border-b-2 pb-2.5 pt-1 text-[13px] font-semibold transition',
+                    activeTab === 'shared'
+                      ? 'border-[#5B5FC7] text-[#5B5FC7] dark:text-[#a8acf5]'
+                      : 'border-transparent text-dx-muted hover:text-dx-fg',
+                  )}
+                >
+                  Tệp &amp; Chia sẻ ({sharedResources.length})
+                </button>
+              </nav>
+            </header>
 
-                {stagedAttachments.length > 0 ? (
-                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                    {stagedAttachments.map((att) => (
-                      <span
-                        key={att.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200"
-                      >
-                        {att.title}
+            {/* TAB 1: CHAT TIMELINE + ANCHORED COMPOSER */}
+            {activeTab === 'chat' ? (
+              <>
+                <div className="flex-1 overflow-y-auto px-6 py-4">
+                  {messagesQuery.isLoading ? (
+                    <p className="py-8 text-center text-xs text-dx-muted">
+                      Đang tải lịch sử tin nhắn…
+                    </p>
+                  ) : messages.length === 0 ? (
+                    <div className="flex h-full items-center justify-center">
+                      <p className="text-center text-xs text-dx-muted">
+                        Chưa có tin nhắn nào. Gõ <span className="font-semibold">@</span> để tag đồng đội hoặc dán link SynapseDX!
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {messages.map((msg, idx) => {
+                        const prev = idx > 0 ? messages[idx - 1] : null;
+                        const showDateDivider =
+                          !prev || dayKeyOf(prev.createdAt) !== dayKeyOf(msg.createdAt);
+                        const withinFiveMin =
+                          prev &&
+                          prev.senderSubject === msg.senderSubject &&
+                          !showDateDivider &&
+                          new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() <
+                            5 * 60_000;
+                        const isGrouped = Boolean(withinFiveMin);
+                        const isOwn = Boolean(selfSubject && msg.senderSubject === selfSubject);
+                        const senderDisplay = friendlyDisplayName(
+                          { displayName: msg.senderName, email: msg.senderEmail },
+                          msg.senderSubject,
+                        );
+                        const reactionEntries = Object.entries(msg.reactions || {}).filter(
+                          ([, users]) => users.length > 0,
+                        );
+
+                        return (
+                          <Fragment key={msg.id}>
+                            {showDateDivider ? (
+                              <div className="my-4 flex items-center gap-3">
+                                <div className="h-px flex-1 bg-dx-line" />
+                                <span className="text-[11px] font-medium text-dx-muted">
+                                  {formatDateDivider(msg.createdAt)}
+                                </span>
+                                <div className="h-px flex-1 bg-dx-line" />
+                              </div>
+                            ) : null}
+
+                            <div
+                              className={cn(
+                                'group relative flex flex-col',
+                                isOwn ? 'items-end' : 'items-start',
+                                isGrouped ? 'mt-0.5' : 'mt-3.5',
+                              )}
+                            >
+                              {/* Floating Hover Reaction & Reply Toolbar */}
+                              <div
+                                className={cn(
+                                  'pointer-events-none absolute -top-4 z-10 flex items-center gap-0.5 rounded-full border border-dx-line bg-dx-surface px-1.5 py-0.5 opacity-0 shadow-sm transition group-hover:pointer-events-auto group-hover:opacity-100',
+                                  isOwn ? 'right-2' : 'left-10',
+                                )}
+                              >
+                                {REACTION_CHOICES.map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() =>
+                                      reactMut.mutate({ messageId: msg.id, emoji })
+                                    }
+                                    className="rounded-full px-1 py-0.5 text-xs hover:bg-dx-subtle"
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                                <span className="mx-0.5 h-3.5 w-px bg-dx-line" />
+                                <button
+                                  type="button"
+                                  onClick={() => setReplyTo(msg)}
+                                  title="Trả lời"
+                                  className="rounded-full p-1 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                                >
+                                  <Reply size={12} />
+                                </button>
+                              </div>
+
+                              <div
+                                className={cn(
+                                  'flex max-w-[82%] gap-2.5',
+                                  isOwn ? 'flex-row-reverse' : 'flex-row',
+                                )}
+                              >
+                                {!isOwn ? (
+                                  isGrouped ? (
+                                    <div className="w-8 shrink-0" />
+                                  ) : (
+                                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-700 text-[11px] font-bold text-white">
+                                      {initialsOf(senderDisplay)}
+                                    </span>
+                                  )
+                                ) : null}
+
+                                <div
+                                  className={cn(
+                                    'flex min-w-0 flex-col',
+                                    isOwn ? 'items-end' : 'items-start',
+                                  )}
+                                >
+                                  {!isGrouped ? (
+                                    <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-dx-muted">
+                                      {!isOwn ? (
+                                        <span className="font-semibold text-dx-fg">
+                                          {senderDisplay}
+                                        </span>
+                                      ) : null}
+                                      <span>{formatTimeHm(msg.createdAt)}</span>
+                                      {msg.streamEventId ? (
+                                        <span
+                                          title={`SynapseStream ${msg.streamEventId}`}
+                                          className="font-mono text-[10px] text-[#5B5FC7] dark:text-[#a8acf5]"
+                                        >
+                                          ⚡ stream
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+
+                                  <div
+                                    className={cn(
+                                      'w-full rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed',
+                                      isOwn
+                                        ? 'bg-[#E8EBFA] text-dx-fg dark:bg-[#2E3362]'
+                                        : 'bg-[#F3F4F6] text-dx-fg dark:bg-dx-subtle/70',
+                                    )}
+                                  >
+                                    {msg.replyPreview ? (
+                                      <div className="mb-2 rounded border-l-2 border-[#5B5FC7] bg-black/[0.04] px-2.5 py-1 text-[11px] text-dx-muted dark:bg-white/[0.06]">
+                                        <span className="font-semibold text-dx-fg">
+                                          {msg.replyPreview.senderName}
+                                        </span>
+                                        <p className="truncate">{stripMarkdownPreview(msg.replyPreview.body)}</p>
+                                      </div>
+                                    ) : null}
+
+                                    <div className="whitespace-pre-wrap break-words">
+                                      {renderInlineTokens(msg.body)}
+                                    </div>
+
+                                    {msg.attachments?.map((att) => (
+                                      <ChatAttachmentCard
+                                        key={att.id}
+                                        item={att}
+                                        onSwitchTab={showSosTabs ? setActiveTab : undefined}
+                                        onExpandTable={(item, data) =>
+                                          setExpandedTable({
+                                            title: data.title || item.title,
+                                            columns: data.columns || [],
+                                            rows: data.rows || [],
+                                            href: data.href || item.href || item.url,
+                                          })
+                                        }
+                                      />
+                                    ))}
+                                  </div>
+
+                                  {reactionEntries.length > 0 ? (
+                                    <div className="mt-1 flex flex-wrap gap-1 px-1">
+                                      {reactionEntries.map(([emoji, users]) => (
+                                        <button
+                                          key={emoji}
+                                          type="button"
+                                          onClick={() =>
+                                            reactMut.mutate({ messageId: msg.id, emoji })
+                                          }
+                                          className={cn(
+                                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
+                                            users.includes(selfSubject)
+                                              ? 'border-[#5B5FC7]/50 bg-[#5B5FC7]/10 text-[#5B5FC7] dark:text-[#a8acf5]'
+                                              : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg',
+                                          )}
+                                        >
+                                          <span>{emoji}</span>
+                                          <span className="font-semibold">{users.length}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+                          </Fragment>
+                        );
+                      })}
+                      <div ref={messagesEndRef} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Anchored Bottom Teams Composer */}
+                <div className="relative shrink-0 border-t border-dx-line bg-dx-surface px-6 py-3">
+                  {mentionCandidates.length > 0 ? (
+                    <div
+                      role="listbox"
+                      aria-label="Chọn thành viên để tag"
+                      className="absolute bottom-full left-6 z-20 mb-2 w-72 overflow-hidden rounded-lg border border-dx-line bg-dx-surface shadow-lg"
+                    >
+                      <p className="border-b border-dx-line bg-dx-subtle/40 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
+                        Tag thành viên cùng tổ chức
+                      </p>
+                      {mentionCandidates.map((m) => (
                         <button
+                          key={m.subject}
                           type="button"
-                          onClick={() => setStagedAttachments((p) => p.filter((x) => x.id !== att.id))}
-                          className="font-bold hover:text-red-600"
+                          onClick={() => insertMention(m)}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-dx-subtle"
                         >
-                          ×
+                          <span className="font-semibold text-dx-fg">
+                            {friendlyDisplayName(m, m.subject)}
+                          </span>
+                          <span className="truncate text-[11px] text-dx-muted">
+                            {m.email || m.roles?.[0]}
+                          </span>
                         </button>
-                      </span>
-                    ))}
-                    <label className="ml-1 inline-flex items-center gap-1 text-[11px] text-dx-muted">
-                      <input
-                        type="checkbox"
-                        checked={pinStaged}
-                        onChange={(e) => setPinStaged(e.target.checked)}
-                      />
-                      Ghim vào mục Chia sẻ
-                    </label>
-                  </div>
-                ) : null}
+                      ))}
+                    </div>
+                  ) : null}
 
-                {linkPreview ? (
-                  <div className="mb-2 rounded-xl border border-sky-300/60 bg-sky-50/50 p-2 text-xs dark:border-sky-800 dark:bg-sky-950/20">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-sky-800 dark:text-sky-200">
+                  {replyTo ? (
+                    <div className="mb-2 flex items-center justify-between rounded-md border-l-2 border-[#5B5FC7] bg-dx-subtle/60 px-3 py-1.5 text-xs">
+                      <span className="truncate text-dx-muted">
+                        Đang trả lời <strong>{replyTo.senderName}</strong>:{' '}
+                        {stripMarkdownPreview(replyTo.body).slice(0, 80)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setReplyTo(null)}
+                        className="ml-2 text-dx-muted hover:text-dx-fg"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {stagedAttachments.length > 0 ? (
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                      {stagedAttachments.map((att) => (
+                        <span
+                          key={att.id}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[#5B5FC7]/30 bg-[#5B5FC7]/10 px-2.5 py-1 text-[11px] font-medium text-[#5B5FC7] dark:text-[#a8acf5]"
+                        >
+                          {att.title}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStagedAttachments((p) => p.filter((x) => x.id !== att.id))
+                            }
+                            className="font-bold hover:text-red-600"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      <label className="ml-1 inline-flex items-center gap-1.5 text-[11px] text-dx-muted">
+                        <input
+                          type="checkbox"
+                          checked={pinStaged}
+                          onChange={(e) => setPinStaged(e.target.checked)}
+                        />
+                        Ghim vào Tệp &amp; Chia sẻ
+                      </label>
+                    </div>
+                  ) : null}
+
+                  {linkPreview ? (
+                    <div className="mb-2 flex items-center justify-between rounded-md border border-[#5B5FC7]/30 bg-[#5B5FC7]/5 px-3 py-1.5 text-xs">
+                      <span className="font-medium text-[#5B5FC7] dark:text-[#a8acf5]">
                         Link Preview: {linkPreview.title} ({linkPreview.total ?? 0} bản ghi live)
                       </span>
                       <button
                         type="button"
                         onClick={() => setLinkPreview(null)}
-                        className="text-[10px] text-dx-muted hover:text-dx-fg"
+                        className="text-[11px] text-dx-muted hover:text-dx-fg"
                       >
                         Ẩn
                       </button>
                     </div>
-                  </div>
-                ) : null}
+                  ) : null}
 
-                <div className="flex items-end gap-2">
-                  <textarea
-                    rows={2}
-                    value={draftBody}
-                    onChange={(e) => handleDraftChange(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        if ((draftBody.trim() || stagedAttachments.length > 0) && !sendMut.isPending) {
-                          sendMut.mutate();
+                  <div className="rounded-lg border border-dx-line bg-dx-surface transition focus-within:border-[#5B5FC7] focus-within:ring-1 focus-within:ring-[#5B5FC7]/30">
+                    <textarea
+                      rows={2}
+                      value={draftBody}
+                      onChange={(e) => handleDraftChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          if (
+                            (draftBody.trim() || stagedAttachments.length > 0) &&
+                            !sendMut.isPending
+                          ) {
+                            sendMut.mutate();
+                          }
                         }
-                      }
-                    }}
-                    placeholder="Nhập tin nhắn… Gõ @ để tag đồng đội hoặc dán link /workspace để tải bảng live"
-                    className="flex-1 resize-none rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg placeholder:text-dx-muted focus:border-teal-500 focus:outline-none"
-                  />
-                  <Button
-                    variant="primary"
-                    disabled={sendMut.isPending || (!draftBody.trim() && stagedAttachments.length === 0)}
-                    onClick={() => sendMut.mutate()}
-                    className="h-[58px] px-4"
+                      }}
+                      placeholder="Nhập tin nhắn… Gõ @ để tag đồng đội hoặc dán link SynapseDX để tải bảng live"
+                      className="block w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13px] text-dx-fg placeholder:text-dx-muted focus:outline-none"
+                    />
+
+                    <div className="flex items-center justify-between border-t border-dx-line/50 px-2.5 py-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleFilePick(f);
+                            e.target.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                        >
+                          <Paperclip size={13} /> Tệp
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLinkModalOpen(true)}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                        >
+                          <Link2 size={13} /> Link / DX
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTableModalOpen(true)}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                        >
+                          <Table2 size={13} /> Bảng biểu
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftBody((b) => (b ? `${b} @` : '@'));
+                            setMentionQuery('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                        >
+                          <AtSign size={13} /> Tag
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={
+                          sendMut.isPending || (!draftBody.trim() && stagedAttachments.length === 0)
+                        }
+                        onClick={() => sendMut.mutate()}
+                        aria-label="Gửi tin nhắn"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#5B5FC7] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#4F52B2] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Send size={13} /> Gửi
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {/* TAB 2: ALLOCATED SOS RESOURCES (Full-Width Teams Tab) */}
+            {activeTab === 'resources' ? (
+              <div className="flex-1 space-y-4 overflow-y-auto bg-dx-subtle/15 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-dx-fg">
+                      Bảng tài nguyên được phân bổ
+                    </h3>
+                    <p className="text-xs text-dx-muted">
+                      Nguồn lực, đội cơ động và điểm trú ẩn gắn trực tiếp với chiến dịch.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('chat')}
+                    className="rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                   >
-                    <Send size={14} /> Gửi
-                  </Button>
+                    Quay lại Trò chuyện
+                  </button>
+                </div>
+                {sosResourceItems.map((item) => (
+                  <FullWidthResourceTable key={item.id} item={item} />
+                ))}
+              </div>
+            ) : null}
+
+            {/* TAB 3: SOS TASKS & EOP (Full-Width Teams Tab) */}
+            {activeTab === 'tasks' ? (
+              <div className="flex-1 space-y-4 overflow-y-auto bg-dx-subtle/15 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-dx-fg">
+                      Bảng công việc, EOP &amp; Điều phối liên quan
+                    </h3>
+                    <p className="text-xs text-dx-muted">
+                      Kế hoạch EOP, lệnh điều phối 4 mắt (HITL), SITREP và công việc hiện trường.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('chat')}
+                    className="rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+                  >
+                    Quay lại Trò chuyện
+                  </button>
+                </div>
+                {sosTaskItems.map((item) => (
+                  <FullWidthResourceTable key={item.id} item={item} />
+                ))}
+              </div>
+            ) : null}
+
+            {/* TAB 4: SHARED FILES, LINKS & TABLES */}
+            {activeTab === 'shared' ? (
+              <div className="flex-1 space-y-6 overflow-y-auto bg-dx-subtle/15 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-semibold text-dx-fg">
+                      Tệp, Liên kết &amp; Bảng biểu đã chia sẻ
+                    </h3>
+                    <p className="text-xs text-dx-muted">
+                      Mọi tài liệu được ghim trong cuộc trò chuyện này được đồng bộ trực tiếp qua SynapseDX.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+                    >
+                      <Paperclip size={13} /> Tải tệp lên
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+                    >
+                      <Link2 size={13} /> Chia sẻ Link / DX
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTableModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#5B5FC7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
+                    >
+                      <Table2 size={13} /> Tạo bảng biểu
+                    </button>
+                  </div>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleFilePick(f);
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-medium text-dx-fg hover:bg-dx-subtle"
-                  >
-                    <Paperclip size={12} /> File
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLinkModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-medium text-dx-fg hover:bg-dx-subtle"
-                  >
-                    <Link2 size={12} /> Chia sẻ Link / Tài nguyên DX
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTableModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-medium text-dx-fg hover:bg-dx-subtle"
-                  >
-                    <Table2 size={12} /> Bảng biểu
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftBody((b) => (b ? `${b} @` : '@'));
-                      setMentionQuery('');
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-medium text-dx-fg hover:bg-dx-subtle"
-                  >
-                    <AtSign size={12} /> Tag
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-        </section>
+                {sharedResources.length === 0 ? (
+                  <div className="rounded-xl border border-dx-line bg-dx-surface p-8 text-center text-xs text-dx-muted">
+                    Chưa có tài nguyên nào được ghim trong nhóm. Bấm các nút ở trên để ghim tệp, link SynapseDX hoặc bảng biểu.
+                  </div>
+                ) : (
+                  <>
+                    {sharedFiles.length > 0 ? (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">
+                          Tệp đính kèm ({sharedFiles.length})
+                        </h4>
+                        <div className="grid gap-2 md:grid-cols-2">
+                          {sharedFiles.map((f) => (
+                            <ChatAttachmentCard
+                              key={f.id}
+                              item={f}
+                              onExpandTable={() => {}}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
 
-        {/* RIGHT DRAWER: Shared Resources, Allocated Tables & Members */}
-        {activeRoom && drawerOpen ? (
-          <aside className="flex w-full flex-col border-t border-dx-line bg-dx-subtle/20 xl:w-[400px] xl:border-l xl:border-t-0">
-            <div className="flex items-center justify-between border-b border-dx-line px-3.5 py-2.5">
-              <div className="flex items-center gap-1.5">
-                <Pin size={14} className="text-orange-600" />
-                <span className="text-xs font-semibold text-dx-fg">Tài nguyên &amp; Bảng chia sẻ</span>
+                    {sharedLinks.length > 0 ? (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">
+                          Liên kết nhanh ({sharedLinks.length})
+                        </h4>
+                        <div className="grid gap-2 md:grid-cols-2">
+                          {sharedLinks.map((l) => (
+                            <a
+                              key={l.id}
+                              href={l.href || l.url || '#'}
+                              className="flex items-center justify-between gap-3 rounded-lg border border-dx-line bg-dx-surface px-3.5 py-2.5 text-xs hover:bg-dx-subtle"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <Link2 size={15} className="shrink-0 text-[#5B5FC7]" />
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-dx-fg">{l.title}</p>
+                                  <p className="truncate text-[11px] text-dx-muted">
+                                    {l.href || l.url}
+                                  </p>
+                                </div>
+                              </div>
+                              <ArrowUpRight size={14} className="shrink-0 text-dx-muted" />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {sharedTables.length > 0 ? (
+                      <div className="space-y-4">
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">
+                          Bảng dữ liệu chia sẻ ({sharedTables.length})
+                        </h4>
+                        {sharedTables.map((t) => (
+                          <FullWidthResourceTable key={t.id} item={t} />
+                        ))}
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      {/* OPTIONAL RIGHT SLIDE-OVER PANEL: Room Members (collapsed by default) */}
+      {activeRoom && membersPanelOpen ? (
+        <aside className="flex w-[300px] shrink-0 flex-col border-l border-dx-line bg-dx-surface">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-dx-line px-4">
+            <span className="text-xs font-bold text-dx-fg">
+              Thành viên ({activeRoom.memberSubjects.length})
+            </span>
+            <button
+              type="button"
+              aria-label="Đóng danh sách thành viên"
+              onClick={() => setMembersPanelOpen(false)}
+              className="rounded p-1 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {activeRoom.kind !== 'dm' ? (
+            <div className="shrink-0 border-b border-dx-line p-3">
               <button
                 type="button"
-                onClick={() => setLinkModalOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-teal-600/10 px-2 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-600/20 dark:text-teal-300"
+                onClick={() => {
+                  setSelectedSubs([]);
+                  setAddMemberOpen(true);
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#5B5FC7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
               >
-                <Plus size={12} /> Ghim thêm
+                <UserPlus size={13} /> Thêm thành viên
               </button>
             </div>
+          ) : null}
 
-            <div className="flex gap-1 border-b border-dx-line px-3 py-2">
-              {(
-                [
-                  { id: 'tables', label: `Bảng (${sharedTables.length})` },
-                  { id: 'files', label: `File (${sharedFiles.length})` },
-                  { id: 'links', label: `Link (${sharedLinks.length})` },
-                  { id: 'members', label: `Thành viên (${activeRoom.memberSubjects.length})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setDrawerTab(tab.id)}
-                  className={cn(
-                    'rounded-lg px-2 py-1 text-[11px] font-semibold',
-                    drawerTab === tab.id ? 'bg-dx-surface text-dx-fg shadow-2xs ring-1 ring-dx-line' : 'text-dx-muted hover:text-dx-fg',
-                  )}
+          <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
+            {activeRoom.memberSubjects.map((sub) => {
+              const prof =
+                activeRoom.memberProfiles?.[sub] || members.find((m) => m.subject === sub);
+              const name = friendlyDisplayName(prof, sub);
+              return (
+                <div
+                  key={sub}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-dx-line/70 bg-dx-subtle/20 px-3 py-2 text-xs"
                 >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 space-y-3 overflow-y-auto p-3">
-              {drawerTab === 'tables' ? (
-                sharedTables.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-dx-muted">
-                    Chưa có bảng biểu được ghim. Bấm &ldquo;Chia sẻ Link / Tài nguyên DX&rdquo; hoặc tạo phòng từ SOS để tự tải bảng tài nguyên &amp; công việc!
-                  </p>
-                ) : (
-                  sharedTables.map((item) => (
-                    <LiveResourceTableCard key={item.id} item={item} compact />
-                  ))
-                )
-              ) : drawerTab === 'files' ? (
-                sharedFiles.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-dx-muted">Chưa có tệp nào được chia sẻ.</p>
-                ) : (
-                  sharedFiles.map((item) => <LiveResourceTableCard key={item.id} item={item} compact />)
-                )
-              ) : drawerTab === 'links' ? (
-                sharedLinks.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-dx-muted">Chưa có liên kết nào được ghim.</p>
-                ) : (
-                  sharedLinks.map((item) => <LiveResourceTableCard key={item.id} item={item} compact />)
-                )
-              ) : (
-                <div className="space-y-1.5">
-                  {activeRoom.memberSubjects.map((sub) => {
-                    const prof = activeRoom.memberProfiles?.[sub] || members.find((m) => m.subject === sub);
-                    return (
-                      <div key={sub} className="flex items-center justify-between rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Users size={13} className="shrink-0 text-teal-600" />
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold text-dx-fg">{prof?.displayName || sub}</p>
-                            {prof?.email ? <p className="truncate text-[10px] text-dx-muted">{prof.email}</p> : null}
-                          </div>
-                        </div>
-                        {prof?.roles?.[0] ? <Pill tone="neutral">{prof.roles[0]}</Pill> : null}
-                      </div>
-                    );
-                  })}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#5B5FC7]/15 text-[10px] font-bold text-[#5B5FC7] dark:text-[#a8acf5]">
+                      {initialsOf(name)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-dx-fg">
+                        {name} {sub === selfSubject ? '(Bạn)' : ''}
+                      </p>
+                      {prof?.email ? (
+                        <p className="truncate text-[10px] text-dx-muted">{prof.email}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {prof?.roles?.[0] ? <Pill tone="neutral">{prof.roles[0]}</Pill> : null}
                 </div>
-              )}
+              );
+            })}
+          </div>
+        </aside>
+      ) : null}
+
+      {/* Modal: Full Table Preview */}
+      <Modal
+        open={Boolean(expandedTable)}
+        onClose={() => setExpandedTable(null)}
+        title={expandedTable?.title || 'Bảng dữ liệu'}
+        wide
+      >
+        {expandedTable ? (
+          <div className="space-y-3">
+            <div className="max-h-[65vh] overflow-auto rounded-lg border border-dx-line">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 bg-dx-subtle">
+                  <tr className="border-b border-dx-line text-[11px] uppercase tracking-wider text-dx-muted">
+                    {expandedTable.columns.map((col) => (
+                      <th key={col} className="whitespace-nowrap px-3.5 py-2.5 font-semibold">
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {expandedTable.rows.map((row, idx) => (
+                    <tr
+                      key={String(row.id || idx)}
+                      className="border-b border-dx-line/60 last:border-0 hover:bg-dx-subtle/30"
+                    >
+                      {expandedTable.columns.map((col) => (
+                        <td key={col} className="px-3.5 py-2 text-dx-fg">
+                          {String(row[col] ?? '—')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </aside>
+            {expandedTable.href ? (
+              <div className="flex justify-end">
+                <a
+                  href={expandedTable.href}
+                  className="inline-flex items-center gap-1 rounded-md bg-[#5B5FC7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
+                >
+                  Mở trang nguồn <ArrowUpRight size={13} />
+                </a>
+              </div>
+            ) : null}
+          </div>
         ) : null}
-      </div>
+      </Modal>
 
       {/* Modal: New 1-1 DM */}
-      <Modal open={dmModalOpen} onClose={() => setDmModalOpen(false)} title="Bắt đầu trò chuyện nội bộ (1-1)">
+      <Modal
+        open={dmModalOpen}
+        onClose={() => setDmModalOpen(false)}
+        title="Bắt đầu trò chuyện nội bộ (1-1)"
+      >
         <div className="space-y-2">
-          <p className="text-xs text-dx-muted">Chọn thành viên trong cùng tổ chức để nhắn tin qua Hộp thư:</p>
+          <p className="text-xs text-dx-muted">
+            Chọn đồng nghiệp trong cùng tổ chức để mở cuộc trò chuyện:
+          </p>
           <div className="max-h-72 space-y-1.5 overflow-y-auto">
             {members.map((m) => (
               <button
                 key={m.subject}
                 type="button"
                 onClick={() => createRoomMut.mutate({ kind: 'dm', memberSubjects: [m.subject] })}
-                className="flex w-full items-center justify-between rounded-xl border border-dx-line px-3 py-2 text-left text-xs hover:bg-dx-subtle"
+                className="flex w-full items-center justify-between rounded-lg border border-dx-line px-3 py-2 text-left text-xs hover:bg-dx-subtle"
               >
                 <div>
                   <p className="font-semibold text-dx-fg">
-                    {m.displayName || m.email || m.subject} {m.subject === selfSubject ? '(Tôi)' : ''}
+                    {friendlyDisplayName(m, m.subject)} {m.subject === selfSubject ? '(Tôi)' : ''}
                   </p>
                   {m.email ? <p className="text-[10px] text-dx-muted">{m.email}</p> : null}
                 </div>
@@ -1195,7 +2011,7 @@ export function ChatWorkspace({
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
               placeholder="Ví dụ: Tổ trực chiến hạ tầng Hải Châu"
-              className="mt-1 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
+              className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
           </div>
           <div>
@@ -1204,14 +2020,17 @@ export function ChatWorkspace({
               value={newGroupDesc}
               onChange={(e) => setNewGroupDesc(e.target.value)}
               placeholder="Điều phối hiện trường & chia sẻ dữ liệu trực tiếp"
-              className="mt-1 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
+              className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
           </div>
           <div>
             <label className="text-xs font-semibold text-dx-fg">Thành viên tham gia</label>
-            <div className="mt-1 max-h-48 space-y-1 overflow-y-auto rounded-xl border border-dx-line p-2">
+            <div className="mt-1 max-h-48 space-y-1 overflow-y-auto rounded-lg border border-dx-line p-2">
               {members.map((m) => (
-                <label key={m.subject} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-dx-subtle">
+                <label
+                  key={m.subject}
+                  className="flex items-center gap-2 rounded-md px-2 py-1 text-xs hover:bg-dx-subtle"
+                >
                   <input
                     type="checkbox"
                     checked={selectedSubs.includes(m.subject) || m.subject === selfSubject}
@@ -1222,13 +2041,16 @@ export function ChatWorkspace({
                       )
                     }
                   />
-                  <span className="font-medium text-dx-fg">{m.displayName || m.email || m.subject}</span>
+                  <span className="font-medium text-dx-fg">{friendlyDisplayName(m, m.subject)}</span>
+                  {m.email ? <span className="text-[10px] text-dx-muted">({m.email})</span> : null}
                 </label>
               ))}
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setGroupModalOpen(false)}>Hủy</Button>
+            <Button variant="ghost" onClick={() => setGroupModalOpen(false)}>
+              Hủy
+            </Button>
             <Button
               variant="primary"
               disabled={!newGroupName.trim() || createRoomMut.isPending}
@@ -1248,13 +2070,20 @@ export function ChatWorkspace({
       </Modal>
 
       {/* Modal: Add Members */}
-      <Modal open={addMemberOpen} onClose={() => setAddMemberOpen(false)} title="Thêm thành viên vào nhóm">
+      <Modal
+        open={addMemberOpen}
+        onClose={() => setAddMemberOpen(false)}
+        title="Thêm thành viên vào nhóm"
+      >
         <div className="space-y-3">
-          <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-dx-line p-2">
+          <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-dx-line p-2">
             {members.map((m) => {
               const already = activeRoom?.memberSubjects.includes(m.subject);
               return (
-                <label key={m.subject} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-dx-subtle">
+                <label
+                  key={m.subject}
+                  className="flex items-center gap-2 rounded-md px-2 py-1 text-xs hover:bg-dx-subtle"
+                >
                   <input
                     type="checkbox"
                     disabled={already}
@@ -1265,14 +2094,17 @@ export function ChatWorkspace({
                       )
                     }
                   />
-                  <span>{m.displayName || m.email || m.subject}</span>
+                  <span>{friendlyDisplayName(m, m.subject)}</span>
+                  {m.email ? <span className="text-[10px] text-dx-muted">({m.email})</span> : null}
                   {already ? <span className="text-[10px] text-dx-muted">(Đã trong nhóm)</span> : null}
                 </label>
               );
             })}
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setAddMemberOpen(false)}>Đóng</Button>
+            <Button variant="ghost" onClick={() => setAddMemberOpen(false)}>
+              Đóng
+            </Button>
             <Button
               variant="primary"
               disabled={selectedSubs.length === 0 || addMembersMut.isPending}
@@ -1285,41 +2117,49 @@ export function ChatWorkspace({
       </Modal>
 
       {/* Modal: Share Link / SynapseDX Live Resource */}
-      <Modal open={linkModalOpen} onClose={() => setLinkModalOpen(false)} title="Chia sẻ Link hoặc Tài nguyên SynapseDX">
+      <Modal
+        open={linkModalOpen}
+        onClose={() => setLinkModalOpen(false)}
+        title="Chia sẻ Link hoặc Tài nguyên SynapseDX"
+      >
         <div className="space-y-3">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-dx-muted">Chọn nhanh bảng tài nguyên sống</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
+              Chọn nhanh bảng tài nguyên sống
+            </p>
             <div className="mt-1.5 grid gap-1.5">
               {LINK_PRESETS.map((p) => (
                 <button
                   key={p.url + p.kind}
                   type="button"
                   onClick={() => void handleConfirmPresetShare(p)}
-                  className="flex items-center justify-between rounded-xl border border-dx-line px-3 py-2 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle"
+                  className="flex items-center justify-between rounded-lg border border-dx-line px-3 py-2 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                 >
                   <span>{p.label}</span>
-                  <span className="text-[10px] text-teal-600">+ Đính kèm &amp; Tải live</span>
+                  <span className="text-[10px] text-[#5B5FC7]">+ Đính kèm &amp; Tải live</span>
                 </button>
               ))}
             </div>
           </div>
           <div className="border-t border-dx-line pt-3">
-            <label className="text-xs font-semibold text-dx-fg">Hoặc dán link SynapseDX / link ngoài</label>
+            <label className="text-xs font-semibold text-dx-fg">
+              Hoặc dán link SynapseDX / link ngoài
+            </label>
             <input
               value={linkUrlInput}
               onChange={(e) => setLinkUrlInput(e.target.value)}
               placeholder="/workspace?product=sos&page=sos-eop-console hoặc https://..."
-              className="mt-1 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
+              className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
             <input
               value={linkTitleInput}
               onChange={(e) => setLinkTitleInput(e.target.value)}
               placeholder="Tiêu đề hiển thị (tùy chọn)"
-              className="mt-2 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
+              className="mt-2 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
             <div className="mt-3 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => void handleConfirmLinkShare(true)}>
-                Ghim vào mục Chia sẻ
+                Ghim vào Tệp &amp; Chia sẻ
               </Button>
               <Button variant="primary" onClick={() => void handleConfirmLinkShare(false)}>
                 Đính kèm vào tin nhắn
@@ -1337,21 +2177,27 @@ export function ChatWorkspace({
             <input
               value={tableTitleInput}
               onChange={(e) => setTableTitleInput(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
+              className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-dx-fg">Dữ liệu CSV (dòng đầu là tên cột)</label>
+            <label className="text-xs font-semibold text-dx-fg">
+              Dữ liệu CSV (dòng đầu là tên cột)
+            </label>
             <textarea
               rows={5}
               value={tableCsvInput}
               onChange={(e) => setTableCsvInput(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 font-mono text-xs text-dx-fg"
+              className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 font-mono text-xs text-dx-fg"
             />
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setTableModalOpen(false)}>Hủy</Button>
-            <Button variant="primary" onClick={handleConfirmTableShare}>Chèn bảng &amp; Ghim</Button>
+            <Button variant="ghost" onClick={() => setTableModalOpen(false)}>
+              Hủy
+            </Button>
+            <Button variant="primary" onClick={handleConfirmTableShare}>
+              Chèn bảng &amp; Ghim
+            </Button>
           </div>
         </div>
       </Modal>
