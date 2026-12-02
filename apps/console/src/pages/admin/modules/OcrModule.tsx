@@ -982,7 +982,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                                       owner: asset.owner,
                                       managing_unit: asset.managing_unit,
                                       description: asset.description,
-                                      properties_json: asset.properties_json,
+                                      properties_json: JSON.stringify(asset.properties_json, null, 2),
                                     })
                                   }
                                   className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
