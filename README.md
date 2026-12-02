@@ -33,10 +33,10 @@
 
 ### Demo
 
-![SynapseDX dataset lifecycle flow](docs/demos/synapsedx.gif)
+![SynapseDX H-P-D-I capability hub, LCDP Studio, and AI workspace demo](docs/demos/synapsedx.gif)
 
-Short screen recording with real clicks (English captions): filter datasets → create a `demo-*` draft dataset → publish it (NGSI-LD projection) → add a record → edit it (version bump) → delete record and dataset, leaving no residue.
-Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4). Recorded 2026-11-30 against the live demo.
+Short screen recording with real clicks (English captions): browse the **H-P-D-I Shared Capability Hub** (`/admin/modules`) → inspect the **OCR Business Pipeline** (`#ocr`) and **Workflow DAG** (`/admin/workflows`) → configure a page widget in **Workspace Studio** (`/admin/workspaces`) → open the live **City Operations Command Center** (`/workspace`) and run **`Summarize this page`** in the grounded **AI Assistant** dock.
+Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4) · Poster: [synapsedx-poster.png](docs/demos/synapsedx-poster.png). Recorded 2026-12-02 against `synapsedx.sbs`.
 
 ## Architecture & H-D-P-I Modules
 
