@@ -33,9 +33,14 @@
 
 ### Demo
 
-![SynapseDX H-P-D-I capability hub, LCDP Studio, and AI workspace demo](docs/demos/synapsedx.gif)
+![SynapseDX H-P-D-I capability hub, OCR pipeline, workflow DAG, LCDP Studio, and AI workspace demo](docs/demos/synapsedx.gif)
 
-Short screen recording with real clicks (English captions): browse the **H-P-D-I Shared Capability Hub** (`/admin/modules`) → inspect the **OCR Business Pipeline** (`#ocr`) and **Workflow DAG** (`/admin/workflows`) → configure a page widget in **Workspace Studio** (`/admin/workspaces`) → open the live **City Operations Command Center** (`/workspace`) and run **`Summarize this page`** in the grounded **AI Assistant** dock.
+End-to-end screen recording (33.5s, 1280×720, English captions) with real interactions against `synapsedx.sbs`:
+1. **Shared H-P-D-I Capability Hub (`/admin/modules`):** Traverse the 4-stage `H → P → D → I` capability flow and switch the target app selector between `SynapseCity` and `SynapseCity SOS`.
+2. **Data Layer — OCR Business Pipeline (`/admin/modules#ocr`):** Inspect a Vietnamese directive template (`Công điện 06/CĐ-PCTT`), filter the extraction queue (`Công điện → Tasks`), and review `94% auto` field extraction, `Redact PII`, and `Duyệt nhanh` controls.
+3. **Process Layer — Non-Linear Workflow DAG (`/admin/workflows`):** Open `city-incident-resolve` and inspect its conditional branching DAG (`Private sidecar exists?` → `Đúng` / `Sai` paths).
+4. **Visual LCDP Studio → Live Workspace & Grounded AI (`/admin/workspaces` → `/workspace`):** Switch to `City incident desk`, inspect widget `Dữ liệu` / `Sự kiện` / `Bố cục` tabs, toggle `Preview`, then open the live **City Operations Command Center** and run **`Summarize this page`** in the grounded **AI Assistant** dock.
+
 Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4) · Poster: [synapsedx-poster.png](docs/demos/synapsedx-poster.png). Recorded 2026-12-02 against `synapsedx.sbs`.
 
 ## Architecture & H-D-P-I Modules
