@@ -112,6 +112,31 @@ export function resolveActionValues(
   }
   return values;
 }
+
+/**
+ * Filter programmatic query parameters against a published query action's
+ * declared mappings so helpers never send undeclared fields or override
+ * literal values.
+ */
+export function buildQueryParamsForAction(
+  widgets: WorkspaceWidget[],
+  actionId: string | undefined,
+  desired: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!actionId) return { ...desired };
+  const action = widgets.find((w) => w.type === "action" && w.id === actionId);
+  const op = action?.operation;
+  if (!op || op.kind === "function") return { ...desired };
+  const params: Record<string, unknown> = {};
+  for (const m of op.mappings || []) {
+    if (m.source === "literal") {
+      params[m.field] = literalActionValue(m);
+    } else if (desired[m.field] !== undefined && desired[m.field] !== "") {
+      params[m.field] = desired[m.field];
+    }
+  }
+  return params;
+}
 export function compileStudioAction(
   op: StudioAction,
   context: ActionContext,

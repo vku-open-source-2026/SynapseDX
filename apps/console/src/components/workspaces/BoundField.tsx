@@ -25,6 +25,7 @@ import {
   Workflow as WorkflowIcon,
 } from "lucide-react";
 import { WorkspaceActions } from "./WorkspaceActions";
+import { buildQueryParamsForAction } from "../../lib/studioActionRuntime";
 import { fetchWidgetData, type ReferenceOptions } from "../../lib/workspacesApi";
 import { useInstalledPlugins } from "./InstalledPluginsContext";
 import { formatEnumLabel } from "../../lib/lcdpFormat";
@@ -230,7 +231,9 @@ function SmartReferenceField({
       fetchWidgetData(
         sourcePlugin!.id,
         sourceWidget!,
-        { limit: 60 },
+        buildQueryParamsForAction(sourcePlugin!.widgets, sourceWidget!.onLoad, {
+          limit: 60,
+        }),
         sourceWidget!.onLoad,
       ),
     staleTime: 60_000,

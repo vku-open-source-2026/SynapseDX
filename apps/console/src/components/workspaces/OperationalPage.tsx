@@ -29,6 +29,7 @@ import {
   type WorkflowSdkVersions,
 } from "../../lib/workspaces";
 import { fetchWidgetData, fetchWorkflowReadiness } from "../../lib/workspacesApi";
+import { buildQueryParamsForAction } from "../../lib/studioActionRuntime";
 import { useInstalledPlugins } from "./InstalledPluginsContext";
 import { MarkdownView } from "./CollectionViews";
 import { Modal } from "../Modal";
@@ -161,7 +162,9 @@ function SosCampaignBanner({
       fetchWidgetData(
         eventsPlugin!.id,
         eventsWidget!,
-        { limit: 25 },
+        buildQueryParamsForAction(eventsPlugin!.widgets, eventsWidget!.onLoad, {
+          limit: 25,
+        }),
         eventsWidget!.onLoad,
       ),
     staleTime: 30_000,

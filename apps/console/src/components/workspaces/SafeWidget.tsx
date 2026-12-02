@@ -283,7 +283,11 @@ function FormWidget({
           const parsed = JSON.parse(raw) as Record<string, unknown>;
           for (const field of fields) {
             if (parsed[field.name] !== undefined && parsed[field.name] !== null) {
-              base[field.name] = String(parsed[field.name]);
+              const rawVal = parsed[field.name];
+              base[field.name] =
+                typeof rawVal === "object"
+                  ? JSON.stringify(rawVal, null, 2)
+                  : String(rawVal);
             }
           }
         }

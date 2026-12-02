@@ -158,6 +158,39 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * Filter assistant context fields against what both the form and its bound
+ * action actually declare, so strict Studio/Tier-2 validators never reject
+ * undeclared metadata like `page`, `record`, or `resource`.
+ */
+export function buildDeclaredAssistantValues(
+  form: RuntimeWidget,
+  action: RuntimeWidget | null,
+  input: AssistantQueryInput,
+): Record<string, unknown> {
+  const candidates: Record<string, unknown> = {
+    question: input.question,
+    page: input.page,
+    ...(input.record ? { record: input.record } : {}),
+    ...(input.resource ? { resource: input.resource } : {}),
+    ...(input.role ? { role: input.role } : {}),
+  };
+  const formFields = form.fields?.length ? new Set(form.fields.map((f) => f.name)) : null;
+  const op = action?.operation;
+  const actionFields =
+    op && op.kind !== "function"
+      ? new Set((op.mappings || []).map((m) => m.field))
+      : null;
+
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(candidates)) {
+    if (value === undefined || value === "") continue;
+    if (formFields && !formFields.has(key)) continue;
+    if (actionFields && !actionFields.has(key)) continue;
+    filtered[key] = value;
+  }
+  return filtered;
+}
 /** Normalize the member form execute receipt into answer text, citations, prefill and suggestions. */
 export function parseAssistantReceipt(receipt: unknown): AssistantAnswerValue {
   const node = asRecord(receipt);
@@ -177,14 +210,28 @@ export function parseAssistantReceipt(receipt: unknown): AssistantAnswerValue {
     .map((item): AssistantCitation | null => {
       const row = asRecord(item);
       if (!row) return null;
+      const citeToken = typeof row.citation === "string" ? row.citation : "";
+      const citeMatch = citeToken.match(/^([^:]+):([^#]+)#(\d+)$/);
       const dataset =
         typeof row.dataset === "string"
           ? row.dataset
           : typeof row.resource === "string"
             ? row.resource
-            : undefined;
-      const id = typeof row.id === "string" ? row.id : undefined;
-      const title = typeof row.title === "string" ? row.title : undefined;
+            : citeMatch
+              ? citeMatch[1]
+              : undefined;
+      const id =
+        typeof row.id === "string"
+          ? row.id
+          : citeMatch
+            ? citeMatch[2]
+            : typeof row.sourceId === "string"
+              ? row.sourceId
+              : undefined;
+      const title =
+        typeof row.title === "string"
+          ? row.title
+          : citeToken || undefined;
       return dataset || id || title
         ? { dataset, resource: dataset, id, title }
         : null;
@@ -483,12 +530,7 @@ export function AiAssistantDock({
       const action = form ? findAssistantExecuteAction(widgets, form) : null;
       // Preferred path: page-declared assistant form (explicit per-page config).
       if (form && action && pageAllowed) {
-        const values: Record<string, unknown> = {
-          question: input.question,
-          page: input.page,
-        };
-        if (input.record) values.record = input.record;
-        if (input.resource) values.resource = input.resource;
+        const values = buildDeclaredAssistantValues(form, action, input);
         let receipt: unknown;
         if (pageActions) {
           receipt = await pageActions.run(
