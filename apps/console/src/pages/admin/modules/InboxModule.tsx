@@ -77,10 +77,18 @@ export function InboxModule() {
           <h2 className="text-lg font-semibold tracking-tight text-slate-900">Inbox and mentions</h2>
           <p className="text-sm text-slate-500">{unread} unread · preferences are tenant-scoped and respected by fan-out.</p>
         </div>
-        <Button variant="ghost" onClick={() => toggleMute.mutate()} disabled={toggleMute.isPending}>
-          {preference.muted ? <BellRing size={15} /> : <BellOff size={15} />}
-          {preference.muted ? 'Unmute delivery' : 'Mute delivery'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/workspace?product=city&section=chat"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+          >
+            Mở Chat &amp; Hộp thư nội bộ ↗
+          </a>
+          <Button variant="ghost" onClick={() => toggleMute.mutate()} disabled={toggleMute.isPending}>
+            {preference.muted ? <BellRing size={15} /> : <BellOff size={15} />}
+            {preference.muted ? 'Unmute delivery' : 'Mute delivery'}
+          </Button>
+        </div>
       </div>
 
       {inbox.isLoading ? (

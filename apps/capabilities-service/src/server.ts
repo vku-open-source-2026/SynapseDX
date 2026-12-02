@@ -33,6 +33,7 @@ import { registerSecurityRoutes } from './routes/security';
 import { registerNotificationRoutes } from './routes/notifications';
 import { registerOptimizationRoutes } from './routes/optimization';
 import { registerCollaborationRoutes } from './routes/collaboration';
+import { registerChatRoutes } from './routes/chat';
 import { registerPeopleProcessRoutes } from './routes/people-process';
 import { registerDataInsightRoutes } from './routes/data-insights';
 import { registerIntelligenceRoutes } from './routes/intelligence';
@@ -82,6 +83,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerGeoRoutes(app, config);
   registerSecurityRoutes(app, config);
   registerCollaborationRoutes(app, config);
+  registerChatRoutes(app, config);
   registerPeopleProcessRoutes(app, config);
   registerDataInsightRoutes(app, config);
   registerIntelligenceRoutes(app, config);

@@ -20,6 +20,7 @@ export const WORKFLOW_ARTIFACTS_API = "/v1/capabilities/workflow-artifacts";
 export const PLUGIN_BUNDLE_FORMAT = "synapsedx-plugin";
 export const PLUGIN_BUNDLE_VERSION = 1;
 export const CAPABILITY_MODULES = [
+  "chat",
   "inbox",
   "workspace",
   "people",

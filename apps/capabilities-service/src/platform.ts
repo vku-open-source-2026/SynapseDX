@@ -28,6 +28,8 @@ export const COLLECTIONS = {
   plans: 'synapsedx_capability_plans',
   comments: 'synapsedx_capability_comments',
   inbox: 'synapsedx_capability_inbox',
+  chatRooms: 'synapsedx_capability_chat_rooms',
+  chatMessages: 'synapsedx_capability_chat_messages',
   notificationPrefs: 'synapsedx_capability_notification_prefs',
   workspaces: 'synapsedx_capability_workspaces',
   pages: 'synapsedx_capability_pages',

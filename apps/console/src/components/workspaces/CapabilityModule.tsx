@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useMemo, type ComponentType } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ChatWorkspace } from './ChatWorkspace';
 import { InboxModule } from '../../pages/admin/modules/InboxModule';
 import { WorkspaceModule } from '../../pages/admin/modules/WorkspaceModule';
 import { PeopleModule } from '../../pages/admin/modules/PeopleModule';
@@ -16,6 +17,14 @@ import { AssistantModule } from '../../pages/admin/modules/AssistantModule';
 import type { WorkspaceIconName } from '../../lib/workspaceIcons';
 
 export const MODULE_CATALOG = [
+  {
+    id: 'chat',
+    label: 'Chat & Hộp thư',
+    lane: 'H',
+    icon: 'message-square',
+    description: 'Nhắn tin nội bộ, nhóm điều phối, tag @member & chia sẻ tài nguyên qua SynapseStream',
+    component: ChatWorkspace,
+  },
   {
     id: 'inbox',
     label: 'Inbox',

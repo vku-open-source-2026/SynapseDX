@@ -12,6 +12,7 @@ import {
 
 export function WorkspaceSidebarItem({
   active,
+  badge,
   href,
   icon,
   indent,
@@ -23,6 +24,7 @@ export function WorkspaceSidebarItem({
   userKey,
 }: {
   active: boolean;
+  badge?: string;
   href?: string;
   icon: WorkspaceIconName;
   indent?: boolean;
@@ -48,6 +50,11 @@ export function WorkspaceSidebarItem({
         strokeWidth={1.9}
       />
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {badge ? (
+        <span className="shrink-0 rounded-full bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+          {badge}
+        </span>
+      ) : null}
     </>
   );
   return (

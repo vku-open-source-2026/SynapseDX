@@ -10,7 +10,16 @@ export const Route = createFileRoute('/workspace')({
       throw redirect({ to: '/login', search: { redirect: location.href }, replace: true });
     }
   },
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (search: Record<string, unknown>): {
+    product: 'city' | 'sos' | 'dx';
+    page: string | undefined;
+    section: string | undefined;
+    module: string | undefined;
+    record: string | undefined;
+    resource: string | undefined;
+    widget: string | undefined;
+    room?: string;
+  } => ({
     product: isWorkspaceProduct(search.product) ? search.product : 'dx' as const,
     page: typeof search.page === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(search.page) ? search.page : undefined,
     section:typeof search.section==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(search.section)?search.section:undefined,
@@ -23,6 +32,7 @@ export const Route = createFileRoute('/workspace')({
     record: typeof search.record === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.record) ? search.record : undefined,
     resource: typeof search.resource === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(search.resource) ? search.resource : undefined,
     widget: typeof search.widget === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(search.widget) ? search.widget : undefined,
+    ...(typeof search.room === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(search.room) ? { room: search.room } : {}),
   }),
   component: WorkspacePage,
 });

@@ -41,6 +41,7 @@ import {
   Map as MapIcon,
   MapPinned,
   Megaphone,
+  MessageSquare,
   Network,
   Package,
   PhoneCall,
@@ -88,6 +89,7 @@ export const WORKSPACE_ICON_OPTIONS = [
   { name: "zap", label: "Lightning", keywords: "event command energy fast", Icon: Zap },
   { name: "activity", label: "Activity", keywords: "pulse status operations", Icon: Activity },
   { name: "inbox", label: "Inbox", keywords: "messages mail notifications", Icon: Inbox },
+  { name: "message-square", label: "Chat", keywords: "chat group dm messaging", Icon: MessageSquare },
   { name: "radio", label: "Radio", keywords: "dispatch channel communications", Icon: Radio },
   { name: "bell-ringing", label: "Notification", keywords: "alerts bell remind", Icon: BellRing },
   { name: "megaphone", label: "Announcement", keywords: "broadcast campaign", Icon: Megaphone },
@@ -164,6 +166,7 @@ export const APP_WORKSPACE_ICONS: Record<"city" | "sos", WorkspaceIconName> = {
 };
 
 const SHARED_SECTION_ICONS: Record<string, WorkspaceIconName> = {
+  chat: "message-square",
   inbox: "inbox",
   workspace: "book-open",
   tasks: "clipboard-check",

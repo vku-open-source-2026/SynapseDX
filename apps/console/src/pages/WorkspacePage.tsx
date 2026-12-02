@@ -20,7 +20,9 @@ import { Toaster } from "../components/Toaster";
 import { WorkspaceNavigation } from "../components/workspaces/WorkspaceNavigation";
 import { InstalledPluginsContext } from "../components/workspaces/InstalledPluginsContext";
 import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
+import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
+import { fetchChatRooms } from "../lib/chatApi";
 import {
   WorkspaceIcon,
   WorkspaceIconDialog,
@@ -125,6 +127,14 @@ export function WorkspacePage() {
       ? search.product
       : apps[0];
   const granted = !!app && apps.includes(app);
+  const chatSummary = useQuery({
+    queryKey: ["chat-rooms", scope],
+    queryFn: fetchChatRooms,
+    enabled: !!session && granted,
+    retry: false,
+    staleTime: 15_000,
+  });
+  const chatUnread = chatSummary.data?.totalUnread || 0;
   const pages = (installed.data || []).filter((page) => page.product === app);
   const common = pages.find((page) => page.slug === `${app}-common-workspace`);
   const page = search.page
@@ -133,8 +143,10 @@ export function WorkspacePage() {
         /operations-overview|command-overview/.test(page.slug),
       );
   const isCommon = page?.id === common?.id;
+  const isChatView = (search.section || search.module) === "chat";
   const modules = MODULE_CATALOG.filter(
     (module) =>
+      module.id !== "chat" &&
       access.data?.modules.includes(module.id) &&
       common?.widgets.some(
         (widget) =>
@@ -165,6 +177,7 @@ export function WorkspacePage() {
         record: undefined,
         resource: undefined,
         widget: undefined,
+        room: undefined,
       },
       ...(replace ? { replace: true } : {}),
     });
@@ -396,14 +409,26 @@ export function WorkspacePage() {
               </>
             );
           })()}
+          <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+          <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+            Không gian chung (H-P-D-I)
+          </p>
+          <WorkspaceSidebarItem
+            active={isChatView}
+            badge={chatUnread > 0 ? String(chatUnread) : undefined}
+            href={`/workspace?product=${encodeURIComponent(app)}&section=chat`}
+            icon={defaultWorkspaceIcon("section:chat", app)}
+            itemKey="section:chat"
+            label="Chat & Hộp thư"
+            onEditIcon={(target) => setIconEditor(target)}
+            onSelect={() => go(app, undefined, "chat")}
+            product={app}
+            userKey={iconUserKey}
+          />
           {common ? (
             <>
-              <div className="mx-2.5 my-1.5 border-t border-dx-line" />
-              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Không gian chung (H-P-D-I)
-              </p>
               <WorkspaceSidebarItem
-                active={isCommon && !selectedModule}
+                active={isCommon && !selectedModule && !isChatView}
                 href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(common.slug)}`}
                 icon={defaultWorkspaceIcon(`page:${common.slug}`, app)}
                 itemKey={`page:${common.slug}`}
@@ -504,7 +529,7 @@ export function WorkspacePage() {
           <span className="text-xs text-dx-muted">{theme.name}</span>
           <ChevronRight size={12} className="text-dx-muted" />
           <span className="truncate text-xs font-medium">
-            {selectedModule?.label || page?.name || "Overview"}
+            {isChatView ? "Chat & Hộp thư" : selectedModule?.label || page?.name || "Overview"}
           </span>
           <div className="ml-auto flex items-center gap-3">
             <span className="hidden items-center gap-1.5 text-[10px] text-dx-muted sm:flex">
@@ -546,6 +571,8 @@ export function WorkspacePage() {
                 Try again
               </button>
             </Card>
+          ) : isChatView ? (
+            <ChatWorkspace product={app} initialRoomId={search.room} />
           ) : search.page && !page ? (
             <EmptyState
               title="Page unavailable"

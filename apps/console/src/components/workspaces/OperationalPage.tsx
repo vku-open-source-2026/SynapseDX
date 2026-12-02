@@ -12,11 +12,14 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
+  MessageSquare,
   Plus,
   Siren,
   SlidersHorizontal,
 } from "lucide-react";
 import { api } from "../../lib/api";
+import { createOrOpenSosWarRoom } from "../../lib/chatApi";
+import { useToastStore } from "../../stores/toastStore";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   safeCellText,
@@ -119,6 +122,9 @@ function SosCampaignBanner({
   cacheScope: string;
   onJump: (slug: string, formId?: string, prefill?: Record<string, unknown>) => void;
 }) {
+  const navigate = useNavigate();
+  const pushToast = useToastStore((s) => s.push);
+  const [creatingChat, setCreatingChat] = useState(false);
   const installed = useInstalledPlugins();
   const resolvedEvents = useMemo(() => {
     const ordered = [
@@ -315,6 +321,47 @@ function SosCampaignBanner({
             className="rounded-lg border border-orange-200 bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-50 dark:border-orange-800 dark:text-orange-200"
           >
             + SITREP ↗
+          </button>
+          <button
+            type="button"
+            disabled={creatingChat}
+            onClick={() => {
+              setCreatingChat(true);
+              const eventCode = activeRow?.event_code ? String(activeRow.event_code) : undefined;
+              void createOrOpenSosWarRoom({
+                emergencyEventId: activeId,
+                eventCode,
+                eventTitle: activeLabel,
+              })
+                .then(({ room, created }) => {
+                  pushToast(
+                    created
+                      ? `Đã tạo nhóm chat ứng phó ${room.name}`
+                      : `Đã mở nhóm chat ${room.name}`,
+                  );
+                  void navigate({
+                    to: "/workspace",
+                    search: {
+                      product: "sos",
+                      page: undefined,
+                      module: undefined,
+                      section: "chat",
+                      record: undefined,
+                      resource: undefined,
+                      widget: undefined,
+                      room: room.id,
+                    },
+                  });
+                })
+                .catch((err: Error) =>
+                  pushToast(err.message || "Không mở được nhóm chat ứng phó", "bad"),
+                )
+                .finally(() => setCreatingChat(false));
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-orange-700 disabled:opacity-60"
+          >
+            <MessageSquare size={12} />
+            {creatingChat ? "Đang mở nhóm…" : "Nhóm chat ứng phó"}
           </button>
         </div>
       ) : null}
