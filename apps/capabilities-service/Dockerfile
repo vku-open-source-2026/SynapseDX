@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 VKU.VIC
-FROM node:20-bookworm-slim AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /workspace
 COPY package*.json ./
 # Tier-1 SDK is installed from the public npm registry.
 COPY apps/capabilities-service/package.json apps/capabilities-service/tsconfig.json ./apps/capabilities-service/
 COPY apps/capabilities-service/src ./apps/capabilities-service/src
 RUN npm ci && npm run build --workspace=@synapsedx/capabilities-service
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 ENV NODE_ENV=production
 # OCR engine for file-backed OCR jobs: Tesseract 5 (Apache-2.0) from Debian,
 # with English (pulled in by default) and Vietnamese language data. It runs
