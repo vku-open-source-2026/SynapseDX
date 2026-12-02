@@ -443,6 +443,9 @@ export async function commonAction(
     );
   const path = fillPath(op.path, values);
   const body = { ...values };
+  if (key === "commonAssistant" && action === "execute" && body.allowChat === undefined) {
+    body.allowChat = true;
+  }
   for (const match of op.path.matchAll(/\{([^}]+)\}/g)) delete body[match[1]];
   for (const key of op.json || [])
     if (typeof body[key] === "string") {
