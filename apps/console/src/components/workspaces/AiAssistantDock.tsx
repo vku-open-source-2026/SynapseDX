@@ -43,6 +43,7 @@ import { RecordSelection } from "./RecordSelection";
 import {
   buildWorkspaceRecordHref,
   type RuntimeWidget,
+  type WidgetData,
 } from "../../lib/workspaces";
 import { executeFormWidget } from "../../lib/workspacesApi";
 import { cn } from "../../lib/utils";
@@ -83,6 +84,7 @@ export type AssistantAnswerFn = (
 export interface AiAssistantDockProps {
   product: string;
   pageSlug: string;
+  pageTitle?: string;
   widgets: RuntimeWidget[];
   installedId?: string;
   role?: string;
@@ -400,6 +402,229 @@ export function buildMaintenanceExtractiveSummary(
   return { title, text: lines.join("\n") };
 }
 
+export interface LivePageWidgetSnapshot {
+  widgetId: string;
+  title: string;
+  type: string;
+  resource?: string;
+  total: number;
+  rows: Array<Record<string, unknown>>;
+}
+
+export interface LivePageContextInput {
+  lang: "vi" | "en";
+  pageSlug: string;
+  pageTitle?: string;
+  role?: string;
+  recordId?: string;
+  resource?: string;
+  selectedRow?: Record<string, unknown> | null;
+  activeSosEvent?: { id?: string; label?: string } | null;
+  widgets: RuntimeWidget[];
+  widgetSnapshots: LivePageWidgetSnapshot[];
+}
+
+function summarizeStatusCounts(rows: Array<Record<string, unknown>>): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const raw = row.status ?? row.approval_status ?? row.severity;
+    if (raw === undefined || raw === null || String(raw).trim() === "") continue;
+    const key = String(raw).trim();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  if (!counts.size) return "";
+  return [...counts.entries()]
+    .slice(0, 5)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(", ");
+}
+
+/**
+ * Answer page-context quick questions strictly from data already loaded on
+ * the current page (no fabricated metrics). Returns null for RAG/domain queries.
+ */
+export function buildLivePageContextAnswer(
+  question: string,
+  ctx: LivePageContextInput,
+): AssistantAnswerValue | null {
+  const q = question.trim().toLowerCase();
+  const isVi = ctx.lang === "vi";
+  const pageName = ctx.pageTitle ? `${ctx.pageTitle} (${ctx.pageSlug})` : ctx.pageSlug;
+
+  const isSummarize =
+    /(?:^|\b)(summarize this page|page summary|tóm tắt trang|tóm tắt trang này|trang này có gì)(?:\b|$)/i.test(
+      q,
+    );
+  const isRecordAbout =
+    /(?:^|\b)(what is this record about|summarize this record|bản ghi này nói về gì|chi tiết bản ghi)(?:\b|$)/i.test(
+      q,
+    );
+  const isNextStep =
+    /(?:^|\b)(what should i do next|next step|việc cần làm tiếp theo|bước tiếp theo|làm gì tiếp)(?:\b|$)/i.test(
+      q,
+    );
+
+  if (!isSummarize && !isRecordAbout && !isNextStep) return null;
+
+  const citations: AssistantCitation[] = [];
+  const seenCites = new Set<string>();
+  const addCite = (resource: string | undefined, row: Record<string, unknown>) => {
+    const id = String(row.id ?? row._id ?? "").trim();
+    if (!resource || !id) return;
+    const key = `${resource}:${id}`;
+    if (seenCites.has(key) || citations.length >= 4) return;
+    seenCites.add(key);
+    const title = String(row.title ?? row.name ?? row.event_code ?? id).trim();
+    citations.push({ dataset: resource, resource, id, title });
+  };
+
+  if (isRecordAbout) {
+    if (!ctx.selectedRow) {
+      return {
+        text: isVi
+          ? `Hiện chưa có bản ghi nào đang mở trên trang ${pageName}. Hãy nhấp chọn một dòng trong bảng dữ liệu rồi hỏi lại.`
+          : `No record is currently open on ${pageName}. Click a row in the table first, then ask again.`,
+        suggestions: isVi
+          ? ["Tóm tắt trang này", "Việc cần làm tiếp theo là gì?"]
+          : ["Summarize this page", "What should I do next?"],
+      };
+    }
+    const row = ctx.selectedRow;
+    const res = ctx.resource || "record";
+    const rid = ctx.recordId || String(row.id ?? row._id ?? "—");
+    addCite(ctx.resource, row);
+    const lines = [
+      `[${res}#${rid}]`,
+      `${isVi ? "Tiêu đề" : "Title"}: ${extractiveCell(row.title ?? row.name ?? row.subject)}`,
+      `${isVi ? "Trạng thái" : "Status"}: ${extractiveCell(row.status ?? row.approval_status)}`,
+      `${isVi ? "Mức độ / Ưu tiên" : "Severity / Priority"}: ${extractiveCell(row.severity ?? row.priority)}`,
+      `${isVi ? "Tóm tắt / Mô tả" : "Summary"}: ${truncateExtractiveText(row.summary ?? row.description ?? row.notes, 240) || "—"}`,
+      `${isVi ? "Phụ trách / Đơn vị" : "Owner / Assignee"}: ${extractiveCell(row.assigned_to ?? row.assignee ?? row.owner ?? row.requester)}`,
+      `${isVi ? "Cập nhật" : "Updated"}: ${extractiveCell(row.updated_at ?? row.updatedAt ?? row.created_at ?? row.createdAt)}`,
+      isVi ? "(Tổng hợp trực tiếp từ bản ghi đang mở trên trang.)" : "(Extracted directly from the open record on this page.)",
+    ];
+    return { text: lines.join("\n"), citations };
+  }
+
+  const actionableForms = ctx.widgets.filter(
+    (w) =>
+      w.type === "form" &&
+      w.canSubmit === true &&
+      !(w.resource || "").startsWith("commonAssistant"),
+  );
+
+  if (isNextStep) {
+    const pendingHighlights: string[] = [];
+    for (const snap of ctx.widgetSnapshots) {
+      if (!snap.rows.length) continue;
+      const pendingRows = snap.rows.filter((r) =>
+        /^(draft|pending|submitted|open|reported|triaged|todo|doing|in_progress|active|awaiting_review)$/i.test(
+          String(r.status ?? r.approval_status ?? ""),
+        ),
+      );
+      if (pendingRows.length > 0) {
+        addCite(snap.resource, pendingRows[0]);
+        pendingHighlights.push(
+          isVi
+            ? `• ${snap.title}: ${pendingRows.length}/${snap.rows.length} bản ghi đang mở/chờ xử lý.`
+            : `• ${snap.title}: ${pendingRows.length}/${snap.rows.length} loaded record(s) require attention.`,
+        );
+      }
+    }
+    const formList = actionableForms.slice(0, 6).map((f) => f.title).join(", ");
+    const lines = [
+      isVi ? `Đề xuất thao tác tiếp theo trên ${pageName}:` : `Suggested next steps on ${pageName}:`,
+      ...(ctx.activeSosEvent?.label
+        ? [
+            isVi
+              ? `• Chiến dịch đang ghim: ${ctx.activeSosEvent.label}`
+              : `• Pinned SOS event: ${ctx.activeSosEvent.label}`,
+          ]
+        : []),
+      ...(pendingHighlights.length
+        ? pendingHighlights
+        : [
+            isVi
+              ? "• Chưa thấy bản ghi chờ duyệt trong các bảng đã tải."
+              : "• No pending items found in the currently loaded tables.",
+          ]),
+      formList
+        ? isVi
+          ? `• Thao tác khả dụng cho vai trò ${ctx.role || "hiện tại"}: ${formList}.`
+          : `• Available forms for ${ctx.role || "your role"}: ${formList}.`
+        : isVi
+          ? "• Bạn đang ở chế độ chỉ xem trên trang này."
+          : "• Your role currently has read-only access on this page.",
+    ];
+    return {
+      text: lines.join("\n"),
+      citations,
+      suggestions: isVi
+        ? ["Tóm tắt trang này", "Bản tin dự báo thủy văn & KTTV mới nhất?"]
+        : ["Summarize this page", "Latest KTTV hazard warnings?"],
+    };
+  }
+
+  // Summarize this page
+  const deduped = new Map<string, LivePageWidgetSnapshot>();
+  for (const snap of ctx.widgetSnapshots) {
+    const existing = deduped.get(snap.widgetId);
+    if (!existing || snap.rows.length > existing.rows.length) {
+      deduped.set(snap.widgetId, snap);
+    }
+  }
+  const snapshots = [...deduped.values()];
+  const lines: string[] = [
+    isVi
+      ? `Tóm tắt trang ${pageName}${ctx.role ? ` (vai trò: ${ctx.role})` : ""}:`
+      : `Page summary for ${pageName}${ctx.role ? ` (role: ${ctx.role})` : ""}:`,
+  ];
+  if (ctx.activeSosEvent?.label) {
+    lines.push(
+      isVi
+        ? `• Sự kiện khẩn cấp đang ghim: ${ctx.activeSosEvent.label}`
+        : `• Pinned emergency event: ${ctx.activeSosEvent.label}`,
+    );
+  }
+  if (snapshots.length === 0) {
+    lines.push(
+      isVi
+        ? "• Chưa có bảng dữ liệu nào hoàn tất tải trên trang."
+        : "• No loaded data widgets on this page yet.",
+    );
+  } else {
+    for (const snap of snapshots.slice(0, 6)) {
+      const dist = summarizeStatusCounts(snap.rows);
+      lines.push(
+        `• ${snap.title} (${snap.type}): ${snap.total} ${isVi ? "bản ghi" : "total"}${
+          dist ? ` · ${dist}` : ""
+        }`,
+      );
+      if (snap.rows[0]) addCite(snap.resource, snap.rows[0]);
+    }
+  }
+  if (actionableForms.length) {
+    lines.push(
+      isVi
+        ? `• Biểu mẫu thao tác (${actionableForms.length}): ${actionableForms
+            .slice(0, 5)
+            .map((f) => f.title)
+            .join(", ")}`
+        : `• Available actions (${actionableForms.length}): ${actionableForms
+            .slice(0, 5)
+            .map((f) => f.title)
+            .join(", ")}`,
+    );
+  }
+  return {
+    text: lines.join("\n"),
+    citations,
+    suggestions: isVi
+      ? ["Việc cần làm tiếp theo là gì?", "Bản tin dự báo thủy văn & KTTV mới nhất?"]
+      : ["What should I do next?", "Latest KTTV hazard warnings?"],
+  };
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -429,6 +654,7 @@ function splitCitationToken(token: string): {
 export function AiAssistantDock({
   product,
   pageSlug,
+  pageTitle,
   widgets,
   installedId,
   role,
@@ -485,6 +711,7 @@ export function AiAssistantDock({
               "Tóm tắt trang này",
               "Bản ghi này nói về gì?",
               "Việc cần làm tiếp theo là gì?",
+              "Bản tin dự báo thủy văn & KTTV mới nhất?",
             ],
             contextRecord: "bản ghi",
             contextRole: "vai trò",
@@ -510,6 +737,7 @@ export function AiAssistantDock({
               "Summarize this page",
               "What is this record about?",
               "What should I do next?",
+              "Latest KTTV hazard warnings?",
             ],
             contextRecord: "record",
             contextRole: "role",
@@ -526,6 +754,71 @@ export function AiAssistantDock({
 
   const defaultAnswer = useCallback(
     async (input: AssistantQueryInput): Promise<AssistantAnswerValue> => {
+      // Check loaded page widgets / selected record first for page-context intents
+      // ("Summarize this page", "What is this record about?", "What should I do next?").
+      const snapshots: LivePageWidgetSnapshot[] = [];
+      try {
+        const cachedWidgets = queryClient.getQueriesData<WidgetData>({
+          queryKey: ["workspace-widget"],
+        });
+        for (const [qKey, data] of cachedWidgets) {
+          if (!Array.isArray(qKey) || !data) continue;
+          if (installedId && qKey[2] !== installedId) continue;
+          const widgetId = String(qKey[3] ?? "");
+          const meta = widgets.find((w) => w.id === widgetId);
+          if (!meta || !["metric", "table", "list", "map", "kanban", "timeline", "chart"].includes(meta.type)) continue;
+          if (!Array.isArray(data.rows)) continue;
+          snapshots.push({
+            widgetId,
+            title: meta.title || widgetId,
+            type: meta.type,
+            resource: meta.resource,
+            total: Number.isFinite(data.total) ? data.total : data.rows.length,
+            rows: data.rows,
+          });
+        }
+      } catch {
+        // Best-effort cache read
+      }
+      let activeSosEvent: { id?: string; label?: string } | null = null;
+      if (product === "sos" && typeof window !== "undefined") {
+        try {
+          const rawSos = window.sessionStorage.getItem("synapsedx.activeSosEvent");
+          if (rawSos) activeSosEvent = JSON.parse(rawSos) as { id?: string; label?: string };
+        } catch {
+          /* ignore */
+        }
+      }
+      let openRow: Record<string, unknown> | null = selection?.selected?.row ?? null;
+      if (!openRow && input.record) {
+        try {
+          for (const [rKey, data] of queryClient.getQueriesData<unknown>({ queryKey: ["workspace-record"] })) {
+            if (Array.isArray(rKey) && rKey[rKey.length - 1] === input.record) {
+              const row = asRecord(asRecord(data)?.data);
+              if (row) {
+                openRow = row;
+                break;
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      const contextAnswer = buildLivePageContextAnswer(input.question, {
+        lang,
+        pageSlug: input.page,
+        pageTitle,
+        role: input.role,
+        recordId: input.record,
+        resource: input.resource || selection?.selected?.resource,
+        selectedRow: openRow,
+        activeSosEvent,
+        widgets,
+        widgetSnapshots: snapshots,
+      });
+      if (contextAnswer) return contextAnswer;
+
       const form = findAssistantForm(widgets);
       const action = form ? findAssistantExecuteAction(widgets, form) : null;
       // Preferred path: page-declared assistant form (explicit per-page config).
@@ -583,7 +876,7 @@ export function AiAssistantDock({
         throw e instanceof Error ? e : new Error(String(e));
       }
     },
-    [widgets, pageActions, installedId, pageAllowed],
+    [widgets, pageActions, installedId, pageAllowed, queryClient, selection, product, lang, pageTitle],
   );
   const answerFn = answer ?? defaultAnswer;
 

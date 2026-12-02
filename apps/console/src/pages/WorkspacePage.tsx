@@ -604,6 +604,7 @@ export function WorkspacePage() {
                 <AiAssistantDock
                   product={app}
                   pageSlug={page.slug}
+                  pageTitle={page.name}
                   widgets={page.widgets}
                   installedId={page.id}
                   role={(access.data?.productRoles[app] || [])

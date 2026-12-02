@@ -19,6 +19,7 @@ import {
   legacyEmbed, lexicalScore, tokenize,
 } from '../rag';
 import { loadFile, readFileBytes } from './files';
+import { SHARED_KTTV_TENANT, type KnowledgeChunkRecord, type KnowledgeDocumentRecord } from './knowledge';
 import { accessibleDataset, authenticatedReadContext, writeContext } from './shared';
 import {
   createScoped, getScoped, listScoped, newId, nowIso, objectValue, optionalString,
@@ -358,8 +359,34 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
 
   app.get('/v1/capabilities/rag/documents', handler(async (req, res) => {
     const { principal, client } = await authenticatedReadContext(req, config);
-    const { items } = await listScoped<RagDocumentRecord>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 });
-    res.json({ items: items.map(({ text, ...rest }) => ({ ...rest, chars: text.length })), total: items.length });
+    const [own, sharedKttv] = await Promise.all([
+      listScoped<RagDocumentRecord>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 }),
+      queryDocuments<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, {
+        where: { tenant: SHARED_KTTV_TENANT },
+        orderBy: { field: 'updatedAt', direction: 'desc' },
+        limit: 200,
+      }).catch(() => ({ items: [] as Array<{ data: KnowledgeDocumentRecord }> })),
+    ]);
+    const merged = [
+      ...own.items.map(({ text, ...rest }) => ({ ...rest, chars: text.length })),
+      ...sharedKttv.items.map(({ data }) => ({
+        id: data.id,
+        tenant: data.tenant,
+        createdBy: data.createdBy,
+        createdAt: data.publishedAt || data.createdAt,
+        updatedAt: data.updatedAt,
+        title: data.title,
+        sourceType: data.source || 'kttv',
+        sourceId: data.id,
+        url: data.url,
+        acl: ['*'],
+        chars: (data.body || '').length,
+        shared: true,
+      })),
+    ];
+    const deduped = [...new Map(merged.map((item) => [item.id, item])).values()]
+      .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+    res.json({ items: deduped, total: deduped.length });
   }));
 
   app.post('/v1/capabilities/rag/query', handler(async (req, res) => {
@@ -377,10 +404,15 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     const legacyQuery = legacyEmbed(question);
     const neural = provider.kind === 'tier1' ? await embedTexts(config, provider, [question]) : null;
     const neuralQuery = neural && neural.model === provider.model ? neural.vectors[0] : null;
-    const chunks = await queryDocuments<RagChunkRecord>(client, COLLECTIONS.ragChunks, {
-      where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 5000,
-    });
-    const scored = chunks.items.map((item) => item.data)
+    const [chunks, kttvChunks] = await Promise.all([
+      queryDocuments<RagChunkRecord>(client, COLLECTIONS.ragChunks, {
+        where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 5000,
+      }),
+      queryDocuments<KnowledgeChunkRecord>(client, COLLECTIONS.knowledgeChunks, {
+        where: { tenant: SHARED_KTTV_TENANT }, limit: 1000,
+      }).catch(() => ({ items: [] as Array<{ data: KnowledgeChunkRecord }> })),
+    ]);
+    const ragHits = chunks.items.map((item) => item.data)
       .filter((chunk) => isAdmin(principal) || chunk.tenant === principal.tenantKey)
       .filter((chunk) => allowedByAcl(chunk, principal))
       .map((chunk) => {
@@ -389,7 +421,30 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         const semantic = neuralQuery && model === provider.model;
         const vector = Math.max(0, cosine(semantic ? neuralQuery : legacyQuery, chunk.embedding || []));
         return { chunk, lexical, vector, semantic, score: lexical * 1.2 + vector * 3 };
-      })
+      });
+    const kttvHits = kttvChunks.items.map((item) => item.data)
+      .map((kc) => {
+        const searchable = `${kc.title} kttv nchmf vndms hazard warning ${kc.text}`;
+        const lexical = lexicalScore(tokens, searchable);
+        const vector = Math.max(0, cosine(legacyQuery, legacyEmbed(`${kc.title} ${kc.text}`)));
+        const chunk: RagChunkRecord = {
+          id: kc.id,
+          tenant: kc.tenant,
+          createdBy: kc.createdBy,
+          createdAt: kc.createdAt,
+          updatedAt: kc.updatedAt,
+          documentId: kc.documentId,
+          title: kc.title,
+          sourceType: 'kttv',
+          sourceId: kc.documentId,
+          acl: ['*'],
+          text: kc.text,
+          embedding: [],
+          index: kc.index,
+        };
+        return { chunk, lexical, vector, semantic: false, score: lexical * 1.2 + vector * 3 };
+      });
+    const scored = [...ragHits, ...kttvHits]
       // Keyword overlap always counts; a pure-meaning match needs a real model.
       .filter((hit) => hit.lexical > 0 || (hit.semantic && hit.vector >= SEMANTIC_MIN_SCORE))
       .sort((a, b2) => b2.score - a.score)

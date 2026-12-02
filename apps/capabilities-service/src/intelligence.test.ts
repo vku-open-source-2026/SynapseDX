@@ -156,3 +156,76 @@ test('RAG answers cite accessible sources and refuse prompt injection (#45)', as
     await harness.close();
   }
 });
+
+test('shared KTTV knowledge documents and chunks are visible and queryable via RAG (#kttv-rag)', async () => {
+  const harness = await startHarness();
+  try {
+    const kttvDoc = {
+      id: 'k-nchmf-hue-flood',
+      tenant: 'service:kttv',
+      createdBy: 'service:kttv-crawler',
+      createdAt: '2026-12-02T10:00:00.000Z',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+      title: 'BẢN TIN DỰ BÁO THỦY VĂN HẠN NGẮN',
+      body: 'Mực nước sông Hương tại Kim Long đang lên chậm dưới mức báo động 2.',
+      source: 'nchmf',
+      url: 'https://www.nchmf.gov.vn/kttv/tin-1.html',
+      publishedAt: '2026-12-02T10:00:00.000Z',
+      kind: 'html',
+      tags: ['kttv', 'nchmf'],
+      hash: 'abc123',
+    };
+    const kttvChunk = {
+      id: 'k-nchmf-hue-flood-c0',
+      tenant: 'service:kttv',
+      createdBy: 'service:kttv-crawler',
+      createdAt: '2026-12-02T10:00:00.000Z',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+      documentId: 'k-nchmf-hue-flood',
+      title: kttvDoc.title,
+      text: kttvDoc.body,
+      index: 0,
+    };
+    for (const col of [COLLECTIONS.knowledgeDocuments, COLLECTIONS.knowledgeChunks]) {
+      if (!harness.fake.collections.has(col)) harness.fake.collections.set(col, new Map());
+    }
+    harness.fake.collections.get(COLLECTIONS.knowledgeDocuments)!.set(kttvDoc.id, {
+      id: kttvDoc.id,
+      version: 1,
+      createdAt: kttvDoc.createdAt,
+      updatedAt: kttvDoc.updatedAt,
+      data: kttvDoc,
+    });
+    harness.fake.collections.get(COLLECTIONS.knowledgeChunks)!.set(kttvChunk.id, {
+      id: kttvChunk.id,
+      version: 1,
+      createdAt: kttvChunk.createdAt,
+      updatedAt: kttvChunk.updatedAt,
+      data: kttvChunk,
+    });
+
+    const docsRes = await api(harness, '/v1/capabilities/rag/documents', {
+      token: 'user-token',
+    });
+    assert.equal(docsRes.status, 200, JSON.stringify(docsRes.body));
+    assert.ok(docsRes.body.items.some((item: any) => item.id === 'k-nchmf-hue-flood' && item.shared === true));
+
+    const kbDocsRes = await api(harness, '/v1/capabilities/knowledge/documents', {
+      token: 'user-token',
+    });
+    assert.equal(kbDocsRes.status, 200, JSON.stringify(kbDocsRes.body));
+    assert.ok(kbDocsRes.body.items.some((item: any) => item.id === 'k-nchmf-hue-flood'));
+
+    const ragRes = await api(harness, '/v1/capabilities/rag/query', {
+      method: 'POST',
+      token: 'user-token',
+      body: { question: 'Mực nước sông Hương tại Kim Long hiện nay ra sao?' },
+    });
+    assert.equal(ragRes.status, 200, JSON.stringify(ragRes.body));
+    assert.equal(ragRes.body.noAnswer, false);
+    assert.equal(ragRes.body.citations[0].sourceId, 'k-nchmf-hue-flood');
+    assert.match(ragRes.body.answer, /Kim Long/);
+  } finally {
+    await harness.close();
+  }
+});

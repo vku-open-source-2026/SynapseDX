@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDeclaredAssistantValues,
+  buildLivePageContextAnswer,
   parseAssistantReceipt,
 } from "../src/components/workspaces/AiAssistantDock";
 import { buildQueryParamsForAction } from "../src/lib/studioActionRuntime";
@@ -159,5 +160,84 @@ describe("AiAssistantDock & Studio action payload filtering", () => {
       limit: 10,
       search: "bao",
     });
+  });
+
+  it("summarizes loaded page widgets and next actions without calling RAG, and returns null for domain questions", () => {
+    const pageWidgets: RuntimeWidget[] = [
+      {
+        id: "eop-create",
+        type: "form",
+        title: "Create an EOP plan",
+        width: "full",
+        action: "create",
+        resource: "eops",
+        canSubmit: true,
+      },
+      {
+        id: "assistant-query",
+        type: "form",
+        title: "Ask",
+        width: "full",
+        action: "execute",
+        resource: "commonAssistant",
+        canSubmit: true,
+      },
+    ];
+    const summary = buildLivePageContextAnswer("Summarize this page", {
+      lang: "en",
+      pageSlug: "sos-eop-console",
+      pageTitle: "Emergency EOP console",
+      role: "Admin",
+      activeSosEvent: { id: "ev-1", label: "Storm Response Hue" },
+      widgets: pageWidgets,
+      widgetSnapshots: [
+        {
+          widgetId: "eops-table",
+          title: "EOP plans",
+          type: "table",
+          resource: "eops",
+          total: 2,
+          rows: [
+            { id: "eop-1", title: "Kịch bản ứng trực số 1", status: "draft" },
+            { id: "eop-2", title: "Kịch bản sơ tán bờ sông", status: "approved" },
+          ],
+        },
+      ],
+    });
+    expect(summary).not.toBeNull();
+    expect(summary!.text).toContain("Emergency EOP console (sos-eop-console)");
+    expect(summary!.text).toContain("Storm Response Hue");
+    expect(summary!.text).toContain("EOP plans (table): 2 total");
+    expect(summary!.text).toContain("draft: 1, approved: 1");
+    expect(summary!.text).toContain("Create an EOP plan");
+    expect(summary!.citations?.[0]?.id).toBe("eop-1");
+
+    const next = buildLivePageContextAnswer("What should I do next?", {
+      lang: "en",
+      pageSlug: "sos-eop-console",
+      role: "Admin",
+      widgets: pageWidgets,
+      widgetSnapshots: [
+        {
+          widgetId: "eops-table",
+          title: "EOP plans",
+          type: "table",
+          resource: "eops",
+          total: 2,
+          rows: [{ id: "eop-1", title: "Kịch bản ứng trực", status: "draft" }],
+        },
+      ],
+    });
+    expect(next?.text).toContain("1/1 loaded record(s) require attention");
+    expect(next?.text).toContain("Create an EOP plan");
+
+    expect(
+      buildLivePageContextAnswer("Latest KTTV hazard warnings?", {
+        lang: "en",
+        pageSlug: "sos-eop-console",
+        widgets: pageWidgets,
+        widgetSnapshots: [],
+      }),
+    ).toBeNull();
   });
 });

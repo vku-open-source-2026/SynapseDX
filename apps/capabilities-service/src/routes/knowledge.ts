@@ -17,6 +17,9 @@ import { authenticatedReadContext, writeContext } from './shared';
 import { createScoped, listScoped } from './module-helpers';
 import { detectProvinces } from '../crawlers/kttv';
 
+export const SHARED_KTTV_TENANT =
+  String(process.env.KTTV_TENANT || 'service:kttv').trim() || 'service:kttv';
+
 const CHUNK_SIZE = 1800;
 
 const CHUNK_OVERLAP = 200;
@@ -303,12 +306,26 @@ export async function answerKnowledgeQuestion(
     hits = Array.isArray(search?.items) ? search.items : [];
   } catch {
     // Fall back to a Base text query when the search index is unavailable.
-    const result = await client.base.queryDocuments(COLLECTIONS.knowledgeChunks, {
-      where: { tenant: principal.tenantKey },
-      limit,
-      orderBy: { field: 'updatedAt', direction: 'desc' },
-    } as any).catch(() => ({ items: [] as any[] }));
-    hits = result.items.map((item: any) => ({ id: item.data.id, documentId: item.data.id, title: item.data.title, snippet: item.data.text }));
+    const [ownResult, kttvResult] = await Promise.all([
+      client.base.queryDocuments(COLLECTIONS.knowledgeChunks, {
+        where: isAdmin(principal) ? {} : { tenant: principal.tenantKey },
+        limit,
+        orderBy: { field: 'updatedAt', direction: 'desc' },
+      } as any).catch(() => ({ items: [] as any[] })),
+      isAdmin(principal) || principal.tenantKey === SHARED_KTTV_TENANT
+        ? Promise.resolve({ items: [] as any[] })
+        : client.base.queryDocuments(COLLECTIONS.knowledgeChunks, {
+            where: { tenant: SHARED_KTTV_TENANT },
+            limit,
+            orderBy: { field: 'updatedAt', direction: 'desc' },
+          } as any).catch(() => ({ items: [] as any[] })),
+    ]);
+    hits = [...ownResult.items, ...kttvResult.items].map((item: any) => ({
+      id: item.data.id,
+      documentId: item.data.id,
+      title: item.data.title,
+      snippet: item.data.text,
+    }));
   }
 
   const chunkDocs: KnowledgeChunkRecord[] = [];
@@ -318,8 +335,15 @@ export async function answerKnowledgeQuestion(
     const doc = await getDocumentOrNull<KnowledgeChunkRecord>(client, COLLECTIONS.knowledgeChunks, chunkId);
     // The search index is collection-wide; enforce the caller's tenant here
     // so a private knowledge document can never leak into another tenant's RAG
-    // answer (service/admin credentials still see the shared KTTV corpus).
-    if (!doc || (!isAdmin(principal) && doc.data.tenant !== principal.tenantKey)) continue;
+    // answer while shared public KTTV bulletins remain accessible.
+    if (
+      !doc ||
+      (!isAdmin(principal) &&
+        doc.data.tenant !== principal.tenantKey &&
+        doc.data.tenant !== SHARED_KTTV_TENANT)
+    ) {
+      continue;
+    }
     // Cap chunks per source so a long PDF cannot crowd out every other warning.
     const seen = perDocument.get(doc.data.documentId) || 0;
     if (seen >= 2) continue;
@@ -481,11 +505,39 @@ export function registerKnowledgeRoutes(app: Express, config: ServiceConfig): vo
   app.get('/v1/capabilities/knowledge/documents', handler(async (req, res) => {
     const { principal, client } = await authenticatedReadContext(req, config);
     const limit = Number((req.query as any).limit || 100);
-    const { items, total } = await listScoped<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, principal, {
-      limit: Number.isFinite(limit) ? limit : 100,
-      orderBy: { field: 'updatedAt', direction: 'desc' },
+    const bounded = Number.isFinite(limit) ? limit : 100;
+    const [own, shared] = await Promise.all([
+      listScoped<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, principal, {
+        limit: bounded,
+        orderBy: { field: 'updatedAt', direction: 'desc' },
+      }),
+      isAdmin(principal) || principal.tenantKey === SHARED_KTTV_TENANT
+        ? Promise.resolve({ items: [] as KnowledgeDocumentRecord[], total: 0 })
+        : queryDocuments<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, {
+            where: { tenant: SHARED_KTTV_TENANT },
+            limit: bounded,
+            orderBy: { field: 'updatedAt', direction: 'desc' },
+          }).then((r) => ({ items: r.items.map((entry) => entry.data), total: r.total }))
+            .catch(() => ({ items: [] as KnowledgeDocumentRecord[], total: 0 })),
+    ]);
+    const byId = new Map<string, KnowledgeDocumentRecord>();
+    for (const item of [...own.items, ...shared.items]) {
+      if (!byId.has(item.id)) byId.set(item.id, item);
+    }
+    const items = [...byId.values()]
+      .sort((a, b) => String(b.updatedAt || b.publishedAt || '').localeCompare(String(a.updatedAt || a.publishedAt || '')))
+      .slice(0, bounded);
+    res.json({
+      items: items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        source: item.source,
+        url: item.url,
+        kind: item.kind,
+        publishedAt: item.publishedAt,
+      })),
+      total: byId.size,
     });
-    res.json({ items: items.map((item) => ({ id: item.id, title: item.title, source: item.source, url: item.url, kind: item.kind, publishedAt: item.publishedAt })), total });
   }));
 
   app.post('/v1/capabilities/knowledge/query', handler(async (req, res) => {
@@ -499,12 +551,22 @@ export function registerKnowledgeRoutes(app: Express, config: ServiceConfig): vo
 
   app.get('/v1/capabilities/knowledge/status', handler(async (req, res) => {
     const { principal, client } = await authenticatedReadContext(req, config);
-    const docs = await listScoped<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, principal, { limit: 1000 }).catch(() => ({ items: [], total: 0 }));
-    const chunks = await listScoped<KnowledgeChunkRecord>(client, COLLECTIONS.knowledgeChunks, principal, { limit: 1000 }).catch(() => ({ items: [], total: 0 }));
+    const [docs, sharedDocs, chunks, sharedChunks] = await Promise.all([
+      listScoped<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, principal, { limit: 1000 }).catch(() => ({ items: [] as KnowledgeDocumentRecord[], total: 0 })),
+      isAdmin(principal) || principal.tenantKey === SHARED_KTTV_TENANT
+        ? Promise.resolve(0)
+        : queryDocuments<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, { where: { tenant: SHARED_KTTV_TENANT }, limit: 1000 })
+            .then((r) => r.total).catch(() => 0),
+      listScoped<KnowledgeChunkRecord>(client, COLLECTIONS.knowledgeChunks, principal, { limit: 1000 }).catch(() => ({ items: [] as KnowledgeChunkRecord[], total: 0 })),
+      isAdmin(principal) || principal.tenantKey === SHARED_KTTV_TENANT
+        ? Promise.resolve(0)
+        : queryDocuments<KnowledgeChunkRecord>(client, COLLECTIONS.knowledgeChunks, { where: { tenant: SHARED_KTTV_TENANT }, limit: 1000 })
+            .then((r) => r.total).catch(() => 0),
+    ]);
     const graph: any = await client.base.graphStats(COLLECTIONS.knowledgeDocuments).catch(() => ({ nodes: 0, edges: 0 }));
     res.json({
-      documents: docs.total,
-      chunks: chunks.total,
+      documents: docs.total + sharedDocs,
+      chunks: chunks.total + sharedChunks,
       graphNodes: graph.nodes || 0,
       graphEdges: graph.edges || 0,
       backend: 'synapsebase-vector+graph',
