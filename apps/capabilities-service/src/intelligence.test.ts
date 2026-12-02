@@ -229,3 +229,37 @@ test('shared KTTV knowledge documents and chunks are visible and queryable via R
     await harness.close();
   }
 });
+
+test('rag/query supports allowChat conversational LLM fallback with pageContext when 0 chunks match', async () => {
+  const harness = await startHarness({
+    FAKE_TIER1_CHAT_REPLY: 'Xin chào! Tôi có thể hỗ trợ kiểm tra sự cố trên City operations command center.',
+  });
+  try {
+    const strictRes = await api(harness, '/v1/capabilities/rag/query', {
+      method: 'POST',
+      token: 'user-token',
+      body: { question: 'hello' },
+    });
+    assert.equal(strictRes.status, 200);
+    assert.equal(strictRes.body.noAnswer, true);
+    assert.equal(strictRes.body.generator, 'extractive');
+
+    const chatRes = await api(harness, '/v1/capabilities/rag/query', {
+      method: 'POST',
+      token: 'user-token',
+      body: {
+        question: 'hello',
+        allowChat: true,
+        pageContext: 'Page summary for City operations command center (city-operations-overview)',
+      },
+    });
+    assert.equal(chatRes.status, 200, JSON.stringify(chatRes.body));
+    assert.equal(chatRes.body.noAnswer, false);
+    assert.equal(chatRes.body.generator, 'llm');
+    assert.match(chatRes.body.answer, /City operations command center/);
+    const lastChat: any = harness.fake.chatRequests[harness.fake.chatRequests.length - 1];
+    assert.ok(lastChat?.messages?.some((m: any) => /city-operations-overview/.test(String(m?.content || ''))));
+  } finally {
+    await harness.close();
+  }
+});

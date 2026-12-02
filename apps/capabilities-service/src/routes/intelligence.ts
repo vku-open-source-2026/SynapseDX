@@ -15,8 +15,8 @@ import {
 } from '../platform';
 import { loadDataset } from '../publication';
 import {
-  LEGACY_EMBEDDING_MODEL, SEMANTIC_MIN_SCORE, cosine, embedTexts, embeddingProvider, generateAnswer,
-  legacyEmbed, lexicalScore, tokenize,
+  LEGACY_EMBEDDING_MODEL, SEMANTIC_MIN_SCORE, cosine, embedTexts, embeddingProvider,
+  generateAnswer, generateConversationalAnswer, legacyEmbed, lexicalScore, tokenize,
 } from '../rag';
 import { loadFile, readFileBytes } from './files';
 import { SHARED_KTTV_TENANT, type KnowledgeChunkRecord, type KnowledgeDocumentRecord } from './knowledge';
@@ -449,27 +449,34 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       .filter((hit) => hit.lexical > 0 || (hit.semantic && hit.vector >= SEMANTIC_MIN_SCORE))
       .sort((a, b2) => b2.score - a.score)
       .slice(0, topK);
+    const allowChat = b.allowChat === true;
+    const pageContext = typeof b.pageContext === 'string' ? b.pageContext.trim().slice(0, 2000) : '';
     const citations = scored.map((hit) => `${hit.chunk.sourceType}:${hit.chunk.sourceId}#${hit.chunk.index}`);
     const noAnswer = scored.length === 0;
     const extractive = noAnswer ? 'I could not find an answer in the sources you can access.' : scored.map((hit, index) => {
       const sentence = hit.chunk.text.split(/(?<=[.!?])\s+/).find((line) => lexicalScore(tokens, line) > 0) || hit.chunk.text.slice(0, 240);
       return `${sentence.trim()} [${index + 1}]`;
     }).join(' ');
-    const generated = !noAnswer && b.generate !== false
-      ? await generateAnswer(config, question, scored.map((hit) => ({ title: hit.chunk.title, text: hit.chunk.text })))
+    const generated = b.generate !== false
+      ? (!noAnswer
+          ? await generateAnswer(config, question, scored.map((hit) => ({ title: hit.chunk.title, text: hit.chunk.text })))
+          : allowChat
+            ? await generateConversationalAnswer(config, question, pageContext)
+            : null)
       : null;
+    const effectiveNoAnswer = generated ? false : noAnswer;
     const answer = generated?.answer || extractive;
     const generator: 'llm' | 'extractive' = generated ? 'llm' : 'extractive';
     const retrieval = neuralQuery ? provider.model : LEGACY_EMBEDDING_MODEL;
     const usedTokens = generated?.tokens || question.length + answer.length;
     const query = await createScoped(client, COLLECTIONS.ragQueries, principal, {
-      question, citations, noAnswer, tokens: usedTokens, generator, retrieval,
+      question, citations, noAnswer: effectiveNoAnswer, tokens: usedTokens, generator, retrieval,
       costUsd: Number(((question.length + answer.length) * 0.0000002).toFixed(8)),
     } as any) as unknown as RagQueryRecord;
     res.json({
       answer, citations: citations.map((citation, index) => ({ citation, index: index + 1, title: scored[index].chunk.title, sourceId: scored[index].chunk.sourceId })),
-      confidence: noAnswer ? 0 : Number(Math.min(0.99, scored[0].score / 10).toFixed(3)),
-      noAnswer, queryId: query.id,
+      confidence: effectiveNoAnswer ? 0 : Number(Math.min(0.99, (scored[0]?.score ?? 5) / 10).toFixed(3)),
+      noAnswer: effectiveNoAnswer, queryId: query.id,
       generator, retrieval, ...(generated ? { model: generated.model } : {}),
     });
   }));

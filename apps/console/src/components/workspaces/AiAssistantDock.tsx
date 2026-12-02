@@ -805,7 +805,7 @@ export function AiAssistantDock({
           /* ignore */
         }
       }
-      const contextAnswer = buildLivePageContextAnswer(input.question, {
+      const pageCtx = {
         lang,
         pageSlug: input.page,
         pageTitle,
@@ -816,7 +816,8 @@ export function AiAssistantDock({
         activeSosEvent,
         widgets,
         widgetSnapshots: snapshots,
-      });
+      };
+      const contextAnswer = buildLivePageContextAnswer(input.question, pageCtx);
       if (contextAnswer) return contextAnswer;
 
       const form = findAssistantForm(widgets);
@@ -843,13 +844,16 @@ export function AiAssistantDock({
         }
         return parseAssistantReceipt(receipt);
       }
-      // Fallback: direct RAG query so the agent button works on every page
-      // even before the page declares its own assistant form. Uses the same
-      // member credential as the page, no mocks.
+      // Fallback: direct RAG + grounded LLM chat so the agent button answers naturally
+      // with live page context even when no static document chunk matches.
       try {
+        const pageContext =
+          buildLivePageContextAnswer("Summarize this page", pageCtx)?.text?.slice(0, 1500) ?? "";
         const res = await api.post<unknown>("/v1/capabilities/rag/query", {
           question: input.question,
           topK: 4,
+          allowChat: true,
+          ...(pageContext ? { pageContext } : {}),
         });
         const node = (typeof res === "object" && res !== null ? res as Record<string, unknown> : null);
         const answer = String(node?.["answer"] ?? "");

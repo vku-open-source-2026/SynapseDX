@@ -139,3 +139,32 @@ export async function generateAnswer(config: ServiceConfig, question: string, so
     return null;
   }
 }
+
+const CHAT_SYSTEM_PROMPT = [
+  'You are the SynapseDX workspace AI assistant.',
+  'Reply naturally and concisely (at most five sentences) in the same language as the user (Vietnamese or English).',
+  'Use the supplied live Page context when relevant.',
+  'Never fabricate metrics, record IDs, statuses, or policy facts not present in the Page context.',
+].join(' ');
+
+/** Conversational Tier-1 LLM response grounded in live workspace page context when no RAG chunks matched. */
+export async function generateConversationalAnswer(
+  config: ServiceConfig,
+  question: string,
+  pageContext?: string,
+): Promise<GeneratedAnswer | null> {
+  if (!config.ragGenerate) return null;
+  const ctx = String(pageContext || '').trim().slice(0, 2000);
+  const userContent = ctx ? `Page context:\n${ctx}\n\nUser message: ${question}` : question;
+  try {
+    const response: any = await serviceClient(config, config.ragLlmTimeoutMs).inference.chat([
+      { role: 'system', content: CHAT_SYSTEM_PROMPT },
+      { role: 'user', content: userContent },
+    ], { temperature: 0.3, max_tokens: 1200 });
+    const answer = String(response?.choices?.[0]?.message?.content || '').trim();
+    if (!answer) return null;
+    return { answer: answer.slice(0, 4000), model: String(response?.model || 'tier1/llm'), tokens: Number(response?.usage?.total_tokens) || 0 };
+  } catch {
+    return null;
+  }
+}
