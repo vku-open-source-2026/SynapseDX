@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-/** Data quality lane: contract versions and the latest quality run for the first dataset. */
+/** Data quality lane: dataset selector, contracts, rules editor and live quality gate runs. */
+import { useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
-import { Card, EmptyState, Pill } from '../../../components/ui';
-import { previewJson } from '../../../lib/format';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Play, Plus, ShieldCheck, Loader2, Trash2 } from 'lucide-react';
+import {
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Pill,
+  TableShell,
+  Thead,
+  Th,
+  Td,
+  Tr,
+  inputClassName,
+  selectClassName,
+} from '../../../components/ui';
+import { previewJson, relativeTime } from '../../../lib/format';
 import { api } from '../../../lib/api';
+import { useToastStore } from '../../../stores/toastStore';
 import type { DatasetDto } from '../../../types';
 
 interface Contract {
@@ -14,20 +30,57 @@ interface Contract {
   license?: string;
   schema?: Record<string, unknown>;
 }
+interface QualityRule {
+  name?: string;
+  type: 'required' | 'unique' | 'range' | 'regex' | 'freshness';
+  field: string;
+  min?: number;
+  max?: number;
+  pattern?: string;
+}
+interface QualityRuleResult {
+  name?: string;
+  type?: string;
+  field?: string;
+  passed?: number;
+  failed?: number;
+  ruleError?: string;
+}
 interface QualityRun {
+  id?: string;
   status?: string;
   failed?: number;
   checked?: number;
+  createdAt?: string;
+  results?: QualityRuleResult[];
+}
+interface QualityPayload {
+  rules: { rules?: QualityRule[]; blockPublication?: boolean } | null;
+  latest: QualityRun | null;
+  runs?: QualityRun[];
 }
 
 export function QualityModule() {
+  const queryClient = useQueryClient();
+  const push = useToastStore((state) => state.push);
+  const [selectedSlug, setSelectedSlug] = useState('');
+  const [runBusy, setRunBusy] = useState(false);
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [newRuleType, setNewRuleType] = useState<QualityRule['type']>('required');
+  const [newRuleField, setNewRuleField] = useState('');
+  const [newRulePattern, setNewRulePattern] = useState('');
+
   const datasets = useQuery({
-    queryKey: ['datasets', 'first'],
-    queryFn: () => api.get<DatasetDto[]>('/v1/capabilities/datasets?limit=1'),
+    queryKey: ['datasets', 'quality-all'],
+    queryFn: () => api.get<DatasetDto[]>('/v1/capabilities/datasets?limit=200'),
     retry: false,
   });
-  const dataset = datasets.data?.[0];
-  const slug = dataset ? encodeURIComponent(dataset.slug || dataset.id) : '';
+
+  const datasetList = datasets.data ?? [];
+  const activeDataset =
+    datasetList.find((d) => (d.slug || d.id) === selectedSlug) ?? datasetList[0];
+  const rawSlug = activeDataset ? activeDataset.slug || activeDataset.id : '';
+  const slug = rawSlug ? encodeURIComponent(rawSlug) : '';
 
   const contract = useQuery({
     queryKey: ['contract', slug],
@@ -38,93 +91,321 @@ export function QualityModule() {
   const quality = useQuery({
     queryKey: ['quality', slug],
     enabled: Boolean(slug),
-    queryFn: () => api.get<{ latest: QualityRun | null }>(`/v1/capabilities/datasets/${slug}/quality`),
+    queryFn: () => api.get<QualityPayload>(`/v1/capabilities/datasets/${slug}/quality`),
     retry: false,
   });
 
   const value = contract.data?.contract;
+  const rulesDoc = quality.data?.rules;
+  const currentRules = rulesDoc?.rules ?? [];
   const latest = quality.data?.latest;
-  const fieldCount = value?.schema ? Object.keys((value.schema as { properties?: object }).properties ?? value.schema).length : 0;
+  const recentRuns = (quality.data?.runs ?? []).slice(0, 5);
+  const fieldCount = value?.schema
+    ? Object.keys((value.schema as { properties?: object }).properties ?? value.schema).length
+    : 0;
+
+  const runQualityNow = async () => {
+    if (!slug || runBusy) return;
+    setRunBusy(true);
+    try {
+      const res = await api.post<{ run: QualityRun }>(`/v1/capabilities/datasets/${slug}/quality/run`, {});
+      void queryClient.invalidateQueries({ queryKey: ['quality', slug] });
+      push(
+        `Đã kiểm tra ${res.run.checked ?? 0} bản ghi (${res.run.failed ?? 0} lỗi · trạng thái ${res.run.status ?? 'done'}).`,
+        (res.run.failed ?? 0) > 0 ? 'bad' : 'ok',
+      );
+    } catch (failure) {
+      push((failure as Error)?.message || 'Không thể chạy kiểm tra chất lượng.', 'bad');
+    } finally {
+      setRunBusy(false);
+    }
+  };
+
+  const saveRules = async (nextRules: QualityRule[], blockPublication: boolean) => {
+    if (!slug || ruleBusy) return;
+    setRuleBusy(true);
+    try {
+      await api.put(`/v1/capabilities/datasets/${slug}/quality/rules`, {
+        rules: nextRules,
+        blockPublication,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['quality', slug] });
+      push('Đã cập nhật bộ quy tắc kiểm soát chất lượng dữ liệu.');
+    } catch (failure) {
+      push((failure as Error)?.message || 'Không thể lưu quy tắc chất lượng.', 'bad');
+    } finally {
+      setRuleBusy(false);
+    }
+  };
+
+  const addRule = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const field = newRuleField.trim();
+    if (!field) return;
+    const rule: QualityRule = {
+      name: `${newRuleType}:${field}`,
+      type: newRuleType,
+      field,
+      ...(newRuleType === 'regex' && newRulePattern.trim() ? { pattern: newRulePattern.trim() } : {}),
+    };
+    await saveRules([...currentRules, rule], Boolean(rulesDoc?.blockPublication));
+    setNewRuleField('');
+    setNewRulePattern('');
+  };
 
   return (
     <section className="space-y-4">
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
-        <h2 className="text-lg font-semibold tracking-tight text-slate-900">Data contracts and quality</h2>
-        <p className="text-sm text-slate-500">
-          {dataset ? `Dataset: ${dataset.name || dataset.slug}. Contract versions and the latest quality run.` : 'Schema compatibility, quality rules and lineage.'}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
+          <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
+            Data contracts and quality
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-dx-muted">
+            Chọn bất kỳ dataset nào để kiểm tra hợp đồng schema, cấu hình rule và chạy quality gate trước khi công bố.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/admin/datasets"
+            className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+          >
+            Danh mục Datasets ↗
+          </Link>
+          <Link
+            to="/admin/moderation"
+            className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+          >
+            Kiểm duyệt công bố ↗
+          </Link>
+        </div>
       </div>
 
       {datasets.isLoading ? (
         <div className="h-32 animate-pulse rounded-2xl bg-slate-100" />
-      ) : !dataset ? (
+      ) : !activeDataset ? (
         <EmptyState
           title="No dataset yet"
           message="Create a dataset before contracts and quality rules can run."
-          action={<Link to="/admin/datasets" className="inline-flex items-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500">Open catalog</Link>}
+          action={
+            <Link
+              to="/admin/datasets"
+              className="inline-flex items-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              Open catalog
+            </Link>
+          }
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card className="p-5">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Contract</p>
-            {contract.isError ? (
-              <>
-                <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">Contract unavailable</h3>
-                <p role="alert" className="mt-1 text-sm text-red-700">
-                  The contract could not be loaded: {(contract.error as Error)?.message}{' '}
-                  <button type="button" className="font-semibold underline" onClick={() => void contract.refetch()}>Retry</button>
-                </p>
-              </>
-            ) : (
-              <>
-                <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">
-                  {value ? `v${value.version ?? 1} · ${value.compatibility || 'n/a'}` : 'No contract'}
-                </h3>
-                <p className="mt-1 text-sm text-slate-500">
-                  {value
-                    ? `${fieldCount} fields · license ${value.license || '—'}`
-                    : 'Publish a contract to pin schema, owner, SLA and retention.'}
-                </p>
-                {value ? (
-                  <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] text-slate-100">
-                    {previewJson(value.schema, 800)}
-                  </pre>
-                ) : null}
-              </>
-            )}
+        <>
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <label className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs font-semibold text-dx-fg">
+              <span>Dataset kiểm tra:</span>
+              <select
+                aria-label="Chọn dataset kiểm tra chất lượng"
+                className={`${selectClassName} min-w-60 max-w-md`}
+                value={rawSlug}
+                onChange={(e) => setSelectedSlug(e.target.value)}
+              >
+                {datasetList.map((ds) => {
+                  const key = ds.slug || ds.id;
+                  return (
+                    <option key={ds.id} value={key}>
+                      {ds.name || key} ({key})
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+            <Button variant="primary" disabled={runBusy} onClick={() => void runQualityNow()}>
+              {runBusy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+              Chạy kiểm tra chất lượng ngay
+            </Button>
           </Card>
-          <Card className="p-5">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Quality</p>
-            {quality.isError ? (
-              <>
-                <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">Quality run unavailable</h3>
-                <p role="alert" className="mt-1 text-sm text-red-700">
-                  The latest quality run could not be loaded: {(quality.error as Error)?.message}{' '}
-                  <button type="button" className="font-semibold underline" onClick={() => void quality.refetch()}>Retry</button>
-                </p>
-              </>
-            ) : (
-              <>
-                <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">
-                  {latest ? `${latest.status ?? 'unknown'} · ${latest.failed ?? 0} failed` : 'No run yet'}
-                </h3>
-                <p className="mt-1 text-sm text-slate-500">
-                  {latest
-                    ? `${latest.checked ?? 0} records checked`
-                    : 'Run quality rules before publishing when a gate is configured.'}
-                </p>
-                {latest ? (
-                  <div className="mt-3">
-                    <Pill tone={(latest.failed ?? 0) === 0 ? 'ok' : 'warn'}>
-                      {(latest.failed ?? 0) === 0 ? 'All records pass' : `${latest.failed} record(s) need attention`}
-                    </Pill>
-                  </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card className="p-5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Contract</p>
+              {contract.isError ? (
+                <>
+                  <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">Contract unavailable</h3>
+                  <p role="alert" className="mt-1 text-sm text-red-700">
+                    The contract could not be loaded: {(contract.error as Error)?.message}{' '}
+                    <button type="button" className="font-semibold underline" onClick={() => void contract.refetch()}>
+                      Retry
+                    </button>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
+                    {value ? `v${value.version ?? 1} · ${value.compatibility || 'n/a'}` : 'No contract'}
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {value
+                      ? `${fieldCount} fields · license ${value.license || '—'}`
+                      : 'Publish a contract to pin schema, owner, SLA and retention.'}
+                  </p>
+                  {value ? (
+                    <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] text-slate-100">
+                      {previewJson(value.schema, 800)}
+                    </pre>
+                  ) : null}
+                </>
+              )}
+            </Card>
+
+            <Card className="p-5 space-y-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Quality gate</p>
+                {quality.isError ? (
+                  <>
+                    <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">
+                      Quality run unavailable
+                    </h3>
+                    <p role="alert" className="mt-1 text-sm text-red-700">
+                      The latest quality run could not be loaded: {(quality.error as Error)?.message}{' '}
+                      <button type="button" className="font-semibold underline" onClick={() => void quality.refetch()}>
+                        Retry
+                      </button>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
+                      {latest ? `${latest.status ?? 'unknown'} · ${latest.failed ?? 0} failed` : 'Chưa có lần chạy nào'}
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {latest
+                        ? `Đã kiểm ${latest.checked ?? 0} bản ghi · ${relativeTime(latest.createdAt)}`
+                        : 'Bấm "Chạy kiểm tra chất lượng ngay" để đánh giá các bản ghi hiện có.'}
+                    </p>
+                    {latest ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Pill tone={(latest.failed ?? 0) === 0 ? 'ok' : 'warn'}>
+                          {(latest.failed ?? 0) === 0 ? 'All records pass' : `${latest.failed} record(s) need attention`}
+                        </Pill>
+                        <Pill tone={rulesDoc?.blockPublication ? 'warn' : 'neutral'}>
+                          {rulesDoc?.blockPublication ? 'Đang bật cổng chặn công bố' : 'Chế độ cảnh báo'}
+                        </Pill>
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </div>
+
+              {(latest?.results ?? []).length > 0 ? (
+                <TableShell>
+                  <Thead>
+                    <Th>Rule</Th>
+                    <Th>Field</Th>
+                    <Th>Passed</Th>
+                    <Th>Failed</Th>
+                  </Thead>
+                  <tbody>
+                    {(latest?.results ?? []).map((res, idx) => (
+                      <Tr key={idx}>
+                        <Td className="font-medium text-xs">{res.name || res.type}</Td>
+                        <Td className="font-mono text-xs">{res.field}</Td>
+                        <Td className="font-mono text-xs text-emerald-700">{res.passed ?? 0}</Td>
+                        <Td className="font-mono text-xs text-rose-700">{res.failed ?? 0}</Td>
+                      </Tr>
+                    ))}
+                  </tbody>
+                </TableShell>
+              ) : null}
+
+              {/* Rules config + Add rule */}
+              <div className="space-y-2 border-t border-dx-line pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
+                    <ShieldCheck size={14} className="text-indigo-600" />
+                    Quy tắc chất lượng ({currentRules.length})
+                  </p>
+                  <label className="flex items-center gap-1.5 text-xs text-dx-muted">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(rulesDoc?.blockPublication)}
+                      disabled={ruleBusy}
+                      onChange={(e) => void saveRules(currentRules, e.target.checked)}
+                    />
+                    Chặn Publish khi lỗi
+                  </label>
+                </div>
+
+                {currentRules.length > 0 ? (
+                  <ul className="space-y-1">
+                    {currentRules.map((rule, idx) => (
+                      <li
+                        key={`${rule.type}-${rule.field}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-dx-line bg-dx-subtle/40 px-2.5 py-1.5 text-xs"
+                      >
+                        <span>
+                          <span className="font-mono font-semibold text-indigo-700">{rule.type}</span> trên{' '}
+                          <code className="font-mono">{rule.field}</code>
+                          {rule.pattern ? ` (/${rule.pattern}/)` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={ruleBusy}
+                          onClick={() =>
+                            void saveRules(
+                              currentRules.filter((_, i) => i !== idx),
+                              Boolean(rulesDoc?.blockPublication),
+                            )
+                          }
+                          className="text-rose-600 hover:text-rose-800"
+                          title="Xóa quy tắc"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 ) : null}
-              </>
-            )}
-          </Card>
-        </div>
+
+                <form onSubmit={addRule} className="grid gap-2 sm:grid-cols-4">
+                  <select
+                    aria-label="Loại quy tắc"
+                    className={`${selectClassName} text-xs`}
+                    value={newRuleType}
+                    onChange={(e) => setNewRuleType(e.target.value as QualityRule['type'])}
+                  >
+                    <option value="required">required</option>
+                    <option value="unique">unique</option>
+                    <option value="regex">regex</option>
+                    <option value="range">range</option>
+                    <option value="freshness">freshness</option>
+                  </select>
+                  <Field label="">
+                    <input
+                      className={`${inputClassName} text-xs`}
+                      value={newRuleField}
+                      onChange={(e) => setNewRuleField(e.target.value)}
+                      placeholder="Tên trường (vd: status)"
+                    />
+                  </Field>
+                  <input
+                    className={`${inputClassName} text-xs`}
+                    value={newRulePattern}
+                    onChange={(e) => setNewRulePattern(e.target.value)}
+                    placeholder={newRuleType === 'regex' ? 'Regex pattern' : 'Tùy chọn'}
+                    disabled={newRuleType !== 'regex'}
+                  />
+                  <Button variant="ghost" type="submit" disabled={ruleBusy || !newRuleField.trim()}>
+                    <Plus size={13} /> Thêm rule
+                  </Button>
+                </form>
+
+                {recentRuns.length > 0 ? (
+                  <p className="text-[11px] text-dx-muted">
+                    Lịch sử: {recentRuns.map((r) => `${r.status} (${r.failed ?? 0} lỗi)`).join(' · ')}
+                  </p>
+                ) : null}
+              </div>
+            </Card>
+          </div>
+        </>
       )}
     </section>
   );

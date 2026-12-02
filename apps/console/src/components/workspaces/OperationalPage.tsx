@@ -35,6 +35,7 @@ import { Modal } from "../Modal";
 import { Button } from "../ui";
 import { RuntimeWidgetCard } from "./RuntimeWidgetCard";
 import { CommonDashboard } from "./CommonDashboard";
+import { OcrModule } from "../../pages/admin/modules/OcrModule";
 import {
   WorkspaceIcon,
   useWorkspaceIconPreference,
@@ -1068,6 +1069,35 @@ export function OperationalPage({
                   }
                 />
               )}
+            </div>
+          ) : plugin.slug.endsWith("-common-workspace") && active === "ocr" ? (
+            <div className="space-y-5">
+              <div className="grid grid-cols-12 gap-4">
+                {content
+                  .filter((widget) => !widget.section)
+                  .map((widget) => (
+                    <div key={widget.id} className="col-span-12">
+                      {render(widget)}
+                    </div>
+                  ))}
+              </div>
+              <OcrModule product={plugin.product} embedded />
+              {content.some((widget) => widget.section === "ocr") ? (
+                <details className="rounded-xl border border-dx-line bg-dx-surface px-4 py-3">
+                  <summary className="cursor-pointer text-xs font-semibold text-dx-muted hover:text-dx-fg">
+                    Xem bảng dữ liệu LCDP thô (ocr-list / knowledge-list)
+                  </summary>
+                  <div className="mt-4 grid grid-cols-12 gap-4">
+                    {content
+                      .filter((widget) => widget.section === "ocr")
+                      .map((widget) => (
+                        <div key={widget.id} className="col-span-12">
+                          {render(widget)}
+                        </div>
+                      ))}
+                  </div>
+                </details>
+              ) : null}
             </div>
           ) : (
           <div className="grid grid-cols-12 gap-4">

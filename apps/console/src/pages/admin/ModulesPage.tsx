@@ -1,39 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
-import { ArrowLeft, ArrowRight, ArrowUpRight, LayoutTemplate, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, LayoutTemplate, Search, X } from 'lucide-react';
 import { MODULE_CATALOG, CapabilityModule } from '../../components/workspaces/CapabilityModule';
 import { WorkspaceIcon } from '../../components/workspaces/WorkspaceIcon';
 import { Button, Card } from '../../components/ui';
 import { canOpenView, type ConsoleView } from '../../lib/rbac';
+import { setWorkspaceAppHeaderOverride } from '../../lib/httpClient';
 import { useAuthStore } from '../../stores/authStore';
 
 export const MODULE_TABS = MODULE_CATALOG;
 export type ModuleTabId = (typeof MODULE_CATALOG)[number]['id'];
 
-type LaneKey = 'H' | 'D' | 'P' | 'I';
+type LaneKey = 'H' | 'P' | 'D' | 'I';
+type TargetApp = 'city' | 'sos' | 'org';
+
+const LANE_ORDER: LaneKey[] = ['H', 'P', 'D', 'I'];
 
 const LANE_META: Record<LaneKey, { title: string; stage: string; summary: string }> = {
   H: {
-    title: 'Human & collaboration',
-    stage: 'Stage 1 · Actors & Collaboration',
-    summary: 'Identity roles, inbox notifications, PARA wiki, and Kanban task coordination.',
-  },
-  D: {
-    title: 'Data & insights',
-    stage: 'Stage 2 · Verified Data Truth',
-    summary: 'NGSI-LD datasets, PostGIS spatial records, OLAP warehouse, moderation, quality, and cold audit.',
+    title: 'Human · Con người số',
+    stage: 'Stage 1 · Human (Con người số)',
+    summary: 'Danh bạ nhân sự, hộp thư thông báo, Wiki PARA và quản lý công việc.',
   },
   P: {
-    title: 'Process & HITL',
-    stage: 'Stage 3 · Standardized Process & HITL',
-    summary: 'Dynamic forms, human-in-the-loop approvals, workflow orchestration, projects, and KPIs.',
+    title: 'Process · Quy trình số & HITL',
+    stage: 'Stage 2 · Process (Quy trình số & HITL)',
+    summary: 'Biểu mẫu động, phê duyệt HITL 4 mắt, quy trình nghiệp vụ, dự án và KPI.',
+  },
+  D: {
+    title: 'Data · Dữ liệu số & Lakehouse',
+    stage: 'Stage 3 · Data (Dữ liệu số & Lakehouse)',
+    summary: 'Dataset NGSI-LD, WebGIS, chất lượng dữ liệu, báo cáo OLAP và kiểm toán.',
   },
   I: {
-    title: 'Intelligence',
-    stage: 'Stage 4 · Bounded AI Autonomy',
-    summary: 'Grounded RAG assistant, governed AI agents, OCR extraction queue, and MCP AI Studio.',
+    title: 'Intelligence · Trí tuệ số & AI',
+    stage: 'Stage 4 · Intelligence (Trí tuệ số & AI)',
+    summary: 'OCR bóc tách & định tuyến nghiệp vụ, trợ lý RAG có trích dẫn, Agent quản trị và Studio LCDP.',
   },
 };
 
@@ -120,12 +124,23 @@ const CORE_LANE_LINKS: CoreLaneLink[] = [
 
 export function ModulesPage() {
   const context = useAuthStore((state) => state.context);
-  // Read ?module= on mount to preselect the H-D-P-I lane (complements the
+  // Read ?module= on mount to preselect the H-P-D-I lane (complements the
   // route-level hash-sync which writes hash from search; hash stays as-is).
   const routeSearch = useSearch({ from: '/admin/modules' }) as unknown as { module?: string };
   const [active, setActive] = useState(() => window.location.hash.slice(1) || routeSearch.module || '');
   const [search, setSearch] = useState('');
-  const [targetApp, setTargetApp] = useState('city');
+  const [laneFilter, setLaneFilter] = useState<LaneKey | null>(null);
+  const [targetApp, setTargetApp] = useState<TargetApp>('city');
+
+  // Apply X-Workspace-App synchronously before child QueryClient fires its initial queries.
+  useMemo(() => {
+    setWorkspaceAppHeaderOverride(targetApp === 'org' ? null : targetApp);
+  }, [targetApp]);
+
+  useEffect(() => {
+    return () => setWorkspaceAppHeaderOverride(null);
+  }, []);
+
   useEffect(() => {
     if (routeSearch.module && !window.location.hash.slice(1)) {
       setActive(routeSearch.module);
@@ -138,6 +153,8 @@ export function ModulesPage() {
   }, []);
   const entry = MODULE_CATALOG.find((item) => item.id === active);
   const needle = search.trim().toLowerCase();
+  const builderProduct = targetApp === 'org' ? 'city' : targetApp;
+  const visibleLanes = laneFilter ? [laneFilter] : LANE_ORDER;
 
   return (
     <div className="space-y-6">
@@ -147,14 +164,14 @@ export function ModulesPage() {
             Your organization · Capability catalog
           </p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-dx-fg">
-            H-D-P-I workspace
+            Không gian năng lực H-P-D-I
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-dx-muted">
-            Your existing tools, ready to open or compose into a new page.
+            Chuỗi tiến hóa chuyển đổi số 4 không gian Human → Process → Data → Intelligence, kết nối trực tiếp tới SynapseCity &amp; SynapseCity SOS.
           </p>
         </div>
         <a
-          href={`/workspace?product=${targetApp}&page=${targetApp}-common-workspace`}
+          href={`/workspace?product=${builderProduct}&page=${builderProduct}-common-workspace`}
           className="flex items-center gap-2 text-sm font-semibold text-indigo-600"
         >
           Common workspace <ArrowUpRight size={16} />
@@ -162,43 +179,60 @@ export function ModulesPage() {
       </div>
 
       <section
-        aria-label="H-D-P-I operational flow"
+        aria-label="H-P-D-I operational flow"
         className="grid gap-3 rounded-2xl border border-dx-line bg-dx-surface p-4 md:grid-cols-4"
       >
-        {(['H', 'D', 'P', 'I'] as LaneKey[]).map((lane, index) => (
-          <div
-            key={lane}
-            className="relative flex flex-col gap-1 rounded-xl border border-dx-line/80 bg-dx-subtle/50 p-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-indigo-100 text-xs font-bold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                {lane}
-              </span>
-              {index < 3 ? (
-                <ArrowRight size={14} className="hidden text-dx-muted md:block" aria-hidden="true" />
-              ) : null}
-            </div>
-            <p className="mt-1 text-xs font-semibold text-dx-fg">{LANE_META[lane].stage}</p>
-            <p className="text-[11px] leading-4 text-dx-muted">{LANE_META[lane].summary}</p>
-          </div>
-        ))}
+        {LANE_ORDER.map((lane, index) => {
+          const isSelected = laneFilter === lane;
+          return (
+            <button
+              key={lane}
+              type="button"
+              onClick={() => {
+                if (entry) window.location.hash = '';
+                setLaneFilter((prev) => (prev === lane ? null : lane));
+              }}
+              className={`relative flex flex-col gap-1 rounded-xl border p-3 text-left transition ${
+                isSelected
+                  ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500/40 dark:bg-indigo-950/40'
+                  : 'border-dx-line/80 bg-dx-subtle/50 hover:border-indigo-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-indigo-100 text-xs font-bold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                  {lane}
+                </span>
+                {index < 3 ? (
+                  <ArrowRight size={14} className="hidden text-dx-muted md:block" aria-hidden="true" />
+                ) : null}
+              </div>
+              <p className="mt-1 text-xs font-semibold text-dx-fg">{LANE_META[lane].stage}</p>
+              <p className="text-[11px] leading-4 text-dx-muted">{LANE_META[lane].summary}</p>
+            </button>
+          );
+        })}
       </section>
 
-      <label className="flex items-center gap-3 text-sm text-dx-muted">
-        Build for app
-        <select
-          aria-label="Target app"
-          className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2"
-          value={targetApp}
-          onChange={(event) => setTargetApp(event.target.value)}
-        >
-          <option value="city">SynapseCity</option>
-          <option value="sos">SynapseCity SOS</option>
-        </select>
+      <div className="flex flex-wrap items-center gap-3 text-sm text-dx-muted">
+        <label className="flex items-center gap-3">
+          Build for app
+          <select
+            aria-label="Target app"
+            className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-dx-fg"
+            value={targetApp}
+            onChange={(event) => setTargetApp(event.target.value as TargetApp)}
+          >
+            <option value="city">SynapseCity (Dữ liệu không gian chung City)</option>
+            <option value="sos">SynapseCity SOS (Dữ liệu không gian chung SOS)</option>
+            <option value="org">Toàn tổ chức (Admin cross-app)</option>
+          </select>
+        </label>
         <span className="text-xs">
-          Common workspace membership and data stay inside the selected app.
+          {targetApp === 'org'
+            ? 'Đang xem dữ liệu cấp tổ chức (bao gồm cả các luồng liên ứng dụng).'
+            : 'Dữ liệu Common workspace, Task, Dự án và OCR được cô lập theo ứng dụng đã chọn.'}
         </span>
-      </label>
+      </div>
       {entry ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -211,14 +245,14 @@ export function ModulesPage() {
               <ArrowLeft size={15} /> Catalog
             </Button>
             <a
-              href={`/admin/workspaces?product=${targetApp}#template=${entry.id}`}
+              href={`/admin/workspaces?product=${builderProduct}#template=${entry.id}`}
               className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
             >
               <LayoutTemplate size={15} /> Use in page builder
             </a>
           </div>
           <nav
-            aria-label="H-D-P-I capabilities"
+            aria-label="H-P-D-I capabilities"
             className="flex gap-1 overflow-x-auto rounded-xl border border-dx-line bg-dx-surface p-2"
           >
             {MODULE_CATALOG.map((item) => (
@@ -240,22 +274,29 @@ export function ModulesPage() {
             ))}
           </nav>
           <Card className="p-5">
-            <CapabilityModule module={entry.id} />
+            <CapabilityModule key={`${targetApp}:${entry.id}`} module={entry.id} product={builderProduct} />
           </Card>
         </>
       ) : (
         <>
-          <label className="flex max-w-lg items-center gap-3 rounded-xl border border-dx-line bg-dx-surface px-4 py-3 text-dx-muted">
-            <Search size={17} />
-            <input
-              aria-label="Find capability"
-              className="w-full bg-transparent text-sm outline-none"
-              placeholder="Find a capability…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          {(['H', 'D', 'P', 'I'] as LaneKey[]).map((lane) => {
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex max-w-lg flex-1 items-center gap-3 rounded-xl border border-dx-line bg-dx-surface px-4 py-3 text-dx-muted">
+              <Search size={17} />
+              <input
+                aria-label="Find capability"
+                className="w-full bg-transparent text-sm outline-none"
+                placeholder="Find a capability…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            {laneFilter ? (
+              <Button variant="ghost" onClick={() => setLaneFilter(null)}>
+                <X size={14} /> Bỏ lọc không gian {laneFilter}
+              </Button>
+            ) : null}
+          </div>
+          {visibleLanes.map((lane) => {
             const moduleCards = MODULE_CATALOG.filter(
               (item) =>
                 item.lane === lane &&
@@ -307,7 +348,7 @@ export function ModulesPage() {
                           Open capability
                         </a>
                         <a
-                          href={`/admin/workspaces?product=${targetApp}#template=${item.id}`}
+                          href={`/admin/workspaces?product=${builderProduct}#template=${item.id}`}
                           className="text-xs text-dx-muted hover:text-indigo-500"
                         >
                           Use in builder →

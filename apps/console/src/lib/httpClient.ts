@@ -91,9 +91,19 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   onUnauthorized = handler;
 }
 
+type WorkspaceAppScope = 'city' | 'sos' | null;
+let workspaceAppOverride: WorkspaceAppScope = null;
+
+/** Explicitly scope capability requests (e.g., from /admin/modules) without changing the URL. */
+export function setWorkspaceAppHeaderOverride(app: WorkspaceAppScope): void {
+  workspaceAppOverride = app;
+}
+
 // Refresh uses a separate client: a rejected refresh must never recurse.
 httpClient.interceptors.request.use((config) => {
-  if (typeof location !== 'undefined' && location.pathname === '/workspace') {
+  if (workspaceAppOverride) {
+    config.headers.set('X-Workspace-App', workspaceAppOverride);
+  } else if (typeof location !== 'undefined' && location.pathname === '/workspace') {
     const product = new URLSearchParams(location.search).get('product');
     if (product === 'city' || product === 'sos') config.headers.set('X-Workspace-App', product);
   }

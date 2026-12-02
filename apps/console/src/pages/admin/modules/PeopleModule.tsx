@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** People lane: directory linked to verified IAM subjects and KPI progress. */
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { CalendarDays, Search, Sparkles, Users } from 'lucide-react';
-import { Card, EmptyState, Pill, TableShell, Thead, Th, Td, Tr, CardHeader, Button, selectClassName } from '../../../components/ui';
+import { useMemo, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CalendarDays, CheckCircle2, Plus, Search, Sparkles, Users } from 'lucide-react';
+import { Card, EmptyState, Field, Pill, TableShell, Thead, Th, Td, Tr, CardHeader, Button, inputClassName, selectClassName } from '../../../components/ui';
+import { Modal } from '../../../components/Modal';
 import { ScheduleTimeline } from '../../../components/ScheduleTimeline';
 import { api } from '../../../lib/api';
+import { useToastStore } from '../../../stores/toastStore';
 import {
   assigneeLabel,
   buildOperatorOptions,
@@ -77,6 +79,8 @@ function taskContext(task: Task): string {
 }
 
 export function PeopleModule() {
+  const queryClient = useQueryClient();
+  const push = useToastStore((state) => state.push);
   const people = useQuery({
     queryKey: ['people'],
     queryFn: () => api.get<{ items?: DirectoryPerson[] }>('/v1/capabilities/people'),
@@ -88,6 +92,18 @@ export function PeopleModule() {
     retry: false,
   });
   const [query, setQuery] = useState('');
+  const [checkinKpi, setCheckinKpi] = useState<Kpi | null>(null);
+  const [checkinValue, setCheckinValue] = useState('');
+  const [checkinNote, setCheckinNote] = useState('');
+  const [checkinBusy, setCheckinBusy] = useState(false);
+
+  const [createKpiOpen, setCreateKpiOpen] = useState(false);
+  const [kpiName, setKpiName] = useState('');
+  const [kpiPeriod, setKpiPeriod] = useState('2026-Q4');
+  const [kpiStart, setKpiStart] = useState('0');
+  const [kpiTarget, setKpiTarget] = useState('100');
+  const [kpiUnit, setKpiUnit] = useState('%');
+  const [kpiCreateBusy, setKpiCreateBusy] = useState(false);
 
   const personRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -223,7 +239,15 @@ export function PeopleModule() {
         </Card>
 
         <Card className="overflow-hidden">
-          <CardHeader eyebrow="KPIS" title="Goal progress" />
+          <CardHeader
+            eyebrow="KPIS"
+            title="Goal progress"
+            actions={
+              <Button variant="ghost" onClick={() => setCreateKpiOpen(true)}>
+                <Plus size={13} /> Tạo KPI
+              </Button>
+            }
+          />
           {kpis.isLoading ? (
             <div className="grid gap-3 px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
           ) : kpiRows.length === 0 ? (
@@ -234,6 +258,7 @@ export function PeopleModule() {
                 <Th>KPI</Th>
                 <Th>Value</Th>
                 <Th>Progress</Th>
+                <Th />
               </Thead>
               <tbody>
                 {kpiRows.map((kpi, index) => {
@@ -243,7 +268,7 @@ export function PeopleModule() {
                     <Tr key={kpi.id ?? index}>
                       <Td>
                         <div className="min-w-0">
-                          <p className="truncate font-semibold text-slate-900">{kpi.name}</p>
+                          <p className="truncate font-semibold text-slate-900 dark:text-dx-fg">{kpi.name}</p>
                           <p className="text-xs text-slate-400">{kpi.period || ''}</p>
                         </div>
                       </Td>
@@ -255,6 +280,21 @@ export function PeopleModule() {
                           </div>
                           <Pill tone={tone}>{pct}%</Pill>
                         </div>
+                      </Td>
+                      <Td>
+                        {kpi.id ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCheckinKpi(kpi);
+                              setCheckinValue(kpi.latestValue != null ? String(kpi.latestValue) : '');
+                              setCheckinNote('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            <CheckCircle2 size={11} /> Check-in
+                          </button>
+                        ) : null}
                       </Td>
                     </Tr>
                   );
@@ -386,6 +426,120 @@ export function PeopleModule() {
           )}
         </div>
       </Card>
+
+      <Modal
+        open={Boolean(checkinKpi)}
+        onClose={() => setCheckinKpi(null)}
+        title={checkinKpi ? `Check-in KPI · ${checkinKpi.name}` : 'Check-in KPI'}
+        eyebrow="KPI CHECK-IN"
+      >
+        <form
+          onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            if (!checkinKpi?.id || checkinBusy) return;
+            setCheckinBusy(true);
+            try {
+              await api.post(`/v1/capabilities/kpis/${encodeURIComponent(checkinKpi.id)}/checkins`, {
+                value: Number(checkinValue),
+                note: checkinNote.trim() || undefined,
+              });
+              void queryClient.invalidateQueries({ queryKey: ['kpis'] });
+              push(`Đã ghi nhận check-in KPI "${checkinKpi.name}".`);
+              setCheckinKpi(null);
+            } catch (failure) {
+              push((failure as Error)?.message || 'Không thể lưu check-in KPI.', 'bad');
+            } finally {
+              setCheckinBusy(false);
+            }
+          }}
+          className="grid gap-3"
+        >
+          <Field label={`Giá trị mới (Mục tiêu: ${checkinKpi?.target ?? '—'})`} required>
+            <input
+              type="number"
+              step="any"
+              className={inputClassName}
+              value={checkinValue}
+              onChange={(e) => setCheckinValue(e.target.value)}
+              required
+              autoFocus
+            />
+          </Field>
+          <Field label="Ghi chú tiến độ">
+            <input
+              className={inputClassName}
+              value={checkinNote}
+              onChange={(e) => setCheckinNote(e.target.value)}
+              placeholder="vd: Đã hoàn tất 3/4 hạng mục"
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCheckinKpi(null)}>Hủy</Button>
+            <Button variant="primary" type="submit" disabled={checkinBusy || !checkinValue.trim()}>
+              {checkinBusy ? 'Đang lưu…' : 'Lưu Check-in'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={createKpiOpen} onClose={() => setCreateKpiOpen(false)} title="Tạo KPI mục tiêu mới" eyebrow="KPIS">
+        <form
+          onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            if (!kpiName.trim() || kpiCreateBusy) return;
+            setKpiCreateBusy(true);
+            try {
+              await api.post('/v1/capabilities/kpis', {
+                name: kpiName.trim(),
+                period: kpiPeriod.trim() || '2026-Q4',
+                start: Number(kpiStart),
+                target: Number(kpiTarget),
+                unit: kpiUnit.trim() || undefined,
+              });
+              void queryClient.invalidateQueries({ queryKey: ['kpis'] });
+              push(`Đã tạo KPI "${kpiName.trim()}".`);
+              setKpiName('');
+              setCreateKpiOpen(false);
+            } catch (failure) {
+              push((failure as Error)?.message || 'Không thể tạo KPI.', 'bad');
+            } finally {
+              setKpiCreateBusy(false);
+            }
+          }}
+          className="grid gap-3"
+        >
+          <Field label="Tên KPI" required>
+            <input
+              className={inputClassName}
+              value={kpiName}
+              onChange={(e) => setKpiName(e.target.value)}
+              placeholder="vd: Tỷ lệ xử lý sự cố hạ tầng đúng SLA"
+              required
+              autoFocus
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Kỳ đánh giá" required>
+              <input className={inputClassName} value={kpiPeriod} onChange={(e) => setKpiPeriod(e.target.value)} required />
+            </Field>
+            <Field label="Bắt đầu" required>
+              <input type="number" step="any" className={inputClassName} value={kpiStart} onChange={(e) => setKpiStart(e.target.value)} required />
+            </Field>
+            <Field label="Mục tiêu" required>
+              <input type="number" step="any" className={inputClassName} value={kpiTarget} onChange={(e) => setKpiTarget(e.target.value)} required />
+            </Field>
+          </div>
+          <Field label="Đơn vị">
+            <input className={inputClassName} value={kpiUnit} onChange={(e) => setKpiUnit(e.target.value)} placeholder="%, giờ, hồ sơ..." />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCreateKpiOpen(false)}>Hủy</Button>
+            <Button variant="primary" type="submit" disabled={kpiCreateBusy || !kpiName.trim()}>
+              {kpiCreateBusy ? 'Đang tạo…' : 'Tạo KPI'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </section>
   );
 }

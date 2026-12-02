@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useMemo } from 'react';
+import { useMemo, type ComponentType } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { InboxModule } from '../../pages/admin/modules/InboxModule';
 import { WorkspaceModule } from '../../pages/admin/modules/WorkspaceModule';
@@ -21,7 +21,7 @@ export const MODULE_CATALOG = [
     label: 'Inbox',
     lane: 'H',
     icon: 'inbox',
-    description: 'Messages and team collaboration',
+    description: 'Messages, mentions and team collaboration',
     component: InboxModule,
   },
   {
@@ -29,7 +29,7 @@ export const MODULE_CATALOG = [
     label: 'Workspace & wiki',
     lane: 'H',
     icon: 'book-open',
-    description: 'Knowledge, pages and PARA folders',
+    description: 'Knowledge, SOP pages, PARA folders and RAG sync',
     component: WorkspaceModule,
   },
   {
@@ -37,31 +37,15 @@ export const MODULE_CATALOG = [
     label: 'Tasks',
     lane: 'H',
     icon: 'clipboard-check',
-    description: 'Your app team’s task board',
+    description: 'Kanban task board, schedule and operator assignment',
     component: TasksModule,
-  },
-  {
-    id: 'reports',
-    label: 'Reports',
-    lane: 'D',
-    icon: 'bar-chart',
-    description: 'Reports and business intelligence',
-    component: ReportsModule,
-  },
-  {
-    id: 'quality',
-    label: 'Data quality',
-    lane: 'D',
-    icon: 'shield-check',
-    description: 'Validation, contracts and lineage rules',
-    component: QualityModule,
   },
   {
     id: 'forms',
     label: 'Forms & process',
     lane: 'P',
     icon: 'file-check',
-    description: 'Forms, approvals and processes',
+    description: 'Dynamic forms validation, HITL processes and running instances',
     component: FormsModule,
   },
   {
@@ -69,7 +53,7 @@ export const MODULE_CATALOG = [
     label: 'Projects',
     lane: 'P',
     icon: 'folder-kanban',
-    description: 'Portfolio, milestones and capacity',
+    description: 'Portfolio, HITL stage gates and timesheet capacity',
     component: ProjectsModule,
   },
   {
@@ -77,15 +61,39 @@ export const MODULE_CATALOG = [
     label: 'People & KPIs',
     lane: 'P',
     icon: 'users',
-    description: 'People, goals and performance',
+    description: 'Directory, KPI goal check-ins and operator workload',
     component: PeopleModule,
+  },
+  {
+    id: 'reports',
+    label: 'Reports',
+    lane: 'D',
+    icon: 'bar-chart',
+    description: 'Saved analytics queries, dashboards and CSV export',
+    component: ReportsModule,
+  },
+  {
+    id: 'quality',
+    label: 'Data quality',
+    lane: 'D',
+    icon: 'shield-check',
+    description: 'Dataset contracts, validation rules and quality gate runs',
+    component: QualityModule,
+  },
+  {
+    id: 'ocr',
+    label: 'OCR queue',
+    lane: 'I',
+    icon: 'scan-text',
+    description: 'Phân loại tài liệu, bóc tách công điện thành Task, đọc hóa đơn duyệt HITL & bảng kê cập nhật Tài sản',
+    component: OcrModule,
   },
   {
     id: 'assistant',
     label: 'Assistant',
     lane: 'I',
     icon: 'bot',
-    description: 'Ask questions and find knowledge',
+    description: 'Grounded RAG assistant, knowledge indexing and citations',
     component: AssistantModule,
   },
   {
@@ -93,21 +101,13 @@ export const MODULE_CATALOG = [
     label: 'Agents',
     lane: 'I',
     icon: 'sparkles',
-    description: 'Manage intelligent agents',
+    description: 'Governed AI agent registry and safety kill switch',
     component: AgentsModule,
-  },
-  {
-    id: 'ocr',
-    label: 'OCR queue',
-    lane: 'I',
-    icon: 'scan-text',
-    description: 'Document extraction and human review',
-    component: OcrModule,
   },
 ] as const satisfies readonly {
   id: string;
   label: string;
-  lane: 'H' | 'D' | 'P' | 'I';
+  lane: 'H' | 'P' | 'D' | 'I';
   icon: WorkspaceIconName;
   description: string;
   component: unknown;
@@ -116,6 +116,6 @@ export function CapabilityModule({ module, product = 'city' }: { module: string;
   const client = useMemo(() => new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}}), [product]);
   const entry = MODULE_CATALOG.find((item) => item.id === module);
   if (!entry) return <p role="alert">This capability is unavailable.</p>;
-  const Component = entry.component;
-  return <QueryClientProvider client={client}><Component /></QueryClientProvider>;
+  const Component = entry.component as ComponentType<{ product?: string }>;
+  return <QueryClientProvider client={client}><Component product={product} /></QueryClientProvider>;
 }
