@@ -698,10 +698,10 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
               {/* Step 2: Key/Value Fields Review Table */}
               <TableShell>
                 <Thead>
-                  <Th>Field</Th>
-                  <Th>Value</Th>
-                  <Th>Confidence</Th>
-                  <Th>Status</Th>
+                  <Th>Trường dữ liệu</Th>
+                  <Th>Giá trị bóc tách</Th>
+                  <Th>Độ tin cậy</Th>
+                  <Th>Trạng thái</Th>
                   <Th />
                 </Thead>
                 <tbody>
@@ -924,10 +924,10 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         Mở Sổ Ngân sách City ↗
                       </Button>
                       <a
-                        href="/admin/approvals"
+                        href={`/workspace?product=${encodeURIComponent(product)}&page=${encodeURIComponent(product)}-common-workspace&section=forms`}
                         className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-dx-subtle"
                       >
-                        Xem Cổng duyệt HITL <ArrowUpRight size={13} />
+                        Xem Cổng duyệt HITL ({product === 'sos' ? 'SOS' : 'City'}) <ArrowUpRight size={13} />
                       </a>
                     </div>
                   </div>
