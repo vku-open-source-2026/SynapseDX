@@ -43,7 +43,7 @@ import {
 import { defaultWorkspaceIcon } from "../../lib/workspaceIcons";
 import { StructuredRecordView } from "./StructuredFieldView";
 import { RecordSelection, type SelectedRecord } from "./RecordSelection";
-import { WorkspaceModules } from "./WorkspaceNavigation";
+import { WorkspaceModules, WorkspaceSectionSelect } from "./WorkspaceNavigation";
 import { fieldLabel } from "./RecordTable";
 import { useI18n, fill } from "../../lib/i18n-context";
 import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
@@ -676,7 +676,8 @@ export function OperationalPage({
   );
   return (
     <WorkspaceModules.Provider value={modules}>
-      <RecordSelection.Provider value={{ selected: current, select }}>
+      <WorkspaceSectionSelect.Provider value={onSelectSection || null}>
+        <RecordSelection.Provider value={{ selected: current, select }}>
         <WorkspaceActionProvider
           key={plugin.id + active}
           installedId={plugin.id}
@@ -780,9 +781,7 @@ export function OperationalPage({
               ))}
             </div>
           ) : null}
-          {active === "tasks" ||
-          (plugin.slug.endsWith("-common-workspace") &&
-            (active === "workspace" || active === "projects")) ? (
+          {active === "tasks" ? (
             <CommonDashboard product={plugin.product} />
           ) : null}
           {action ? (
@@ -1030,6 +1029,41 @@ export function OperationalPage({
                             },
                           ];
                         })()
+                      : selected.resource === "commonPages"
+                        ? (() => {
+                            const pageTitle = String(current.row.title ?? "Tài liệu Wiki").trim();
+                            return [
+                              {
+                                id: "bridge-assistant",
+                                label: "Hỏi Trợ lý AI",
+                                title: "Mở Trợ lý AI / RAG để truy vấn kho tri thức",
+                                onClick: () => {
+                                  closeDetails();
+                                  onSelectSection?.("assistant");
+                                },
+                              },
+                              {
+                                id: "bridge-approval",
+                                label: "Gửi duyệt SOP",
+                                title: "Khởi tạo yêu cầu phê duyệt 4 mắt cho tài liệu Wiki này",
+                                onClick: () => {
+                                  try {
+                                    window.sessionStorage.setItem(
+                                      "synapsedx.prefill.approval-create",
+                                      JSON.stringify({
+                                        title: `[Duyệt Wiki SOP] ${pageTitle}`,
+                                      }),
+                                    );
+                                    window.sessionStorage.setItem("synapsedx.openForm", "approval-create");
+                                  } catch {
+                                    // Ignore storage failure
+                                  }
+                                  closeDetails();
+                                  onSelectSection?.("forms");
+                                },
+                              },
+                            ];
+                          })()
                       : undefined
                   }
                 />
@@ -1229,6 +1263,7 @@ export function OperationalPage({
           </Modal>
         </WorkspaceActionProvider>
       </RecordSelection.Provider>
+      </WorkspaceSectionSelect.Provider>
     </WorkspaceModules.Provider>
   );
 }

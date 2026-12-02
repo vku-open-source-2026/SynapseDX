@@ -619,6 +619,81 @@ export function resolveTicketFlow(
     };
   }
 
+  if (res === "commonPages" || res === "wiki") {
+    const rawStatus = str(row.status).toLowerCase();
+    const folder = str(row.folder).toLowerCase();
+    const tags = Array.isArray(row.tags)
+      ? row.tags.map((t) => String(t).toLowerCase())
+      : [];
+    const versions = Array.isArray(row.versions) ? row.versions.length : 0;
+    const isRejected =
+      rawStatus === "needs_revision" ||
+      rawStatus === "rejected" ||
+      tags.some((t) => t.includes("sua-lai") || t.includes("revision"));
+    const isArchived =
+      rawStatus === "archived" ||
+      folder === "archive" ||
+      tags.some((t) => t.includes("archive") || t.includes("luu-tru"));
+    const isPublished =
+      rawStatus === "published" ||
+      rawStatus === "approved" ||
+      tags.some((t) => t.includes("published") || t.includes("ban-hanh") || t.includes("sop")) ||
+      versions >= 2;
+    const isInReview =
+      rawStatus === "in_review" ||
+      rawStatus === "review" ||
+      rawStatus === "pending" ||
+      tags.some((t) => t.includes("review") || t.includes("cho-duyet")) ||
+      versions === 1;
+
+    const steps: FlowStep[] = [
+      {
+        key: "draft",
+        label: "Bản nháp",
+        description: "Soạn thảo nội dung Markdown & sơ đồ quy trình",
+        timestamp: formatTs(row.createdAt),
+      },
+      {
+        key: "in_review",
+        label: isRejected ? "Yêu cầu sửa lại" : "Thẩm định SOP",
+        description: isRejected
+          ? "Tài liệu chưa đạt chuẩn, cần chỉnh sửa lại trước khi ban hành"
+          : "Rà soát nội dung chuyên môn và phê duyệt ban hành",
+      },
+      {
+        key: "published",
+        label: "Đã ban hành & RAG",
+        description: "Áp dụng vận hành & đồng bộ vào tri thức AI / Assistant",
+        timestamp: formatTs(row.updatedAt),
+      },
+      {
+        key: "archived",
+        label: "Lưu trữ (Archive)",
+        description: "Tài liệu hết hiệu lực được lưu vết phiên bản",
+      },
+    ];
+    let currentIndex = 0;
+    if (isArchived) currentIndex = 3;
+    else if (isPublished) currentIndex = 2;
+    else if (isInReview || isRejected) currentIndex = 1;
+
+    return {
+      supported: true,
+      domainLabel: "Quy trình Vòng đời Wiki & Tri thức",
+      steps,
+      currentIndex,
+      currentStep: steps[currentIndex] || null,
+      totalSteps: steps.length,
+      progressPct: isRejected ? 50 : Math.round(((currentIndex + 1) / steps.length) * 100),
+      isTerminal: isArchived,
+      isRejected,
+      isUnverified: currentIndex === 0 && !isRejected,
+      terminalLabel: isRejected ? "Yêu cầu chỉnh sửa" : isArchived ? "Đã lưu trữ" : undefined,
+      aiTriage,
+      recommendedFormKeywords: isArchived ? [] : ["edit", "update"],
+    };
+  }
+
   // Generic status fallback for any dataset/ticket that carries a status/state/stage field
   const genericStatus = str(row.status || row.state || row.stage).toLowerCase();
   if (genericStatus) {
@@ -683,6 +758,7 @@ export function inferResourceFromDatasetId(datasetId: string | undefined): strin
   if (id.includes("task")) return "commonTasks";
   if (id.includes("approval")) return "commonApprovals";
   if (id.includes("project")) return "commonProjects";
+  if (id.includes("wiki") || id.includes("page")) return "commonPages";
   return id;
 }
 
@@ -856,6 +932,15 @@ export function getFilterTabsForResource(resource: string | undefined): StageFil
       { key: "completed", label: "Hoàn thành / Đóng", tone: "emerald" },
     ];
   }
+  if (resource === "commonPages" || resource === "wiki") {
+    return [
+      { key: "all", label: "Tất cả", tone: "neutral" },
+      { key: "draft", label: "Bản nháp", tone: "amber" },
+      { key: "in_review", label: "Chờ thẩm định", tone: "sky" },
+      { key: "published", label: "Đã ban hành", tone: "emerald" },
+      { key: "archived", label: "Lưu trữ", tone: "neutral" },
+    ];
+  }
   return [];
 }
 
@@ -903,6 +988,9 @@ export function matchesFilterTab(
     if (tabKey === "pending") return flow.isUnverified;
     if (tabKey === "completed") return flow.isTerminal;
     return !flow.isUnverified && !flow.isTerminal;
+  }
+  if (resource === "commonPages" || resource === "wiki") {
+    return flow.currentStep?.key === tabKey;
   }
   return true;
 }

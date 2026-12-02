@@ -43,7 +43,11 @@ import {
   type RuntimeWidget,
   type WidgetData,
 } from "../../lib/workspaces";
-import { WorkspaceModules, WorkspaceNavigation } from "./WorkspaceNavigation";
+import {
+  WorkspaceModules,
+  WorkspaceNavigation,
+  WorkspaceSectionSelect,
+} from "./WorkspaceNavigation";
 import {
   WorkspaceIcon,
   useWorkspaceIconPreference,
@@ -730,8 +734,10 @@ export function SafeWidget({
   const pageActions = useContext(WorkspaceActions);
   const allowedPages = useContext(WorkspaceNavigation);
   const allowedModules = useContext(WorkspaceModules);
+  const selectSection = useContext(WorkspaceSectionSelect);
   const iconUserKey = useWorkspaceIconUserKey();
-  const { m } = useI18n();
+  const { m, lang } = useI18n();
+  const isVi = lang === "vi";
   // Builder preview with real data: when the admin preview lane provides a
   // payload (or a load error), data widgets render through their runtime path
   // instead of the placeholder, so a preview can never lie about the query.
@@ -806,15 +812,141 @@ export function SafeWidget({
     new URLSearchParams(window.location.search).get("page") || undefined;
   const pageHref = (target: string) =>
     preview ? undefined : buildWorkspacePageHref(product, target, currentPage);
+
+  if (widget.type === "tabs") {
+    const COMMON_TAB_META: Record<string, { lane: "H" | "P" | "D" | "I"; vi: string }> = {
+      "section:tasks": { lane: "H", vi: "Công việc" },
+      "section:projects": { lane: "H", vi: "Dự án" },
+      "section:workspace": { lane: "D", vi: "Wiki & Tri thức" },
+      "section:inbox": { lane: "H", vi: "Hộp thư" },
+      "section:forms": { lane: "P", vi: "Biểu mẫu & Duyệt" },
+      "section:reports": { lane: "D", vi: "Báo cáo BI" },
+      "section:files": { lane: "D", vi: "Hồ sơ & Tệp" },
+      "section:ocr": { lane: "I", vi: "OCR Tài liệu" },
+      "section:assistant": { lane: "I", vi: "Trợ lý AI" },
+      "module:people": { lane: "P", vi: "Nhân sự & KPI" },
+    };
+    const LANE_TAB_TONE: Record<"H" | "P" | "D" | "I", string> = {
+      H: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300",
+      P: "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300",
+      D: "bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300",
+      I: "bg-violet-100 text-violet-800 dark:bg-violet-950/70 dark:text-violet-300",
+    };
+    return (
+      <div className="rounded-2xl border border-dx-line bg-dx-surface px-3 py-2.5 shadow-2xs">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[.16em] text-dx-muted">
+            {widget.id === "common-tools"
+              ? "Điều hướng Phân hệ H-P-D-I"
+              : widget.title}
+          </span>
+        </div>
+        <nav aria-label={widget.title} className="flex flex-wrap gap-1.5">
+          {links?.map((link) => {
+            const href = pageHref(link.target);
+            const meta = COMMON_TAB_META[link.target];
+            const displayLabel = isVi && meta ? meta.vi : link.label;
+            const isCurrent =
+              link.target === `section:${activeSection}` ||
+              link.target === `module:${activeSection}`;
+            const lanePill = meta ? (
+              <span
+                className={cn(
+                  "rounded px-1 py-0.5 text-[9px] font-bold leading-none",
+                  LANE_TAB_TONE[meta.lane],
+                )}
+              >
+                {meta.lane}
+              </span>
+            ) : null;
+            if (preview || (!href && !link.actionId)) {
+              return (
+                <span
+                  key={link.target}
+                  aria-disabled="true"
+                  tabIndex={-1}
+                  title={
+                    preview
+                      ? m.workspace.previewNavDisabled
+                      : fill(m.workspace.navUnavailable, { target: displayLabel })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-dx-line bg-dx-subtle px-3 py-1.5 text-xs font-medium text-dx-fg opacity-60"
+                >
+                  {lanePill}
+                  <WorkspaceLinkIcon product={product} target={link.target} userKey={iconUserKey} />
+                  {displayLabel}
+                </span>
+              );
+            }
+            if (!href && link.actionId) {
+              return (
+                <button
+                  key={link.target}
+                  type="button"
+                  onClick={() => {
+                    void pageActions?.run(link.actionId!).catch(() => {});
+                  }}
+                  title={fill(m.workspace.runLabel, { label: displayLabel })}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-dx-line bg-dx-subtle px-3 py-1.5 text-xs font-medium text-dx-fg transition hover:border-teal-400"
+                >
+                  {lanePill}
+                  <WorkspaceLinkIcon product={product} target={link.target} userKey={iconUserKey} />
+                  {displayLabel}
+                </button>
+              );
+            }
+            return (
+              <a
+                key={link.target}
+                href={href as string}
+                title={fill(m.workspace.openPageHint, { label: displayLabel })}
+                aria-current={isCurrent ? "page" : undefined}
+                onClick={(e) => {
+                  if (
+                    e.ctrlKey ||
+                    e.metaKey ||
+                    e.shiftKey ||
+                    e.altKey ||
+                    e.button !== 0
+                  ) {
+                    return;
+                  }
+                  if (link.target.startsWith("section:") && selectSection) {
+                    e.preventDefault();
+                    selectSection(link.target.slice(8));
+                    return;
+                  }
+                  if (link.actionId && pageActions) {
+                    e.preventDefault();
+                    void pageActions.run(link.actionId).catch(() => {
+                      if (href) window.location.assign(href);
+                    });
+                  }
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition",
+                  isCurrent
+                    ? "border-teal-500 bg-teal-50 text-teal-800 shadow-2xs dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-200"
+                    : "border-dx-line bg-dx-subtle/70 text-dx-fg hover:border-teal-400 hover:bg-dx-surface",
+                )}
+              >
+                {lanePill}
+                <WorkspaceLinkIcon product={product} target={link.target} userKey={iconUserKey} />
+                {displayLabel}
+              </a>
+            );
+          })}
+        </nav>
+      </div>
+    );
+  }
+
   return (
     <WidgetShell widget={widget}>
       {navigation ? (
         <nav
           aria-label={widget.title}
-          className={cn(
-            "flex flex-wrap gap-2",
-            widget.type === "tabs" && "border-b border-dx-line pb-2",
-          )}
+          className="flex flex-wrap gap-2"
         >
           {links?.map((link) => {
             const href = pageHref(link.target);

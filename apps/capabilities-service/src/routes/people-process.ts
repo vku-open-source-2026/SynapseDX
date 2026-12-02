@@ -2339,10 +2339,8 @@ export function registerPeopleProcessRoutes(
       const processCompletion = pct(completedInstances, instanceRows.length);
       const approvalThroughput = pct(decidedApprovals, approvalRows.length);
       const ocrAuto = pct(ocrAutoFields, ocrFields);
-      const automationNumerator =
-        doneTasks + completedInstances + decidedApprovals + ocrAutoFields;
-      const automationDenominator =
-        taskRows.length + instanceRows.length + approvalRows.length + ocrFields;
+      const automationNumerator = completedInstances + ocrAutoFields;
+      const automationDenominator = instanceRows.length + ocrFields;
       res.setHeader("cache-control", "no-store");
       res.json({
         product: (principal as any).workspaceApp || null,

@@ -10,6 +10,7 @@ import {
   resolveTicketFlow,
 } from "../src/components/workspaces/TicketWorkflowTracker";
 import { parseWorkflowBlock } from "../src/components/workspaces/CollectionViews";
+import { getProcessTopology } from "../src/components/workspaces/WorkflowProcessGraph";
 
 describe("TicketWorkflowTracker", () => {
   it("classifies newly reported unverified incidents at stage 1/6 with AI triage", () => {
@@ -174,5 +175,50 @@ branch: Đã từ chối | rose | Tin spam hoặc không hợp lệ
     });
     expect(parsed.branch?.color).toBe("rose");
     expect(parsed.branch?.label).toBe("Đã từ chối");
+  });
+
+  it("resolves commonPages (Wiki) lifecycle stages and non-linear topology", () => {
+    const draft = resolveTicketFlow("commonPages", { id: "p-1", title: "SOP" });
+    expect(draft.supported).toBe(true);
+    expect(draft.currentStep?.key).toBe("draft");
+
+    const rev = resolveTicketFlow("commonPages", {
+      id: "p-2",
+      status: "needs_revision",
+    });
+    expect(rev.isRejected).toBe(true);
+    expect(rev.currentStep?.key).toBe("in_review");
+
+    const pub = resolveTicketFlow("commonPages", {
+      id: "p-3",
+      tags: ["sop", "published"],
+    });
+    expect(pub.currentStep?.key).toBe("published");
+
+    const arch = resolveTicketFlow("commonPages", {
+      id: "p-4",
+      folder: "archive",
+    });
+    expect(arch.currentStep?.key).toBe("archived");
+    expect(arch.isTerminal).toBe(true);
+
+    const topo = getProcessTopology("commonPages");
+    expect(topo?.nodes.some((n) => n.id === "rag_indexed")).toBe(true);
+    expect(topo?.edges.some((e) => e.kind === "loop")).toBe(true);
+
+    const nonlinear = parseWorkflowBlock(`
+title: SOP Ứng phó Bão
+steps:
+- Khởi tạo | amber | Nhập cảnh báo
+- Thẩm định | violet | Kiểm tra 4 mắt
+- Ban hành | emerald | Công bố toàn hệ thống
+branch: Từ chối | rose | Tin chưa xác thực
+parallel: Điều phối đội | indigo | Kích hoạt đội ứng trực
+loop: Thẩm định -> Khởi tạo | Chỉnh sửa ↺
+`);
+    expect(nonlinear.parallels).toHaveLength(1);
+    expect(nonlinear.loops).toEqual([
+      { from: "Thẩm định", to: "Khởi tạo", label: "Chỉnh sửa ↺" },
+    ]);
   });
 });

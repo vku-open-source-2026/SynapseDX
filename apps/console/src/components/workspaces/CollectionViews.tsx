@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { createContext, useContext, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -432,11 +432,19 @@ export interface WorkflowBlockStep {
   description: string;
 }
 
+export interface WorkflowBlockLoop {
+  from: string;
+  to: string;
+  label?: string;
+}
+
 export interface ParsedWorkflowBlock {
   title: string;
   subtitle?: string;
   steps: WorkflowBlockStep[];
   branch?: WorkflowBlockStep;
+  parallels?: WorkflowBlockStep[];
+  loops?: WorkflowBlockLoop[];
 }
 
 const VALID_WORKFLOW_COLORS = new Set<string>([
@@ -483,6 +491,8 @@ export function parseWorkflowBlock(raw: string): ParsedWorkflowBlock {
   let subtitle: string | undefined;
   const steps: WorkflowBlockStep[] = [];
   let branch: WorkflowBlockStep | undefined;
+  const parallels: WorkflowBlockStep[] = [];
+  const loops: WorkflowBlockLoop[] = [];
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -500,12 +510,33 @@ export function parseWorkflowBlock(raw: string): ParsedWorkflowBlock {
       if (parsed) branch = { ...parsed, color: parsed.color || "rose" };
       continue;
     }
+    if (/^parallel:/i.test(line)) {
+      const parsed = parseStepSpec(line.replace(/^parallel:/i, "").trim());
+      if (parsed) parallels.push({ ...parsed, color: parsed.color || "indigo" });
+      continue;
+    }
+    if (/^loop:/i.test(line)) {
+      const spec = line.replace(/^loop:/i, "").trim();
+      const [pair, label] = spec.split("|").map((s) => s.trim());
+      const arrowParts = (pair || "").split(/->|→/).map((s) => s.trim());
+      if (arrowParts[0] && arrowParts[1]) {
+        loops.push({ from: arrowParts[0], to: arrowParts[1], label: label || "Lặp lại ↺" });
+      }
+      continue;
+    }
     const bullet = line.replace(/^[-*]\s+/, "").replace(/^\d+\.\s+/, "");
     const step = parseStepSpec(bullet);
     if (step) steps.push(step);
   }
 
-  return { title, subtitle, steps, branch };
+  return {
+    title,
+    subtitle,
+    steps,
+    branch,
+    ...(parallels.length ? { parallels } : {}),
+    ...(loops.length ? { loops } : {}),
+  };
 }
 
 const WORKFLOW_CARD_STYLES: Record<
@@ -571,7 +602,144 @@ const WORKFLOW_CARD_STYLES: Record<
 function WorkflowFlowDiagram({ raw }: { raw: string }) {
   const parsed = parseWorkflowBlock(raw);
   const { m } = useI18n();
+  const [viewMode, setViewMode] = useState<"graph" | "cards">("graph");
   const title = parsed.title || m.workspace.workflowDefaultTitle;
+  const steps = parsed.steps;
+
+  // Build 2D non-linear node/edge topology from parsed markdown steps + branch/parallel/loop directives.
+  const graph = useMemo(() => {
+    const parallels = parsed.parallels || [];
+    const hasBranch = Boolean(parsed.branch);
+    const hasParallels = parallels.length > 0;
+    const mainRow = hasBranch || hasParallels ? 1 : 0;
+
+    type NodeSpec = {
+      id: string;
+      step: WorkflowBlockStep;
+      col: number;
+      row: number;
+      kind: "start" | "gate" | "step" | "parallel" | "done" | "reject";
+      stepBadge?: string;
+    };
+    const nodes: NodeSpec[] = [];
+    const edges: Array<{ from: string; to: string; label?: string; kind: "main" | "branch" | "reject" | "loop" }> = [];
+
+    let gateIdx = steps.findIndex(
+      (s) =>
+        s.color === "violet" ||
+        /ai|decision|duyệt|thẩm định|kiểm tra|nghiệm thu|xác minh/i.test(s.label),
+    );
+    if (gateIdx < 0 && steps.length >= 2) gateIdx = 1;
+
+    steps.forEach((step, idx) => {
+      const isGate =
+        step.color === "violet" ||
+        /ai|decision|duyệt|thẩm định|kiểm tra|nghiệm thu|xác minh/i.test(step.label);
+      const isEnd = idx === steps.length - 1 || step.color === "emerald";
+      nodes.push({
+        id: `s-${idx}`,
+        step,
+        col: idx,
+        row: mainRow,
+        kind: idx === 0 ? "start" : isGate ? "gate" : isEnd ? "done" : "step",
+        stepBadge: fill(m.workspace.workflowStep, { index: String(idx + 1) }),
+      });
+      if (idx > 0) {
+        edges.push({ from: `s-${idx - 1}`, to: `s-${idx}`, kind: "main" });
+      }
+    });
+
+    if (parsed.branch && steps.length > 0) {
+      const anchor = Math.max(0, gateIdx >= 0 ? gateIdx : 0);
+      const branchCol = Math.min(Math.max(anchor + 1, 1), Math.max(steps.length - 1, 1));
+      nodes.push({
+        id: "branch-reject",
+        step: parsed.branch,
+        col: branchCol,
+        row: 0,
+        kind: "reject",
+        stepBadge: "Rẽ nhánh",
+      });
+      edges.push({
+        from: `s-${anchor}`,
+        to: "branch-reject",
+        label: parsed.branch.label,
+        kind: "reject",
+      });
+    }
+
+    if (hasParallels && steps.length > 0) {
+      const forkIdx = Math.max(0, gateIdx >= 0 ? gateIdx : 0);
+      const joinIdx = Math.min(steps.length - 1, forkIdx + 2);
+      parallels.forEach((p, pIdx) => {
+        const pid = `p-${pIdx}`;
+        const pCol = Math.min(steps.length - 1, forkIdx + 1);
+        const pRow = hasBranch ? 2 + pIdx : 1 + pIdx;
+        nodes.push({
+          id: pid,
+          step: p,
+          col: pCol,
+          row: pRow,
+          kind: "parallel",
+          stepBadge: "Song song",
+        });
+        edges.push({ from: `s-${forkIdx}`, to: pid, label: "Song song", kind: "branch" });
+        if (joinIdx > pCol) {
+          edges.push({ from: pid, to: `s-${joinIdx}`, kind: "branch" });
+        }
+      });
+    }
+
+    const findNodeId = (needle: string) => {
+      const low = needle.toLowerCase();
+      return nodes.find((n) => n.step.label.toLowerCase().includes(low))?.id;
+    };
+
+    if (parsed.loops?.length) {
+      for (const lp of parsed.loops) {
+        const fromId = findNodeId(lp.from);
+        const toId = findNodeId(lp.to);
+        if (fromId && toId) {
+          edges.push({ from: fromId, to: toId, label: lp.label || "Lặp lại ↺", kind: "loop" });
+        }
+      }
+    } else {
+      // Infer natural rework loop when a middle review/verify gate follows an execution step.
+      const reviewIdx = steps.findIndex(
+        (s, idx) =>
+          idx > 0 &&
+          idx < steps.length - 1 &&
+          /nghiệm thu|thẩm định|review|verify|kiểm tra/i.test(s.label),
+      );
+      if (reviewIdx > 0) {
+        edges.push({
+          from: `s-${reviewIdx}`,
+          to: `s-${reviewIdx - 1}`,
+          label: "Sửa lại ↺",
+          kind: "loop",
+        });
+      }
+    }
+
+    const maxCol = nodes.reduce((acc, n) => Math.max(acc, n.col), 0);
+    const maxRow = nodes.reduce((acc, n) => Math.max(acc, n.row), 0);
+    return { nodes, edges, maxCol, maxRow };
+  }, [parsed, steps, m.workspace.workflowStep]);
+
+  const NODE_W = 166;
+  const NODE_H = 66;
+  const COL_GAP = 42;
+  const ROW_GAP = 26;
+  const PAD_X = 16;
+  const PAD_Y = 18;
+  const svgW = Math.max(360, PAD_X * 2 + (graph.maxCol + 1) * NODE_W + graph.maxCol * COL_GAP);
+  const svgH = Math.max(120, PAD_Y * 2 + (graph.maxRow + 1) * NODE_H + graph.maxRow * ROW_GAP + (graph.edges.some((e) => e.kind === "loop") ? 28 : 0));
+  const posOf = (col: number, row: number) => ({
+    x: PAD_X + col * (NODE_W + COL_GAP),
+    y: PAD_Y + row * (NODE_H + ROW_GAP),
+  });
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+
   return (
     <div className="my-4 overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dx-line bg-gradient-to-r from-amber-50/80 via-sky-50/70 to-emerald-50/80 px-4 py-2.5 dark:from-amber-950/30 dark:via-sky-950/25 dark:to-emerald-950/30">
@@ -579,67 +747,221 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
           <Workflow size={15} className="text-teal-600" />
           <span className="text-xs font-bold text-dx-fg">{title}</span>
         </div>
-        {parsed.subtitle ? (
-          <span className="rounded-full border border-dx-line bg-white/80 px-2.5 py-0.5 text-[10px] font-semibold text-dx-muted dark:bg-slate-900/80">
-            {parsed.subtitle}
-          </span>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {parsed.subtitle ? (
+            <span className="rounded-full border border-dx-line bg-white/80 px-2.5 py-0.5 text-[10px] font-semibold text-dx-muted dark:bg-slate-900/80">
+              {parsed.subtitle}
+            </span>
+          ) : null}
+          {steps.length > 0 ? (
+            <div className="inline-flex rounded-lg border border-dx-line bg-dx-surface p-0.5 text-[10px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setViewMode("graph")}
+                className={cn(
+                  "rounded-md px-2 py-0.5 transition",
+                  viewMode === "graph" ? "bg-teal-600 text-white" : "text-dx-muted hover:text-dx-fg",
+                )}
+              >
+                Đồ thị phi tuyến
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("cards")}
+                className={cn(
+                  "rounded-md px-2 py-0.5 transition",
+                  viewMode === "cards" ? "bg-teal-600 text-white" : "text-dx-muted hover:text-dx-fg",
+                )}
+              >
+                Danh sách bước
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
 
-      <div className="overflow-x-auto p-4">
-        <div className="flex min-w-max items-stretch gap-2.5">
-          {parsed.steps.map((step, index) => {
-            const style = WORKFLOW_CARD_STYLES[step.color] || WORKFLOW_CARD_STYLES.sky;
-            const isAi = step.color === "violet" || /ai|decision/i.test(step.label);
-            const isEnd = index === parsed.steps.length - 1 || step.color === "emerald";
-            return (
-              <div key={`${step.label}-${index}`} className="flex items-center gap-2.5">
+      {viewMode === "graph" && steps.length > 0 ? (
+        <div className="overflow-x-auto p-3">
+          <div className="relative" style={{ width: svgW, height: svgH }}>
+            <svg width={svgW} height={svgH} className="pointer-events-none absolute inset-0" aria-hidden="true">
+              <defs>
+                <marker id="wiki-arr-main" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#14b8a6" />
+                </marker>
+                <marker id="wiki-arr-branch" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6366f1" />
+                </marker>
+                <marker id="wiki-arr-reject" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f43f5e" />
+                </marker>
+                <marker id="wiki-arr-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f59e0b" />
+                </marker>
+              </defs>
+              {graph.edges.map((edge, idx) => {
+                const a = byId.get(edge.from);
+                const b = byId.get(edge.to);
+                if (!a || !b) return null;
+                const p1 = posOf(a.col, a.row);
+                const p2 = posOf(b.col, b.row);
+                let d = "";
+                let lx = 0;
+                let ly = 0;
+                if (edge.kind === "loop") {
+                  const sx = p1.x + NODE_W / 2;
+                  const sy = p1.y + NODE_H;
+                  const tx = p2.x + NODE_W / 2;
+                  const ty = p2.y + NODE_H;
+                  const depth = Math.max(sy, ty) + 28;
+                  d = `M ${sx} ${sy} C ${sx} ${depth}, ${tx} ${depth}, ${tx} ${ty}`;
+                  lx = (sx + tx) / 2;
+                  ly = depth - 4;
+                } else if (a.col === b.col) {
+                  const sx = p1.x + NODE_W / 2;
+                  const sy = a.row < b.row ? p1.y + NODE_H : p1.y;
+                  const tx = p2.x + NODE_W / 2;
+                  const ty = a.row < b.row ? p2.y : p2.y + NODE_H;
+                  d = `M ${sx} ${sy} L ${tx} ${ty}`;
+                  lx = sx + 6;
+                  ly = (sy + ty) / 2;
+                } else {
+                  const sx = p1.x + NODE_W;
+                  const sy = p1.y + NODE_H / 2;
+                  const tx = p2.x;
+                  const ty = p2.y + NODE_H / 2;
+                  const mid = (sx + tx) / 2;
+                  d = `M ${sx} ${sy} C ${mid} ${sy}, ${mid} ${ty}, ${tx} ${ty}`;
+                  lx = mid;
+                  ly = (sy + ty) / 2 - 6;
+                }
+                const color =
+                  edge.kind === "reject"
+                    ? "#f43f5e"
+                    : edge.kind === "loop"
+                      ? "#f59e0b"
+                      : edge.kind === "branch"
+                        ? "#6366f1"
+                        : "#14b8a6";
+                const marker =
+                  edge.kind === "reject"
+                    ? "url(#wiki-arr-reject)"
+                    : edge.kind === "loop"
+                      ? "url(#wiki-arr-loop)"
+                      : edge.kind === "branch"
+                        ? "url(#wiki-arr-branch)"
+                        : "url(#wiki-arr-main)";
+                return (
+                  <g key={`${edge.from}-${edge.to}-${idx}`}>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={1.75}
+                      strokeDasharray={edge.kind === "reject" || edge.kind === "loop" ? "5 3" : undefined}
+                      markerEnd={marker}
+                      opacity={0.85}
+                    />
+                    {edge.label ? (
+                      <text x={lx} y={ly} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={color}>
+                        {edge.label}
+                      </text>
+                    ) : null}
+                  </g>
+                );
+              })}
+            </svg>
+            {graph.nodes.map((node) => {
+              const p = posOf(node.col, node.row);
+              const style = WORKFLOW_CARD_STYLES[node.step.color] || WORKFLOW_CARD_STYLES.sky;
+              return (
                 <div
-                  className={cn(
-                    "w-48 overflow-hidden rounded-xl border transition shadow-2xs",
-                    style.card,
-                  )}
+                  key={node.id}
+                  style={{ position: "absolute", left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
+                  className={cn("overflow-hidden rounded-xl border shadow-2xs", style.card)}
                 >
-                  <div className={cn("h-1.5 w-full bg-gradient-to-r", style.bar)} />
-                  <div className="p-3">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
-                          style.badge,
-                        )}
-                      >
+                  <div className={cn("h-1 w-full bg-gradient-to-r", style.bar)} />
+                  <div className="flex h-[calc(100%-4px)] flex-col justify-center px-2.5 py-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={cn("inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase", style.badge)}>
                         <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} />
-                        {fill(m.workspace.workflowStep, { index: String(index + 1) })}
+                        {node.kind === "gate" ? `◆ ${node.stepBadge}` : node.stepBadge}
                       </span>
-                      {isAi ? (
-                        <Sparkles size={13} className="text-violet-600 dark:text-violet-300" />
-                      ) : isEnd ? (
-                        <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-300" />
+                      {node.kind === "gate" ? (
+                        <Sparkles size={11} className="shrink-0 text-violet-600 dark:text-violet-300" />
+                      ) : node.kind === "done" ? (
+                        <CheckCircle2 size={11} className="shrink-0 text-emerald-600 dark:text-emerald-300" />
                       ) : null}
                     </div>
-                    <h5 className="mt-2 text-xs font-bold leading-snug text-dx-fg">
-                      {step.label}
+                    <h5 className="mt-1 truncate text-[11px] font-bold text-dx-fg" title={node.step.label}>
+                      {node.step.label}
                     </h5>
-                    {step.description ? (
-                      <p className="mt-1 text-[11px] leading-4 text-dx-muted">
-                        {step.description}
+                    {node.step.description ? (
+                      <p className="truncate text-[9.5px] text-dx-muted" title={node.step.description}>
+                        {node.step.description}
                       </p>
                     ) : null}
                   </div>
                 </div>
-                {index < parsed.steps.length - 1 ? (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-teal-200 bg-teal-50 text-teal-600 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
-                    <ArrowRight size={13} />
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="overflow-x-auto p-4">
+          <div className="flex min-w-max items-stretch gap-2.5">
+            {steps.map((step, index) => {
+              const style = WORKFLOW_CARD_STYLES[step.color] || WORKFLOW_CARD_STYLES.sky;
+              const isAi = step.color === "violet" || /ai|decision/i.test(step.label);
+              const isEnd = index === steps.length - 1 || step.color === "emerald";
+              return (
+                <div key={`${step.label}-${index}`} className="flex items-center gap-2.5">
+                  <div
+                    className={cn(
+                      "w-48 overflow-hidden rounded-xl border transition shadow-2xs",
+                      style.card,
+                    )}
+                  >
+                    <div className={cn("h-1.5 w-full bg-gradient-to-r", style.bar)} />
+                    <div className="p-3">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
+                            style.badge,
+                          )}
+                        >
+                          <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} />
+                          {fill(m.workspace.workflowStep, { index: String(index + 1) })}
+                        </span>
+                        {isAi ? (
+                          <Sparkles size={13} className="text-violet-600 dark:text-violet-300" />
+                        ) : isEnd ? (
+                          <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-300" />
+                        ) : null}
+                      </div>
+                      <h5 className="mt-2 text-xs font-bold leading-snug text-dx-fg">
+                        {step.label}
+                      </h5>
+                      {step.description ? (
+                        <p className="mt-1 text-[11px] leading-4 text-dx-muted">
+                          {step.description}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {index < steps.length - 1 ? (
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-teal-200 bg-teal-50 text-teal-600 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
+                      <ArrowRight size={13} />
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
-      {parsed.branch ? (
+      {parsed.branch && viewMode === "cards" ? (
         <div className="flex items-start gap-2 border-t border-rose-200/80 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/35 dark:text-rose-200">
           <ShieldAlert size={14} className="mt-0.5 shrink-0 text-rose-600" />
           <span>

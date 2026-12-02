@@ -208,6 +208,29 @@ export function getProcessTopology(
               ],
       };
 
+    case "commonPages":
+    case "wiki":
+      return {
+        title: "Đồ thị Vòng đời Tài liệu Wiki & Tri thức (Soạn thảo · Thẩm định · RAG · Lưu trữ)",
+        nodes: [
+          { id: "draft", label: "Bản nháp", sublabel: "Soạn thảo Markdown", col: 0, row: 1, kind: "start", actionKey: "edit" },
+          { id: "in_review", label: "Thẩm định SOP", sublabel: "Rà soát & phê duyệt", col: 1, row: 1, kind: "gate", actionKey: "edit" },
+          { id: "needs_revision", label: "Yêu cầu sửa lại", sublabel: "Chưa đạt chuẩn", col: 1, row: 0, kind: "reject", actionKey: "edit" },
+          { id: "published", label: "Đã ban hành", sublabel: "Hiệu lực vận hành", col: 2, row: 1, kind: "step", actionKey: "edit" },
+          { id: "rag_indexed", label: "Đồng bộ AI / RAG", sublabel: "Nạp kho tri thức", col: 3, row: 0, kind: "parallel", actionKey: "assistant" },
+          { id: "archived", label: "Lưu trữ (Archive)", sublabel: "Hết hiệu lực", col: 3, row: 1, kind: "done", actionKey: "edit" },
+        ],
+        edges: [
+          { from: "draft", to: "in_review", label: "Gửi duyệt", kind: "main" },
+          { from: "in_review", to: "needs_revision", label: "Chưa đạt", kind: "reject" },
+          { from: "needs_revision", to: "draft", label: "Chỉnh sửa ↺", kind: "loop" },
+          { from: "in_review", to: "published", label: "Đạt chuẩn", kind: "main" },
+          { from: "published", to: "rag_indexed", label: "Nạp tri thức AI", kind: "branch" },
+          { from: "published", to: "draft", label: "Cập nhật v+1 ↺", kind: "loop" },
+          { from: "published", to: "archived", label: "Hết hiệu lực", kind: "main" },
+        ],
+      };
+
     default:
       return null;
   }
