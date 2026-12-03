@@ -8,7 +8,7 @@ import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRec
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { MarkdownView } from "./CollectionViews";
 import { StructuredValue } from "./StructuredFieldView";
-import { TicketActivityTimeline } from "./TicketActivityTimeline";
+import { TicketActivityTimeline, buildCommentSubmitValues } from "./TicketActivityTimeline";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
@@ -96,11 +96,13 @@ export function IncidentDetailView({
   const submitComment = async (text: string, isInternal: boolean) => {
     if (!text.trim() || !commentSubmit) return;
     await actions?.run(commentSubmit, {
-      values: {
-        incident_id: String(record.id ?? ""),
-        comment: text.trim(),
-        ...(allowInternalToggle ? { is_internal: isInternal } : {}),
-      },
+      values: buildCommentSubmitValues(
+        commentWidget?.fields,
+        String(record.id ?? ""),
+        text,
+        isInternal,
+        "incident_id",
+      ),
     });
   };
 

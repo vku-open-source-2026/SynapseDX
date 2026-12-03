@@ -110,6 +110,39 @@ export function formatHistoryFieldName(field: string): string {
   return FIELD_LABELS_VI[field] || field.replace(/_/g, " ");
 }
 
+export interface CommentWidgetFieldSpec {
+  name: string;
+  type?: string;
+}
+
+/**
+ * Builds form submission values for the inline timeline comment box so both
+ * checkbox booleans and select string enums (`"true"`/`"false"`) validate cleanly.
+ */
+export function buildCommentSubmitValues(
+  fields: readonly CommentWidgetFieldSpec[] | undefined,
+  recordId: string,
+  text: string,
+  isInternal: boolean,
+  defaultIdField = "incident_id",
+): Record<string, unknown> {
+  const list = fields || [];
+  const idField =
+    list.find((f) => ["work_order_id", "incident_id", "record_id"].includes(f.name))?.name ||
+    defaultIdField;
+  const textField =
+    list.find((f) => ["comment", "notes", "note"].includes(f.name))?.name || "comment";
+  const internalField = list.find((f) => f.name === "is_internal");
+  const values: Record<string, unknown> = {
+    [idField]: recordId,
+    [textField]: text.trim(),
+  };
+  if (internalField) {
+    values.is_internal = internalField.type === "select" ? String(isInternal) : isInternal;
+  }
+  return values;
+}
+
 export function formatHistoryFieldValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "Trống";
   if (typeof value === "boolean") return value ? "Có" : "Không";

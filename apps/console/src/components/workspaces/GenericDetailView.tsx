@@ -8,7 +8,7 @@ import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRec
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { StructuredValue } from "./StructuredFieldView";
 import { MarkdownView } from "./CollectionViews";
-import { TicketActivityTimeline } from "./TicketActivityTimeline";
+import { TicketActivityTimeline, buildCommentSubmitValues } from "./TicketActivityTimeline";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
@@ -135,17 +135,14 @@ export function GenericDetailView({
   const allowInternalToggle = Boolean(commentWidget?.fields?.some((f) => f.name === "is_internal"));
   const submitComment = async (text: string, isInternal: boolean) => {
     if (!text.trim() || !commentWidget?.onSubmit) return;
-    const fields = commentWidget.fields || [];
-    const idField = fields.find((f) =>
-      ["work_order_id", "incident_id", "record_id"].includes(f.name),
-    )?.name || "work_order_id";
-    const textField = fields.find((f) => ["comment", "notes", "note"].includes(f.name))?.name || "comment";
     await actions?.run(commentWidget.onSubmit, {
-      values: {
-        [idField]: String(record.id ?? ""),
-        [textField]: text.trim(),
-        ...(allowInternalToggle ? { is_internal: isInternal } : {}),
-      },
+      values: buildCommentSubmitValues(
+        commentWidget.fields,
+        String(record.id ?? ""),
+        text,
+        isInternal,
+        "work_order_id",
+      ),
     });
   };
 

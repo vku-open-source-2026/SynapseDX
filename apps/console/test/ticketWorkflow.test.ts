@@ -10,6 +10,7 @@ import {
   resolveTicketFlow,
 } from "../src/components/workspaces/TicketWorkflowTracker";
 import {
+  buildCommentSubmitValues,
   formatHistoryFieldName,
   formatHistoryFieldValue,
 } from "../src/components/workspaces/TicketActivityTimeline";
@@ -242,5 +243,39 @@ loop: Thẩm định -> Khởi tạo | Chỉnh sửa ↺
     expect(formatHistoryFieldValue("status", "investigating")).toBe("Đang xử lý");
     expect(formatHistoryFieldValue("severity", "critical")).toBe("Khẩn cấp");
     expect(formatHistoryFieldValue("assigned_to", "")).toBe("Trống");
+
+    expect(
+      buildCommentSubmitValues(
+        [
+          { name: "work_order_id", type: "text" },
+          { name: "comment", type: "textarea" },
+          { name: "is_internal", type: "select" },
+        ],
+        "wo-1",
+        "  Kiểm tra trạm  ",
+        false,
+      ),
+    ).toEqual({
+      work_order_id: "wo-1",
+      comment: "Kiểm tra trạm",
+      is_internal: "false",
+    });
+
+    expect(
+      buildCommentSubmitValues(
+        [
+          { name: "incident_id", type: "text" },
+          { name: "comment", type: "textarea" },
+          { name: "is_internal", type: "checkbox" },
+        ],
+        "inc-1",
+        "Đã kiểm tra",
+        true,
+      ),
+    ).toEqual({
+      incident_id: "inc-1",
+      comment: "Đã kiểm tra",
+      is_internal: true,
+    });
   });
 });
