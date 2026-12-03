@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Redmine-style full-page incident detail: header + sidebar + tracking + inline comment. */
-import { useContext, useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, MapPin, MessageSquare, Send, ShieldCheck, Siren, Sparkles, Wrench } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowLeft, ChevronDown, MapPin, Pencil, ShieldCheck, Siren, Sparkles, UserCheck, Wrench } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
 import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRecordActions } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
-import { WorkspaceActions } from "./WorkspaceActions";
 import { MarkdownView } from "./CollectionViews";
 import { StructuredValue } from "./StructuredFieldView";
+import { TicketActivityTimeline } from "./TicketActivityTimeline";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
+import { WorkspaceActions } from "./WorkspaceActions";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { useContext } from "react";
 
 function Empty() {
   return (
@@ -61,10 +63,6 @@ export function IncidentDetailView({
   onEscalateSos?: () => void;
 }) {
   const actions = useContext(WorkspaceActions);
-  const [comment, setComment] = useState("");
-  const [internal, setInternal] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
   const { primary: shownPrimary, secondary } = useMemo(
@@ -72,31 +70,38 @@ export function IncidentDetailView({
     [widgets, resource, flow],
   );
 
+  const editWidget = useMemo(
+    () => widgets.find((w) => w.type === "form" && w.resource === resource && w.id === "incident-edit"),
+    [widgets, resource],
+  );
+  const assignWidget = useMemo(
+    () => widgets.find((w) => w.type === "form" && w.resource === resource && w.id === "incident-assign"),
+    [widgets, resource],
+  );
   const commentWidget = useMemo(
-    () => widgets.find((w) => w.id === "incident-comment" && w.resource === resource),
+    () =>
+      widgets.find(
+        (w) =>
+          w.type === "form" &&
+          w.resource === resource &&
+          (w.id === "incident-comment" || w.id === "incident-note"),
+      ),
     [widgets, resource],
   );
   const commentSubmit = commentWidget?.onSubmit;
+  const allowInternalToggle = Boolean(
+    commentWidget?.fields?.some((f) => f.name === "is_internal"),
+  );
 
-  const submitComment = async () => {
-    if (!comment.trim() || !commentSubmit) return;
-    setSending(true);
-    setError(null);
-    try {
-      await actions?.run(commentSubmit, {
-        values: {
-          incident_id: String(record.id ?? ""),
-          comment: comment.trim(),
-          is_internal: internal,
-        },
-      });
-      setComment("");
-      // Data refetch is handled by WorkspaceActionProvider invalidation.
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSending(false);
-    }
+  const submitComment = async (text: string, isInternal: boolean) => {
+    if (!text.trim() || !commentSubmit) return;
+    await actions?.run(commentSubmit, {
+      values: {
+        incident_id: String(record.id ?? ""),
+        comment: text.trim(),
+        ...(allowInternalToggle ? { is_internal: isInternal } : {}),
+      },
+    });
   };
 
   const comments = Array.isArray(record.comments) ? (record.comments as Record<string, unknown>[]) : [];
@@ -221,6 +226,28 @@ export function IncidentDetailView({
             </button>
           );
         })}
+        {editWidget && !shownPrimary.some((w) => w.id === editWidget.id) ? (
+          <button
+            type="button"
+            onClick={() => onOpenAction(editWidget)}
+            title="Chỉnh sửa thông tin phiếu hoặc chuyển trạng thái linh hoạt"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 shadow-sm hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-950"
+          >
+            <Pencil size={13} />
+            Sửa thông tin
+          </button>
+        ) : null}
+        {assignWidget && !shownPrimary.some((w) => w.id === assignWidget.id) && String(record.status || "").toLowerCase() !== "closed" ? (
+          <button
+            type="button"
+            onClick={() => onOpenAction(assignWidget)}
+            title="Phân công hoặc chuyển giao người phụ trách"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 shadow-sm hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950"
+          >
+            <UserCheck size={13} />
+            Chuyển giao
+          </button>
+        ) : null}
         {onCreateMaintenance ? (
           <button
             type="button"
@@ -321,88 +348,14 @@ export function IncidentDetailView({
             )}
           </div>
 
-          {/* Tracking / history */}
-          <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <MessageSquare size={14} className="text-teal-600" />
-              Lịch sử & trao đổi ({comments.length})
-            </h2>
-            <p className="mt-1 text-xs text-dx-muted">
-              Mọi chuyển trạng thái (phân công, xác nhận, khắc phục, đóng...) đều tự động ghi vào đây. Bình luận cũng là một loại tracking.
-            </p>
-            <div className="mt-3 space-y-3">
-              {comments.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-dx-line p-4 text-center text-xs text-dx-muted">
-                  Chưa có bình luận / nhật ký nào.
-                </p>
-              ) : (
-                comments.map((c, idx) => {
-                  const o = c as Record<string, unknown>;
-                  const author = String(
-                    o.author_display ?? o.user_name ?? o.user_id ?? o.author ?? o.actor ?? "Thành viên",
-                  );
-                  const ts = String(o.posted_at ?? o.created_at ?? o.timestamp ?? "");
-                  const text = String(o.comment ?? o.message ?? o.note ?? o.text ?? o.action ?? "");
-                  const sys = Boolean(o.system);
-                  return (
-                    <div
-                      key={String(o.id ?? idx)}
-                      className={
-                        sys
-                          ? "rounded-xl border border-teal-200 bg-teal-50/60 px-3.5 py-2.5 text-xs dark:border-teal-900 dark:bg-teal-950/30"
-                          : "rounded-xl border border-dx-line bg-dx-subtle/40 px-3.5 py-2.5 text-xs"
-                      }
-                    >
-                      <p className="font-semibold">
-                        {author}{" "}
-                        <span className="font-normal text-dx-muted">{ts}</span>
-                        {sys ? <span className="ml-2 rounded bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Hệ thống</span> : null}
-                        {o.is_internal ? <span className="ml-2 rounded bg-slate-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Nội bộ</span> : null}
-                      </p>
-                      <p className="mt-1 whitespace-pre-wrap leading-5">{text || <Empty />}</p>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Inline comment */}
-            <div className="mt-4 rounded-xl border border-dx-line p-3">
-              <label className="text-xs font-semibold" htmlFor="incident-inline-comment">
-                Thêm bình luận / cập nhật tiến độ
-              </label>
-              <textarea
-                id="incident-inline-comment"
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                rows={3}
-                placeholder="Ví dụ: Đội kỹ thuật đã đến kiểm tra, đang đánh giá tình trạng..."
-                className="mt-2 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-sm outline-none focus:border-teal-500"
-              />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-xs text-dx-muted">
-                  <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
-                  Ghi chú nội bộ (không hiện cho citizen)
-                </label>
-                <button
-                  type="button"
-                  disabled={!comment.trim() || sending || !commentSubmit}
-                  title={!commentSubmit ? "Form bình luận chưa được bound workflow — cần publish plugin" : "Gửi bình luận"}
-                  onClick={submitComment}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Send size={13} />
-                  {sending ? "Đang gửi..." : "Gửi bình luận"}
-                </button>
-              </div>
-              {error ? <p className="mt-2 text-xs text-rose-600">{error}</p> : null}
-              {!commentSubmit ? (
-                <p className="mt-2 text-xs text-amber-700">
-                  Form bình luận chưa bound workflow — hãy publish plugin incident-desk bản mới nhất.
-                </p>
-              ) : null}
-            </div>
-          </div>
+          {/* Immutable tracking / history & comments */}
+          <TicketActivityTimeline
+            comments={comments}
+            canComment={Boolean(commentSubmit)}
+            allowInternalToggle={allowInternalToggle}
+            onSubmitComment={submitComment}
+            unavailableHint="Form bình luận chưa bound workflow — hãy publish plugin bản mới nhất."
+          />
         </div>
 
         {/* Sidebar */}

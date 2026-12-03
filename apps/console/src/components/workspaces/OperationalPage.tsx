@@ -383,6 +383,7 @@ export function OperationalPage({
   onSelectSection?: (section: string) => void;
 }) {
   const iconUserKey = useWorkspaceIconUserKey();
+  const installedPlugins = useInstalledPlugins();
   const { m } = useI18n();
   const navigate = useNavigate();
   const routeSearch = useSearch({ from: "/workspace" }) as unknown as {
@@ -913,11 +914,23 @@ export function OperationalPage({
                           } catch {
                             // Ignore storage failure
                           }
+                          const localCreateForm = plugin.widgets.find(
+                            (w) => w.type === "form" && w.id === "maintenance-create",
+                          );
+                          if (localCreateForm) {
+                            openAction(localCreateForm);
+                            return;
+                          }
+                          const targetMaintPage =
+                            plugin.slug === "city-technician-work" ||
+                            !installedPlugins.some((p) => p.slug === "city-maintenance-workshop")
+                              ? "city-technician-work"
+                              : "city-maintenance-workshop";
                           void navigate({
                             to: "/workspace",
                             search: {
                               product: "city",
-                              page: "city-maintenance-workshop",
+                              page: targetMaintPage,
                               section: undefined,
                               module: undefined,
                               record: undefined,

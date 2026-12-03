@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Generic Redmine-style full-page detail for wiki / iot / tasks / etc. No raw IDs. */
-import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronDown, Cpu, MapPin } from "lucide-react";
+import { useContext, useMemo, useState } from "react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, Cpu, MapPin, Pencil, UserCheck } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
 import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRecordActions } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
 import { StructuredValue } from "./StructuredFieldView";
 import { MarkdownView } from "./CollectionViews";
+import { TicketActivityTimeline } from "./TicketActivityTimeline";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
+import { WorkspaceActions } from "./WorkspaceActions";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
 import { Esp32FirmwareDialog } from "./Esp32FirmwareDialog";
 
@@ -32,10 +34,14 @@ const HIDE_KEYS = new Set([
   "project_id",
   "file_id",
   "user_id",
+  "assigned_to_id",
+  "assigned_to_name",
   "version",
   "tenant",
   "workspaceid",
   "workspace_id",
+  "comments",
+  "internal_comments",
 ]);
 
 function friendlyTitle(record: Record<string, unknown>): string {
@@ -85,11 +91,63 @@ export function GenericDetailView({
   preReviewSlot?: React.ReactNode;
   lifecycleLinks?: LifecycleLinkAction[];
 }) {
+  const actions = useContext(WorkspaceActions);
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
   const { primary: shownPrimary, secondary } = useMemo(
     () => partitionRecordActions(widgets, resource, flow, 3),
     [widgets, resource, flow],
   );
+  const editWidget = useMemo(
+    () =>
+      widgets.find(
+        (w) =>
+          w.type === "form" &&
+          w.resource === resource &&
+          w.action !== "create" &&
+          (w.id.endsWith("-edit") || w.id.includes("edit")),
+      ),
+    [widgets, resource],
+  );
+  const assignWidget = useMemo(
+    () =>
+      widgets.find(
+        (w) =>
+          w.type === "form" &&
+          w.resource === resource &&
+          w.action !== "create" &&
+          w.id.includes("assign"),
+      ),
+    [widgets, resource],
+  );
+  const commentWidget = useMemo(
+    () =>
+      widgets.find(
+        (w) =>
+          w.type === "form" &&
+          w.resource === resource &&
+          w.action !== "create" &&
+          (w.id.includes("comment") || w.id.includes("note")),
+      ),
+    [widgets, resource],
+  );
+  const comments = Array.isArray(record.comments) ? (record.comments as unknown[]) : [];
+  const showTimeline = resource === "maintenance" || comments.length > 0 || Boolean(commentWidget);
+  const allowInternalToggle = Boolean(commentWidget?.fields?.some((f) => f.name === "is_internal"));
+  const submitComment = async (text: string, isInternal: boolean) => {
+    if (!text.trim() || !commentWidget?.onSubmit) return;
+    const fields = commentWidget.fields || [];
+    const idField = fields.find((f) =>
+      ["work_order_id", "incident_id", "record_id"].includes(f.name),
+    )?.name || "work_order_id";
+    const textField = fields.find((f) => ["comment", "notes", "note"].includes(f.name))?.name || "comment";
+    await actions?.run(commentWidget.onSubmit, {
+      values: {
+        [idField]: String(record.id ?? ""),
+        [textField]: text.trim(),
+        ...(allowInternalToggle ? { is_internal: isInternal } : {}),
+      },
+    });
+  };
 
   const entries = Object.entries(record).filter(([k]) => !HIDE_KEYS.has(k.toLowerCase()));
   const badges = entries.filter(([k, v]) =>
@@ -181,6 +239,28 @@ export function GenericDetailView({
             </button>
           );
         })}
+        {editWidget && !shownPrimary.some((w) => w.id === editWidget.id) ? (
+          <button
+            type="button"
+            onClick={() => onOpenAction(editWidget)}
+            title={editWidget.title}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 shadow-sm hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-950"
+          >
+            <Pencil size={13} />
+            Sửa thông tin
+          </button>
+        ) : null}
+        {assignWidget && !shownPrimary.some((w) => w.id === assignWidget.id) && !["completed", "cancelled", "closed"].includes(String(record.status || "").toLowerCase()) ? (
+          <button
+            type="button"
+            onClick={() => onOpenAction(assignWidget)}
+            title={assignWidget.title}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 shadow-sm hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950"
+          >
+            <UserCheck size={13} />
+            Chuyển giao
+          </button>
+        ) : null}
         {lifecycleLinks?.map((link) => (
           <button
             key={link.id}
@@ -262,6 +342,15 @@ export function GenericDetailView({
                 ))}
             </dl>
           </div>
+          {showTimeline ? (
+            <TicketActivityTimeline
+              comments={comments}
+              canComment={Boolean(commentWidget?.onSubmit)}
+              allowInternalToggle={allowInternalToggle}
+              onSubmitComment={submitComment}
+              unavailableHint="Form ghi chú chưa được gắn workflow — hãy publish plugin bản mới nhất."
+            />
+          ) : null}
         </div>
         <div className="col-span-12 space-y-3 lg:col-span-4">
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">

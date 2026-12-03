@@ -130,67 +130,67 @@ export function resolveTicketFlow(
     const steps: FlowStep[] = [
       {
         key: "unverified",
-        label: "Chưa kiểm tra",
-        description: "Chờ SynapseFlow AI sàng lọc spam & cán bộ xác nhận",
+        label: "Báo cáo · Chờ AI",
+        description: "Chờ SynapseFlow AI sàng lọc spam & cán bộ tiếp nhận",
         timestamp: formatTs(row.reported_at || row.created_at),
       },
       {
         key: "acknowledged",
-        label: "Đã tiếp nhận",
+        label: "AI duyệt · Tiếp nhận",
         description: "Đã xác nhận hợp lệ, chờ phân công kỹ thuật viên",
         timestamp: formatTs(row.acknowledged_at || row.ai_verified_at),
       },
       {
         key: "assigned",
-        label: "Đã phân công",
-        description: "Đã giao cho cán bộ/kỹ thuật viên phụ trách",
+        label: "Phân công",
+        description: "Đã giao cho cán bộ/kỹ thuật viên phụ trách (có thể chuyển giao)",
         timestamp: formatTs(row.assigned_at),
       },
       {
         key: "investigating",
-        label: "Đang xử lý",
+        label: "Xử lý",
         description: "Đang kiểm tra hiện trường và khắc phục sự cố",
       },
       {
         key: "resolved",
-        label: "Đã khắc phục",
-        description: "Đã sửa chữa xong, chờ kiểm tra nghiệm thu",
+        label: "Nghiệm thu",
+        description: "Đã khắc phục xong, chờ kiểm tra nghiệm thu hoặc trả lại",
         timestamp: formatTs(row.resolved_at),
       },
       {
         key: "closed",
-        label: "Đã đóng",
+        label: "Đóng",
         description: "Hoàn tất vòng đời ticket và lưu hồ sơ",
         timestamp: formatTs(row.closed_at),
       },
     ];
 
     let currentIndex = 0;
-    let recommendedFormKeywords = ["acknowledge", "assign", "reject"];
+    let recommendedFormKeywords = ["acknowledge", "assign", "edit", "reject"];
     if (isRejected) {
       currentIndex = 0;
-      recommendedFormKeywords = [];
+      recommendedFormKeywords = ["edit"];
     } else if (status === "closed") {
       currentIndex = 5;
-      recommendedFormKeywords = [];
+      recommendedFormKeywords = ["edit"];
     } else if (status === "resolved") {
       currentIndex = 4;
-      recommendedFormKeywords = ["verify", "close"];
+      recommendedFormKeywords = ["verify", "close", "assign", "edit"];
     } else if (["investigating", "in_progress", "waiting_approval"].includes(status)) {
       currentIndex = 3;
-      recommendedFormKeywords = ["resolve", "comment"];
+      recommendedFormKeywords = ["resolve", "assign", "edit", "comment"];
     } else if (status === "assigned") {
       currentIndex = 2;
-      recommendedFormKeywords = ["resolve", "comment"];
+      recommendedFormKeywords = ["resolve", "assign", "edit", "comment"];
     } else if (status === "acknowledged" || aiStatus === "verified") {
       currentIndex = 1;
-      recommendedFormKeywords = ["assign", "investigate", "reject"];
+      recommendedFormKeywords = ["assign", "edit", "resolve", "reject"];
     } else {
       currentIndex = 0;
       recommendedFormKeywords =
         aiTriage?.suggestedAction === "reject"
-          ? ["reject", "acknowledge", "assign"]
-          : ["acknowledge", "assign", "reject"];
+          ? ["reject", "acknowledge", "assign", "edit"]
+          : ["acknowledge", "assign", "edit", "reject"];
     }
 
     const isTerminal = isRejected || status === "closed";
@@ -246,19 +246,19 @@ export function resolveTicketFlow(
       },
     ];
     let currentIndex = 0;
-    let recommendedFormKeywords = ["assign", "decision", "review", "start"];
+    let recommendedFormKeywords = ["assign", "decision", "review", "start", "edit"];
     if (isRejected) {
       currentIndex = 0;
-      recommendedFormKeywords = [];
+      recommendedFormKeywords = ["edit"];
     } else if (status === "completed") {
       currentIndex = 3;
-      recommendedFormKeywords = [];
+      recommendedFormKeywords = ["edit"];
     } else if (status === "in_progress") {
       currentIndex = 2;
-      recommendedFormKeywords = ["complete", "note"];
+      recommendedFormKeywords = ["complete", "assign", "edit", "note"];
     } else if (str(row.assigned_to || row.technician)) {
       currentIndex = 1;
-      recommendedFormKeywords = ["start", "decision", "review"];
+      recommendedFormKeywords = ["start", "assign", "complete", "edit", "note"];
     }
     return {
       supported: true,

@@ -9,6 +9,10 @@ import {
   matchesFilterTab,
   resolveTicketFlow,
 } from "../src/components/workspaces/TicketWorkflowTracker";
+import {
+  formatHistoryFieldName,
+  formatHistoryFieldValue,
+} from "../src/components/workspaces/TicketActivityTimeline";
 import { parseWorkflowBlock } from "../src/components/workspaces/CollectionViews";
 import { getProcessTopology } from "../src/components/workspaces/WorkflowProcessGraph";
 
@@ -220,5 +224,23 @@ loop: Thẩm định -> Khởi tạo | Chỉnh sửa ↺
     expect(nonlinear.loops).toEqual([
       { from: "Thẩm định", to: "Khởi tạo", label: "Chỉnh sửa ↺" },
     ]);
+  });
+
+  it("keeps tickets flexible with edit/re-assign keywords and formats immutable history diffs", () => {
+    const resolvedFlow = resolveTicketFlow("incidents", { id: "inc-res", status: "resolved" });
+    expect(resolvedFlow.currentIndex).toBe(4);
+    expect(resolvedFlow.recommendedFormKeywords).toEqual(["verify", "close", "assign", "edit"]);
+
+    const closedFlow = resolveTicketFlow("incidents", { id: "inc-cls", status: "closed" });
+    expect(closedFlow.currentIndex).toBe(5);
+    expect(closedFlow.recommendedFormKeywords).toContain("edit");
+
+    const maintAssigned = resolveTicketFlow("maintenance", { id: "m-2", status: "assigned", assigned_to: "tech-1" });
+    expect(maintAssigned.recommendedFormKeywords).toEqual(["start", "assign", "complete", "edit", "note"]);
+
+    expect(formatHistoryFieldName("assigned_to")).toBe("Người phụ trách");
+    expect(formatHistoryFieldValue("status", "investigating")).toBe("Đang xử lý");
+    expect(formatHistoryFieldValue("severity", "critical")).toBe("Khẩn cấp");
+    expect(formatHistoryFieldValue("assigned_to", "")).toBe("Trống");
   });
 });

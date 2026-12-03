@@ -1173,18 +1173,33 @@ function mergeIncidentSidecarForMember(
   sidecar: Record<string, unknown> | null | undefined,
 ): void {
   if (!sidecar || typeof sidecar !== "object") return;
-  for (const field of ["assigned_to", "assigned_at", "resolution_notes"] as const) {
+  for (const field of [
+    "assigned_to",
+    "assigned_at",
+    "resolution_notes",
+    "internal_notes",
+    "merged_reporter_ids",
+    "merge_notes",
+    "maintenance_record_id",
+  ] as const) {
     const value = (sidecar as Record<string, unknown>)[field];
-    if (value !== undefined && row[field] === undefined) {
-      row[field] = value;
-    } else if (value !== undefined && (row[field] === null || row[field] === "")) {
+    if (value !== undefined && (row[field] === undefined || row[field] === null || row[field] === "")) {
       row[field] = value;
     }
   }
   const internalComments = (sidecar as Record<string, unknown>)["internal_comments"];
+  const existing = Array.isArray(row["comments"]) ? (row["comments"] as unknown[]) : [];
   if (Array.isArray(internalComments) && internalComments.length) {
-    const existing = Array.isArray(row["comments"]) ? (row["comments"] as unknown[]) : [];
-    const merged = [...existing, ...internalComments];
+    const mergedRaw = [...existing, ...internalComments];
+    const seen = new Set<string>();
+    const merged = mergedRaw.filter((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const o = entry as Record<string, unknown>;
+      const key = o["id"] ? String(o["id"]) : JSON.stringify(o);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
     merged.sort((a, b) => {
       const ts = (v: unknown) => {
         const o = v as Record<string, unknown>;
@@ -1532,8 +1547,10 @@ async function widgetDataPayload(
         }
         return row;
       });
+      const resolveCityAssignees =
+        product === "city" && (widget.resource === "incidents" || widget.resource === "maintenance");
       let userNames = new Map<string, string>();
-      if (product === "city" && widget.resource === "incidents") {
+      if (resolveCityAssignees) {
         try {
           const ids = preRows
             .map((r) => String(r["assigned_to"] ?? "").trim())
@@ -1550,13 +1567,15 @@ async function widgetDataPayload(
         resource: widget.resource,
         columns,
         items: preRows.map((row) => {
-          if (product === "city" && widget.resource === "incidents") {
+          if (resolveCityAssignees) {
             const rawId = String(row["assigned_to"] ?? "").trim();
-            const display = rawId ? userNames.get(rawId) : undefined;
-            if (display) {
+            if (rawId) {
               row["assigned_to_id"] = rawId;
-              row["assigned_to_name"] = display;
-              row["assigned_to"] = display;
+              const display = userNames.get(rawId);
+              if (display) {
+                row["assigned_to_name"] = display;
+                row["assigned_to"] = display;
+              }
             } else if (row["assigned_to"] === null || row["assigned_to"] === undefined) {
               // Ensure operator column never looks broken: null -> empty (UI shows Trống)
               row["assigned_to"] = "";
@@ -3720,56 +3739,86 @@ export function registerWorkspacePluginRoutes(
       // Public LDS stays redacted; this merge only happens on the
       // authenticated workspace read path.
       let detailData = record.data.data as Record<string, unknown>;
-      if (entry.snapshot.product === "city" && widget?.resource === "incidents") {
+      if (
+        entry.snapshot.product === "city" &&
+        (widget?.resource === "incidents" || widget?.resource === "maintenance")
+      ) {
         try {
-          const sidecar = await loadIncidentSidecar(context.client, record.data.id);
-          if (sidecar) {
-            const merged = { ...(detailData as object) } as Record<string, unknown>;
-            mergeIncidentSidecarForMember(merged, sidecar);
-            detailData = merged;
-          }
-          // Resolve operator ID -> display name (never show raw ID in UI).
-          const assigneeId = String((detailData as Record<string, unknown>)["assigned_to"] ?? "").trim();
-          if (assigneeId) {
-            try {
-              const names = await batchLoadUserDisplayNames(context.client, [assigneeId]);
-              const display = names.get(assigneeId);
-              if (display) {
-                (detailData as Record<string, unknown>)["assigned_to_id"] = assigneeId;
-                (detailData as Record<string, unknown>)["assigned_to_name"] = display;
-                (detailData as Record<string, unknown>)["assigned_to"] = display;
-              }
-            } catch {
-              // keep raw ID on lookup failure
+          const cloned = { ...(detailData as object) } as Record<string, unknown>;
+          if (widget?.resource === "incidents") {
+            const sidecar = await loadIncidentSidecar(context.client, record.data.id);
+            if (sidecar) {
+              mergeIncidentSidecarForMember(cloned, sidecar);
             }
           }
-          // Resolve comment author IDs -> display names for Activity feed.
-          try {
-            const comments = (detailData as Record<string, unknown>)["comments"];
-            if (Array.isArray(comments) && comments.length) {
-              const authorIds = comments
-                .map((c) => {
-                  const o = c as Record<string, unknown>;
-                  return String(o?.["user_id"] ?? o?.["user_name"] ?? "").trim();
-                })
-                .filter((v) => v && !v.includes(" ") && !v.startsWith("[Hệ thống]") && v.length >= 8);
-              if (authorIds.length) {
-                const authorNames = await batchLoadUserDisplayNames(context.client, authorIds);
-                for (const c of comments as Record<string, unknown>[]) {
+          const isUserLookupId = (v: string) =>
+            Boolean(v && !v.includes(" ") && !v.startsWith("[Hệ thống]") && v.length >= 8);
+          const candidateIds: string[] = [];
+          const assigneeId = String(cloned["assigned_to"] ?? "").trim();
+          if (assigneeId) {
+            cloned["assigned_to_id"] = assigneeId;
+            if (isUserLookupId(assigneeId)) candidateIds.push(assigneeId);
+          }
+          const rawComments = cloned["comments"];
+          if (Array.isArray(rawComments)) {
+            for (const c of rawComments) {
+              if (!c || typeof c !== "object") continue;
+              const co = c as Record<string, unknown>;
+              const uid = String(co["user_id"] ?? co["user_name"] ?? "").trim();
+              if (isUserLookupId(uid)) candidateIds.push(uid);
+              const chList = co["changes"];
+              if (Array.isArray(chList)) {
+                for (const ch of chList) {
+                  if (!ch || typeof ch !== "object") continue;
+                  const cho = ch as Record<string, unknown>;
+                  if (String(cho["field"] ?? "") === "assigned_to") {
+                    const fromVal = String(cho["from"] ?? "").trim();
+                    const toVal = String(cho["to"] ?? "").trim();
+                    if (isUserLookupId(fromVal)) candidateIds.push(fromVal);
+                    if (isUserLookupId(toVal)) candidateIds.push(toVal);
+                  }
+                }
+              }
+            }
+          }
+          if (candidateIds.length) {
+            try {
+              const resolvedNames = await batchLoadUserDisplayNames(context.client, candidateIds);
+              if (assigneeId) {
+                const display = resolvedNames.get(assigneeId);
+                if (display) {
+                  cloned["assigned_to_name"] = display;
+                  cloned["assigned_to"] = display;
+                }
+              }
+              if (Array.isArray(rawComments)) {
+                for (const c of rawComments as Record<string, unknown>[]) {
+                  if (!c || typeof c !== "object") continue;
                   const uid = String(c["user_id"] ?? "").trim();
                   const uname = String(c["user_name"] ?? "").trim();
-                  const lookup = (uid && authorNames.get(uid)) || (uname && authorNames.get(uname));
+                  const lookup =
+                    (uid && resolvedNames.get(uid)) || (uname && resolvedNames.get(uname));
                   if (lookup) {
                     if (!c["user_id"] && uid) c["user_id"] = uid;
                     c["user_name"] = lookup;
                     c["author_display"] = lookup;
                   }
+                  if (Array.isArray(c["changes"])) {
+                    for (const ch of c["changes"] as Record<string, unknown>[]) {
+                      if (!ch || typeof ch !== "object" || String(ch["field"] ?? "") !== "assigned_to") continue;
+                      const f = String(ch["from"] ?? "").trim();
+                      const t = String(ch["to"] ?? "").trim();
+                      if (f && resolvedNames.get(f)) ch["from"] = resolvedNames.get(f);
+                      if (t && resolvedNames.get(t)) ch["to"] = resolvedNames.get(t);
+                    }
+                  }
                 }
               }
+            } catch {
+              // best effort
             }
-          } catch {
-            // best effort
           }
+          detailData = cloned;
         } catch {
           // Best effort: fall back to public projection rather than failing detail.
         }
