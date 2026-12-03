@@ -1214,26 +1214,87 @@ function mergeIncidentSidecarForMember(
   }
 }
 
+function combineIncidentSidecars(
+  docs: Array<{ data: CapabilityRecord }>,
+): Record<string, unknown> | null {
+  const valid = docs.filter(
+    (item) => item.data.datasetId === "city-incident-internal" && !item.data.deletedAt,
+  );
+  if (!valid.length) return null;
+  const sorted = [...valid].sort((a, b) => {
+    const ta = Date.parse(String((a.data.data as any)?.updated_at ?? a.data.updatedAt ?? a.data.createdAt ?? "")) || 0;
+    const tb = Date.parse(String((b.data.data as any)?.updated_at ?? b.data.updatedAt ?? b.data.createdAt ?? "")) || 0;
+    return ta - tb;
+  });
+  const combined: Record<string, unknown> = {};
+  const comments: unknown[] = [];
+  const mergedIds: string[] = [];
+  for (const item of sorted) {
+    const d = (item.data.data || {}) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(d)) {
+      if (k === "internal_comments" || k === "merged_reporter_ids") continue;
+      if (v !== undefined && v !== null && v !== "") combined[k] = v;
+    }
+    if (Array.isArray(d["internal_comments"])) comments.push(...(d["internal_comments"] as unknown[]));
+    if (Array.isArray(d["merged_reporter_ids"])) {
+      for (const m of d["merged_reporter_ids"]) {
+        if (m) mergedIds.push(String(m));
+      }
+    }
+  }
+  if (comments.length) {
+    const seen = new Set<string>();
+    combined["internal_comments"] = comments.filter((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const key = (entry as Record<string, unknown>)["id"]
+        ? String((entry as Record<string, unknown>)["id"])
+        : JSON.stringify(entry);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  if (mergedIds.length) combined["merged_reporter_ids"] = [...new Set(mergedIds)].sort();
+  return combined;
+}
+
 async function loadIncidentSidecar(
   client: SynapseOneClient,
   incidentId: string,
 ): Promise<Record<string, unknown> | null> {
-  const ids = [`internal-${incidentId}`, incidentId];
-  for (const id of ids) {
-    try {
-      const doc = await getDocumentOrNull<CapabilityRecord>(client, COLLECTIONS.records, id);
-      if (doc && doc.data.datasetId === "city-incident-internal" && !doc.data.deletedAt) {
-        return doc.data.data as Record<string, unknown>;
+  const found: Array<{ data: CapabilityRecord }> = [];
+  try {
+    const docs = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+      where: {
+        and: [
+          { datasetId: "city-incident-internal" },
+          {
+            or: [
+              { id: `internal-${incidentId}` },
+              { id: incidentId },
+              { "data.incident_id": incidentId },
+              { "data.id": `internal-${incidentId}` },
+            ],
+          },
+        ],
+      },
+      limit: 50,
+    });
+    found.push(...docs.items);
+  } catch {
+    // Fallback to direct lookup below
+  }
+  if (!found.length) {
+    for (const id of [`internal-${incidentId}`, incidentId]) {
+      try {
+        const doc = await getDocumentOrNull<CapabilityRecord>(client, COLLECTIONS.records, id);
+        if (doc && doc.data.datasetId === "city-incident-internal") found.push({ data: doc.data });
+      } catch {
+        continue;
       }
-      // Fallback: sidecar stored under primary id in internal dataset (legacy)
-      if (doc && doc.data.datasetId === "city-incident-internal") {
-        return doc.data.data as Record<string, unknown>;
-      }
-    } catch {
-      continue;
     }
   }
-  return null;
+  return combineIncidentSidecars(found);
 }
 
 async function batchLoadIncidentSidecars(
@@ -1242,19 +1303,41 @@ async function batchLoadIncidentSidecars(
 ): Promise<Map<string, Record<string, unknown>>> {
   const result = new Map<string, Record<string, unknown>>();
   if (!incidentIds.length) return result;
-  // Batch via OR query; fallback to per-id fetch on failure (keeps list fast).
   try {
+    const slice = incidentIds.slice(0, 50);
     const docs = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
       where: {
-        or: incidentIds.slice(0, 50).flatMap((id) => [{ id: `internal-${id}` }, { id }]),
+        and: [
+          { datasetId: "city-incident-internal" },
+          {
+            or: slice.flatMap((id) => [
+              { id: `internal-${id}` },
+              { id },
+              { "data.incident_id": id },
+              { "data.id": `internal-${id}` },
+            ]),
+          },
+        ],
       },
-      limit: 100,
+      limit: 200,
     });
+    const grouped = new Map<string, Array<{ data: CapabilityRecord }>>();
     for (const item of docs.items) {
       if (item.data.datasetId !== "city-incident-internal" || item.data.deletedAt) continue;
       const data = item.data.data as Record<string, unknown>;
-      const incidentId = String(data?.["incident_id"] ?? item.data.id.replace(/^internal-/, ""));
-      if (incidentId && !result.has(incidentId)) result.set(incidentId, data);
+      const incId = String(
+        data?.["incident_id"] ??
+          (typeof data?.["id"] === "string" ? data["id"].replace(/^internal-/, "") : "") ??
+          item.data.id.replace(/^internal-/, ""),
+      );
+      if (!incId) continue;
+      const bucket = grouped.get(incId) || [];
+      bucket.push(item);
+      grouped.set(incId, bucket);
+    }
+    for (const [incId, bucket] of grouped.entries()) {
+      const merged = combineIncidentSidecars(bucket);
+      if (merged) result.set(incId, merged);
     }
   } catch {
     // Fallback handled by caller (per-row, best effort)
@@ -1282,15 +1365,21 @@ async function batchLoadUserDisplayNames(
   if (!uniq.length) return result;
   try {
     const docs = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
-      where: { or: uniq.map((id) => ({ id })) },
+      where: {
+        or: uniq.flatMap((v) => [{ id: v }, { "data.username": v }, { "data.email": v }]),
+      },
       limit: 100,
     });
     for (const item of docs.items) {
       if (item.data.deletedAt) continue;
-      // city-users dataset (member directory); accept any dataset that carries full_name/username
       const data = item.data.data as Record<string, unknown>;
       const name = userDisplayName(data);
-      if (name) result.set(String(item.data.id), name);
+      if (!name) continue;
+      result.set(String(item.data.id), name);
+      const uname = String(data["username"] ?? "").trim();
+      const email = String(data["email"] ?? "").trim();
+      if (uname) result.set(uname, name);
+      if (email) result.set(email, name);
     }
   } catch {
     // best effort
@@ -1554,7 +1643,7 @@ async function widgetDataPayload(
         try {
           const ids = preRows
             .map((r) => String(r["assigned_to"] ?? "").trim())
-            .filter((v) => v && !v.includes(" ") && v.length >= 8);
+            .filter((v) => v && !v.includes(" ") && v.length >= 3);
           userNames = await batchLoadUserDisplayNames(context.client, ids);
         } catch {
           userNames = new Map();
@@ -3752,7 +3841,7 @@ export function registerWorkspacePluginRoutes(
             }
           }
           const isUserLookupId = (v: string) =>
-            Boolean(v && !v.includes(" ") && !v.startsWith("[Hệ thống]") && v.length >= 8);
+            Boolean(v && !v.includes(" ") && !v.startsWith("[Hệ thống]") && v.length >= 3);
           const candidateIds: string[] = [];
           const assigneeId = String(cloned["assigned_to"] ?? "").trim();
           if (assigneeId) {
