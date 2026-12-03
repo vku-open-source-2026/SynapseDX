@@ -1387,12 +1387,38 @@ async function batchLoadUserDisplayNames(
   return result;
 }
 
+const OPERATIONAL_DRAFT_READ_ROLES = new Set([
+  "admin",
+  "manager",
+  "operator",
+  "technician",
+  "responder",
+]);
+
+/**
+ * Operational workspace roles (excluding `volunteer`) may inspect unpublished
+ * (`published: false`) operational records of their installed product once
+ * workspace membership & plugin authorization succeeded.
+ */
+function canWorkspaceReadProductDrafts(
+  effectiveRoles: readonly string[] | undefined,
+  datasetId: string,
+  product: WorkspacePluginRecord["product"],
+): boolean {
+  if (!effectiveRoles?.some((role) => OPERATIONAL_DRAFT_READ_ROLES.has(role))) {
+    return false;
+  }
+  const prefix = product === "city" ? "city-" : "sos-";
+  return datasetId.startsWith(prefix);
+}
+
 async function widgetDataPayload(
   context: WorkspaceContext,
   config: ServiceConfig,
   req: Request,
   product: WorkspacePluginRecord["product"],
   widget: WorkspaceWidget,
+  effectiveRoles?: readonly string[],
 ): Promise<Record<string, unknown>> {
       if (!widget.resource)
         throw apiError(
@@ -1585,11 +1611,18 @@ async function widgetDataPayload(
         });
       if (status)
         clauses.push({ field: "data.status", op: "eq", value: status });
+      const baseWhere = canWorkspaceReadProductDrafts(
+        effectiveRoles,
+        dataset.data.id,
+        product,
+      )
+        ? { datasetId: dataset.data.id }
+        : readableRecordsWhere(dataset.data, context.caller);
       const result = await queryDocuments<CapabilityRecord>(
         context.client,
         COLLECTIONS.records,
         {
-          where: { and: [readableRecordsWhere(dataset.data, context.caller), ...clauses] },
+          where: { and: [baseWhere, ...clauses] },
           orderBy: {
             field: !sortBy || sortBy === "id" ? "id" : `data.${sortBy}`,
             direction: sortDirection as "asc" | "desc",
@@ -3207,6 +3240,7 @@ export function registerWorkspacePluginRoutes(
           req,
           plugin.record.product,
           widget,
+          roles,
         ),
       );
     }),
@@ -3703,13 +3737,20 @@ export function registerWorkspacePluginRoutes(
         if (!dataset.data.id.startsWith(prefix)) {
           throw apiError(404, "not_found", "reference source not configured");
         }
+        const refBaseWhere = canWorkspaceReadProductDrafts(
+          entry.effectiveRoles,
+          dataset.data.id,
+          entry.snapshot.product,
+        )
+          ? { datasetId: dataset.data.id }
+          : readableRecordsWhere(dataset.data, context.caller);
         const documents = await collectAll<CapabilityRecord>(
           context.client,
           COLLECTIONS.records,
           {
             where: {
               and: [
-                readableRecordsWhere(dataset.data, context.caller),
+                refBaseWhere,
                 { deletedAt: { exists: false } },
               ],
             },
@@ -3820,7 +3861,14 @@ export function registerWorkspacePluginRoutes(
         !record ||
         record.data.datasetId !== mapping.dataset ||
         record.data.deletedAt ||
-        !canReadCapabilityRecord(dataset.data, context.caller, record.data)
+        !(
+          canReadCapabilityRecord(dataset.data, context.caller, record.data) ||
+          canWorkspaceReadProductDrafts(
+            entry.effectiveRoles,
+            dataset.data.id,
+            entry.snapshot.product,
+          )
+        )
       )
         throw apiError(404, "not_found", "record not found");
       // Redmine-style member view: merge private sidecar so operator,
@@ -3995,6 +4043,7 @@ export function registerWorkspacePluginRoutes(
           req,
           entry.snapshot.product,
           widget,
+          entry.effectiveRoles,
         ),
       );
     }),
