@@ -61,6 +61,9 @@ export interface ServiceConfig {
   hasServiceCredential: boolean;
   idempotencyTtlSeconds: number;
   idempotencyEnabled: boolean;
+  /** Route legacy PATCH record updates through the protected mutation path. */
+  protectedPatch: boolean;
+  protectedCreate: boolean;
   maxPageSize: number;
   requestTimeoutMs: number;
   /** Public Tier-2 origin used when Tier-1 schedules call back into Tier 2. */
@@ -458,6 +461,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     hasServiceCredential: Boolean(serviceToken || serviceApiKey),
     idempotencyTtlSeconds: intValue(env.SYNAPSEDX_IDEMPOTENCY_TTL_SECONDS, 86400, 60, 604800),
     idempotencyEnabled: boolValue(env.SYNAPSEDX_IDEMPOTENCY_ENABLED, true),
+    protectedPatch: boolValue(env.SYNAPSEDX_PROTECTED_PATCH, true),
+    protectedCreate: boolValue(env.SYNAPSEDX_PROTECTED_CREATE, true),
     maxPageSize: intValue(env.SYNAPSEDX_MAX_PAGE_SIZE, 500, 1, 1000),
     requestTimeoutMs: intValue(env.SYNAPSEDX_REQUEST_TIMEOUT_MS, 20000, 1000, 120000),
     publicUrl,

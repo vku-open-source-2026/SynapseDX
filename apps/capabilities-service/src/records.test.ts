@@ -172,6 +172,25 @@ test('protected record creation uses create-only version semantics', async () =>
   }
 });
 
+test('legacy PATCH is routed through the protected mutation contract when enabled', async () => {
+  const harness = await startHarness({ SYNAPSEDX_PROTECTED_PATCH: 'true' });
+  try {
+    await createDataset(harness, { slug: 'protected-patch', name: 'Protected patch' });
+    const created = await api(harness, '/v1/capabilities/datasets/protected-patch/records', {
+      method: 'POST', token: 'user-token', body: { id: 'legacy-1', data: { status: 'open' } },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const updated = await api(harness, '/v1/capabilities/datasets/protected-patch/records/legacy-1', {
+      method: 'PATCH', token: 'user-token', body: { data: { status: 'closed' } },
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.data.status, 'closed');
+    assert.equal(harness.fake.protectedOperations.size, 2);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('publish:false withholds a record from the public projection on create and update', async () => {
   const harness = await startHarness();
   try {

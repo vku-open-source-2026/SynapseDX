@@ -419,10 +419,35 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
       };
       let saved: StoredDocument<CapabilityRecord>;
       try {
-        const document = await client.base.createDocument(COLLECTIONS.records, {
-          id, data: record as unknown as Record<string, unknown>,
-        });
-        saved = { id: document.id, version: document.version, data: document.data as unknown as CapabilityRecord };
+        if (config.protectedCreate) {
+          const result = await client.http.call(
+            'PUT',
+            `/v1/base/collections/${encodeURIComponent(COLLECTIONS.records)}/documents/${encodeURIComponent(id)}/protected`,
+            {
+              data: record,
+              ifVersion: 0,
+              operation_id: idempotencyKey || `record.create:${id}:${randomUUID()}`,
+              request_fingerprint: requestFingerprint('POST', req.path, body),
+              audit_action: 'record.create',
+              correlation_id: correlationIdOf(req),
+            },
+            {
+              headers: {
+                'x-synapseone-product': 'synapsedx',
+                'x-synapseone-actor': principal.userId || principal.subject,
+                ...(principal.sourceTenantKey || principal.org
+                  ? { 'x-synapseone-org': principal.sourceTenantKey || principal.org || '' }
+                  : {}),
+              },
+            },
+          ) as { id: string; version: number };
+          saved = { id: String(result.id || id), version: Number(result.version), data: record };
+        } else {
+          const document = await client.base.createDocument(COLLECTIONS.records, {
+            id, data: record as unknown as Record<string, unknown>,
+          });
+          saved = { id: document.id, version: document.version, data: document.data as unknown as CapabilityRecord };
+        }
       } catch (error) {
         if (error instanceof SynapseOneError && error.status === 409) throw apiError(409, 'record_already_exists', 'record already exists');
         throw error;
@@ -627,18 +652,45 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
         updatedAt: now,
         ...(publish !== undefined ? { published: publish } : {}),
       };
-      const savedDoc = await client.base.updateDocument(COLLECTIONS.records, document.id, {
-        data: updated as unknown as Record<string, unknown>,
-        ifVersion: requestedVersion ?? document.version,
-      }).catch((error: unknown) => {
-        if (error instanceof SynapseOneError && error.status === 409) {
-          throw apiError(409, 'version_conflict', 'the record was modified by another request');
-        }
-        throw error;
-      });
-      const saved: StoredDocument<CapabilityRecord> = {
-        id: savedDoc.id, version: savedDoc.version, data: savedDoc.data as unknown as CapabilityRecord,
-      };
+      let saved: StoredDocument<CapabilityRecord>;
+      if (config.protectedPatch) {
+        const operationId = idempotencyKey || `record.update:${document.id}:${randomUUID()}`;
+        const result = await client.http.call(
+          'PUT',
+          `/v1/base/collections/${encodeURIComponent(COLLECTIONS.records)}/documents/${encodeURIComponent(document.id)}/protected`,
+          {
+            data: updated,
+            ifVersion: requestedVersion ?? document.version,
+            operation_id: operationId,
+            request_fingerprint: requestFingerprint('PATCH', req.path, body),
+            audit_action: 'record.update',
+            correlation_id: correlationIdOf(req),
+          },
+          {
+            headers: {
+              'x-synapseone-product': 'synapsedx',
+              'x-synapseone-actor': principal.userId || principal.subject,
+              ...(principal.sourceTenantKey || principal.org
+                ? { 'x-synapseone-org': principal.sourceTenantKey || principal.org || '' }
+                : {}),
+            },
+          },
+        ) as { id: string; version: number; data?: CapabilityRecord };
+        saved = { id: String(result.id || document.id), version: Number(result.version), data: updated };
+      } else {
+        const savedDoc = await client.base.updateDocument(COLLECTIONS.records, document.id, {
+          data: updated as unknown as Record<string, unknown>,
+          ifVersion: requestedVersion ?? document.version,
+        }).catch((error: unknown) => {
+          if (error instanceof SynapseOneError && error.status === 409) {
+            throw apiError(409, 'version_conflict', 'the record was modified by another request');
+          }
+          throw error;
+        });
+        saved = {
+          id: savedDoc.id, version: savedDoc.version, data: savedDoc.data as unknown as CapabilityRecord,
+        };
+      }
       await syncRecordGeo(client, dataset, saved.data, extracted.geometry);
       const projected = await projectAfterChange(
         client, dataset, saved.data, wasPublished, undefined, correlationIdOf(req), idempotencyKey,
