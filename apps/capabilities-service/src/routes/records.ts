@@ -559,6 +559,26 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
       },
     ) as { id: string; version: number; created: boolean; replayed: boolean; audit?: unknown };
 
+    // Preserve ordinary publication behaviour for public datasets. The
+    // protected write is already committed; a projection failure returns 502
+    // so the caller can retry the same operation, which replays the committed
+    // mutation and retries the projection instead of duplicating the write.
+    if (dataset.public && dataset.status === 'published') {
+      const wasPublished = document ? isRecordPublished(dataset, document.data) : false;
+      try {
+        await projectAfterChange(
+          client,
+          dataset,
+          nextRecord,
+          wasPublished,
+          result.version,
+          correlationIdOf(req),
+        );
+      } catch {
+        throw apiError(502, 'projection_failed', 'the record was committed but its public projection could not be updated; retry the same operation');
+      }
+    }
+
     const saved: StoredDocument<CapabilityRecord> = {
       id: recordId,
       version: result.version,

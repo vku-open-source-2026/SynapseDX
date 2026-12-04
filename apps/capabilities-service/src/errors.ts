@@ -28,6 +28,7 @@ export type ErrorCode =
   | "version_required"
   | "protected_envelope_required"
   | "protected_history_forbidden"
+  | "projection_failed"
   | "action_not_registered"
   | "action_governance"
   | "query_source_invalid"
