@@ -5,6 +5,7 @@ import {
   type StudioAction,
 } from "./studio-actions";
 import { COMMON_SOURCES, commonSource } from "./common-builder";
+import { sosActionAllowed } from "./product-action-catalog";
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /**
@@ -208,6 +209,46 @@ export const PRODUCT_RESOURCES: Record<
       path: "/v1/emergency/mutual-aid",
       dataset: "sos-mutual-aid-requests",
     },
+    {
+      key: "tickets",
+      path: "/v1/emergency/tickets",
+      dataset: "sos-operational-tickets",
+    },
+    {
+      key: "damage",
+      path: "/v1/emergency/damage-assessments",
+      dataset: "sos-damage-assessments",
+    },
+    {
+      key: "readiness",
+      path: "/v1/emergency/preparedness/readiness",
+      dataset: "sos-readiness-items",
+    },
+    {
+      key: "recovery",
+      path: "/v1/emergency/recovery/projects",
+      dataset: "sos-recovery-projects",
+    },
+    {
+      key: "needs",
+      path: "/v1/emergency/recovery/needs",
+      dataset: "sos-needs-assessments",
+    },
+    {
+      key: "communicationGroups",
+      path: "/v1/emergency/communications/groups",
+      dataset: "sos-communication-groups",
+    },
+    {
+      key: "operationalPeriods",
+      path: "/v1/emergency/periods",
+      dataset: "sos-operational-periods",
+    },
+    {
+      key: "alerts",
+      path: "/v1/emergency/alerts",
+      dataset: "sos-alerts",
+    },
   ],
 };
 
@@ -398,6 +439,12 @@ export interface WorkspaceWidget {
   columns?: string[];
   fields?: WorkspaceWidgetField[];
   action?: WidgetAction;
+  /**
+   * Direct signed Tier-3 domain action binding. When present the form is
+   * executed through the registered product-action bridge instead of a
+   * workflow artifact or raw dataset write.
+   */
+  productAction?: { resource: string; action: string };
   width?: WidgetWidth;
   /**
    * Internal binding to an organization-owned workflow artifact managed by the
@@ -868,6 +915,7 @@ const WIDGET_KEYS = [
   "workflowArtifactChecksum",
   "workflowArtifactPortableChecksum",
   "workflowRef",
+  "productAction",
 ] as const;
 
 const WORKFLOW_ARTIFACT_ID_RE = /^[A-Za-z0-9_-]{8,120}$/;
@@ -1053,6 +1101,7 @@ function validateWidget(
       "workflowArtifactId",
       "workflowRef",
       "presentation",
+      "productAction",
     ])
       allowed.add(key);
   for (const key of Object.keys(raw)) {
@@ -1460,6 +1509,30 @@ function validateWidget(
       "invalid_widget",
       "a form binds either workflowArtifactId or workflowRef, not both",
     );
+  }
+  if (raw.productAction !== undefined) {
+    if (raw.workflowArtifactId !== undefined || raw.workflowRef !== undefined) {
+      throw apiError(
+        400,
+        "invalid_widget",
+        "a form binds either a workflow artifact or a product action, not both",
+      );
+    }
+    const value = raw.productAction;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw apiError(400, "invalid_widget", "productAction must be an object");
+    }
+    const action = value as Record<string, unknown>;
+    const keys = Object.keys(action);
+    if (keys.length !== 2 || !keys.includes("resource") || !keys.includes("action")) {
+      throw apiError(400, "invalid_widget", "productAction requires exactly resource and action");
+    }
+    const resource = String(action.resource ?? "").trim();
+    const name = String(action.action ?? "").trim();
+    if (!sosActionAllowed(resource, name)) {
+      throw apiError(400, "invalid_widget", "productAction is not a registered SOS action");
+    }
+    widget.productAction = { resource, action: name };
   }
   if (
     raw.workflowArtifactRevision !== undefined ||

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -31,6 +31,8 @@ import { Card, EmptyState, Skeleton } from "../components/ui";
 import { useAuthStore } from "../stores/authStore";
 import { fetchInstalled, fetchWorkspaceAccess } from "../lib/workspacesApi";
 import { cn } from "../lib/utils";
+import { useI18n } from "../lib/i18n-context";
+import { localizeWorkspacePages } from "../lib/workspaceI18n";
 
 const APPS = {
   city: {
@@ -57,6 +59,7 @@ const APPS = {
 export function WorkspacePage() {
   const navigate = useNavigate(),
     search = useSearch({ from: "/workspace" });
+  const { lang } = useI18n();
   const session = useAuthStore((state) => state.session),
     context = useAuthStore((state) => state.context),
     fetchContext = useAuthStore((state) => state.fetchContext),
@@ -92,7 +95,10 @@ export function WorkspacePage() {
       ? search.product
       : apps[0];
   const granted = !!app && apps.includes(app);
-  const pages = (installed.data || []).filter((page) => page.product === app);
+  const pages = useMemo(
+    () => localizeWorkspacePages((installed.data || []).filter((page) => page.product === app), lang),
+    [installed.data, app, lang],
+  );
   const common = pages.find((page) => page.slug === `${app}-common-workspace`);
   const page = search.page
     ? pages.find((page) => page.slug === search.page)

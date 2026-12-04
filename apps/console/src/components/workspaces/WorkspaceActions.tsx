@@ -29,6 +29,8 @@ import {
 import { uploadWidgetFile, downloadWidgetFile, fetchWidgetData, executeFormWidget } from "../../lib/workspacesApi";
 import { fetchReferenceOptions } from "../../lib/workspacesApi";
 import { actionReferenceErrors, MAX_ACTION_EXECUTIONS } from "../../lib/studioActions";
+import { useI18n } from "../../lib/i18n-context";
+import { localizeWorkspaceError } from "../../lib/workspaceI18n";
 
 type FormSetter = (values: Record<string, unknown> | null) => void;
 export const WorkspaceActions = createContext<{
@@ -57,6 +59,7 @@ export function WorkspaceActionProvider({
   openForm: (widget: RuntimeWidget) => void;
   children: ReactNode;
 }) {
+  const { lang } = useI18n();
   const selection = useContext(RecordSelection),
     pages = useContext(WorkspaceNavigation),
     modules = useContext(WorkspaceModules);
@@ -435,15 +438,15 @@ export function WorkspaceActionProvider({
           setNotice({
             title:
               state.current.widgets.find((w) => w.id === id)?.title ||
-              "Action completed",
+              lang === "vi" ? "Đã hoàn thành thao tác" : "Action completed",
             result,
           });
         return result;
       } catch (e) {
         if (!options.silent)
           setNotice({
-            title: "Action unavailable",
-            error: (e as Error).message,
+            title: lang === "vi" ? "Thao tác không khả dụng" : "Action unavailable",
+            error: localizeWorkspaceError(e, lang),
           });
         throw e;
       }

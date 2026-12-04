@@ -10,6 +10,8 @@ import {
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { EmptyState, Skeleton } from "../ui";
+import { useI18n } from "../../lib/i18n-context";
+import { workspaceFieldLabel, workspaceStatusLabel } from "../../lib/workspaceI18n";
 
 export function fieldLabel(name: string) {
   return name.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
@@ -44,6 +46,7 @@ export function RecordTable({
   const [sort, setSort] = useState<{ field: string; asc: boolean } | null>(
     null,
   );
+  const { lang } = useI18n();
   const columns = (widget.columns || data?.columns || []).filter(
     (column) => column !== "id",
   );
@@ -64,7 +67,7 @@ export function RecordTable({
   if (preview)
     return (
       <div className="rounded-xl border border-dx-line bg-dx-subtle p-5 text-xs text-dx-muted">
-        Searchable records · {columns.map(fieldLabel).join(" / ")} · Details and
+        Searchable records · {columns.map((column) => workspaceFieldLabel(column, lang)).join(" / ")} · Details and
         actions
       </div>
     );
@@ -118,7 +121,7 @@ export function RecordTable({
                       })
                     }
                   >
-                    {fieldLabel(column)}
+                    {workspaceFieldLabel(column, lang)}
                     <ArrowUpDown size={11} />
                   </button>
                 </th>
@@ -147,7 +150,7 @@ export function RecordTable({
                           statusTone(row[column])
                         }
                       >
-                        {safeCellText(row[column])}
+                        {workspaceStatusLabel(row[column], lang)}
                       </span>
                     ) : i === 0 ? (
                       <button
@@ -159,7 +162,7 @@ export function RecordTable({
                       </button>
                     ) : (
                       <span className="text-dx-muted">
-                        {safeCellText(row[column])}
+                        {workspaceStatusLabel(row[column], lang)}
                       </span>
                     )}
                   </td>
