@@ -259,6 +259,16 @@ export const PRODUCT_RESOURCES: Record<
       path: "/v1/emergency/observations",
       dataset: "sos-observations",
     },
+    {
+      key: "scenarios",
+      path: "/v1/emergency/scenarios",
+      dataset: "sos-impact-scenarios",
+    },
+    {
+      key: "correctiveActions",
+      path: "/v1/emergency/corrective-actions",
+      dataset: "sos-corrective-actions",
+    },
   ],
 };
 

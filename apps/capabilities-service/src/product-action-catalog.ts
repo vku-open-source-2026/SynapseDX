@@ -48,6 +48,9 @@ export const SOS_ACTIONS: Record<string, readonly string[]> = {
   resources: ["demobilize"],
   sources: ["create", "list", "get", "health_report", "observation_ingest"],
   observations: ["list", "get"],
+  scenarios: ["create", "list", "get", "review"],
+  "corrective-actions": ["create", "list", "get", "transition"],
+  events: ["replay"],
 };
 
 export const SOS_ROLE_PRIORITY = ["admin", "manager", "operator", "responder", "volunteer"] as const;
