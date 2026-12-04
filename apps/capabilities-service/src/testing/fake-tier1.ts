@@ -1242,16 +1242,16 @@ export class FakeTier1 {
       }
       const map = this.collection(name);
       const current = map.get(id);
-      if (!current) return this.json(res, 404, { error: 'not_found' });
-      if (body?.ifVersion !== undefined && Number(body.ifVersion) !== current.version) {
+      if (!current && Number(body?.ifVersion) !== 0) return this.json(res, 404, { error: 'not_found' });
+      if (current && body?.ifVersion !== undefined && Number(body.ifVersion) !== current.version) {
         return this.json(res, 409, { error: 'version_conflict', currentVersion: current.version });
       }
-      const data = (body?.data ?? body?.object ?? current.data) as Json;
-      const doc = this.saveDoc(name, id, data, current.version + 1, current.createdAt);
+      const data = (body?.data ?? body?.object ?? current?.data ?? {}) as Json;
+      const doc = this.saveDoc(name, id, data, current ? current.version + 1 : 1, current?.createdAt || nowIso());
       const result = {
         id,
         version: doc.version,
-        created: false,
+        created: !current,
         replayed: false,
         audit: { operation_id: operationId, audit_id: `audit-${operationId}`, committed: true, replayed: false },
       };

@@ -121,6 +121,57 @@ test('protected record updates replay the committed operation and reject a confl
   }
 });
 
+test('protected record creation uses create-only version semantics', async () => {
+  const harness = await startHarness();
+  try {
+    await createDataset(harness, { slug: 'protected-create', name: 'Protected create' });
+    const payload = {
+      data: { status: 'reserved', name: 'New resource' },
+      ifVersion: 0,
+      operation_id: 'op-create-1',
+      request_fingerprint: 'sha256:create-1',
+      audit_action: 'resource.register',
+    };
+    const created = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-create/records/new-1/protected',
+      {
+        method: 'PUT', token: 'user-token', body: payload,
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal(created.body.created, true);
+    assert.equal(created.body.version, 1);
+    assert.equal(created.body.data.status, 'reserved');
+
+    const replay = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-create/records/new-1/protected',
+      {
+        method: 'PUT', token: 'user-token', body: payload,
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.replayed, true);
+    assert.equal(replay.body.version, 1);
+
+    const missing = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-create/records/other-1/protected',
+      {
+        method: 'PUT', token: 'user-token',
+        body: { ...payload, operation_id: 'op-create-2', request_fingerprint: 'sha256:create-2', ifVersion: 3 },
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(missing.status, 404);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('publish:false withholds a record from the public projection on create and update', async () => {
   const harness = await startHarness();
   try {

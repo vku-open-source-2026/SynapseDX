@@ -478,12 +478,19 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const { caller, client, principal } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
     const recordId = validateRecordId(String(req.params.recordId));
-    const document = await loadRecord({ client }, dataset, recordId);
+    const existing = await getDocumentOrNull<CapabilityRecord>(client, COLLECTIONS.records, recordId);
+    if (existing && existing.data.datasetId !== dataset.id) {
+      throw apiError(404, 'record_not_found', 'record not found');
+    }
+    const document = existing;
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
     const requestedVersion = expectedVersion(req, body);
     if (requestedVersion === undefined) {
       throw apiError(428, 'version_required', 'protected record updates require If-Match or ifVersion');
+    }
+    if (!document && requestedVersion !== 0) {
+      throw apiError(404, 'record_not_found', 'record not found');
     }
     // Do not reject a stale-looking version before the durable operation
     // ledger is consulted: an identical retry must replay its committed
@@ -512,11 +519,13 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
       ? assertedOrg
       : (principal.sourceTenantKey || principal.org || principal.tenantKey);
     const now = new Date().toISOString();
+    const createdAt = document?.data.createdAt || document?.createdAt || now;
     const nextRecord: CapabilityRecord = {
-      ...document.data,
-      id: document.id,
+      ...(document?.data || { id: recordId, datasetId: dataset.id, data: {}, createdAt: now }),
+      id: recordId,
       datasetId: dataset.id,
-      data: { ...(document.data.data || {}), ...data },
+      data: { ...(document?.data.data || {}), ...data },
+      createdAt,
       updatedAt: now,
     };
     // `http.call` is the stable SDK escape hatch; it already accepts per-call
@@ -524,7 +533,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     // newer named `setProtectedDocument` helper.
     const result = await client.http.call(
       'PUT',
-      `/v1/base/collections/${encodeURIComponent(COLLECTIONS.records)}/documents/${encodeURIComponent(document.id)}/protected`,
+      `/v1/base/collections/${encodeURIComponent(COLLECTIONS.records)}/documents/${encodeURIComponent(recordId)}/protected`,
       {
         data: nextRecord,
         ifVersion: requestedVersion,
@@ -535,7 +544,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
         reason: typeof body.reason === 'string' ? body.reason.slice(0, 2000) : undefined,
         product_metadata: {
           dataset_id: dataset.id,
-          record_id: document.id,
+          record_id: recordId,
           requested_action: action,
           requested_by: actor,
           organization_id: organization,
@@ -551,15 +560,16 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     ) as { id: string; version: number; created: boolean; replayed: boolean; audit?: unknown };
 
     const saved: StoredDocument<CapabilityRecord> = {
-      id: document.id,
+      id: recordId,
       version: result.version,
       data: nextRecord,
-      createdAt: document.createdAt || document.data.createdAt,
+      createdAt,
       updatedAt: now,
     };
     setVersionHeaders(res, result.version);
     res.json({
       ...recordResponse(saved),
+      created: result.created,
       replayed: result.replayed,
       audit: result.audit ?? null,
     });
