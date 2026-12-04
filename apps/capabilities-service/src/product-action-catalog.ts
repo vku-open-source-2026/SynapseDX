@@ -45,7 +45,7 @@ export const SOS_ACTIONS: Record<string, readonly string[]> = {
   periods: ["create", "list", "get", "handover"],
   alerts: ["create", "list", "get", "reclassify", "classify"],
   incidents: ["fuse"],
-  resources: ["demobilize"],
+  resources: ["reserve", "allocate", "assign", "release", "compensate", "demobilize"],
   sources: ["create", "list", "get", "health_report", "observation_ingest"],
   observations: ["list", "get"],
   scenarios: ["create", "list", "get", "review"],

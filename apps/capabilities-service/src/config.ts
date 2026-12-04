@@ -65,6 +65,12 @@ export interface ServiceConfig {
   requestTimeoutMs: number;
   /** Public Tier-2 origin used when Tier-1 schedules call back into Tier 2. */
   publicUrl: string;
+  /** Optional signed bridge to the SOS domain-action endpoint. */
+  sosActions?: {
+    baseUrl: string;
+    secret: string;
+    timeoutMs: number;
+  };
   geocoder?: GeocoderConfig;
   /** Faststore TTL for normalized geocoder responses. */
   geoCacheTtlSeconds: number;
@@ -380,6 +386,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     'SYNAPSEDX_PUBLIC_URL',
     allowLocal,
   );
+  const sosActionsUrl = env.SYNAPSEDX_SOS_ACTIONS_URL?.trim() || '';
+  const sosDelegationSecret = env.SYNAPSEDX_SOS_DELEGATION_SECRET?.trim() || '';
+  if (Boolean(sosActionsUrl) !== Boolean(sosDelegationSecret)) {
+    throw new Error('SYNAPSEDX_SOS_ACTIONS_URL and SYNAPSEDX_SOS_DELEGATION_SECRET must be configured together');
+  }
+  if (sosDelegationSecret && sosDelegationSecret.length < 32) {
+    throw new Error('SYNAPSEDX_SOS_DELEGATION_SECRET must be at least 32 characters');
+  }
+  const sosActions = sosActionsUrl
+    ? {
+        baseUrl: assertPublicDependency(sosActionsUrl, 'SYNAPSEDX_SOS_ACTIONS_URL', allowLocal),
+        secret: sosDelegationSecret,
+        timeoutMs: intValue(env.SYNAPSEDX_SOS_ACTIONS_TIMEOUT_MS, 15000, 1000, 60000),
+      }
+    : undefined;
   const turnstileSecret = env.SYNAPSEDX_TURNSTILE_SECRET_KEY?.trim() || '';
   const turnstile = turnstileSecret
     ? {
@@ -440,6 +461,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     maxPageSize: intValue(env.SYNAPSEDX_MAX_PAGE_SIZE, 500, 1, 1000),
     requestTimeoutMs: intValue(env.SYNAPSEDX_REQUEST_TIMEOUT_MS, 20000, 1000, 120000),
     publicUrl,
+    ...(sosActions ? { sosActions } : {}),
     ...(geocoder ? { geocoder } : {}),
     geoCacheTtlSeconds: intValue(env.SYNAPSEDX_GEO_CACHE_TTL_SECONDS, 300, 0, 86400),
     geoTileCacheMaxBytes: intValue(env.SYNAPSEDX_GEO_TILE_CACHE_MAX_BYTES, 512 * 1024, 0, 2 * 1024 * 1024),

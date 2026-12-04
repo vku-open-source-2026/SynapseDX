@@ -4,6 +4,7 @@
 import { Express, Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { SynapseOneError } from '@synapseone/sdk';
+import { isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
 import { apiError, ApiError } from '../errors';
 import { handler } from '../http';
@@ -461,6 +462,107 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     }
     setVersionHeaders(res, document.version);
     res.json(recordResponse(document));
+  }));
+
+  /**
+   * Authoritative protected record update. This is the Tier-2 generic
+   * capability used by product domain actions that must commit a
+   * reconstructable audit row atomically with the record change.
+   *
+   * The body is deliberately explicit: callers cannot silently fall back to
+   * the ordinary unaudited PATCH route. The operation fingerprint identifies
+   * the logical request, so a lost response can be retried safely.
+   */
+  app.put('/v1/capabilities/datasets/:id/records/:recordId/protected', handler(async (req, res) => {
+    const datasetId = validateDatasetId(String(req.params.id));
+    const { caller, client, principal } = await writeContext(req, config);
+    const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    const recordId = validateRecordId(String(req.params.recordId));
+    const document = await loadRecord({ client }, dataset, recordId);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const data = requireData(body);
+    const requestedVersion = expectedVersion(req, body);
+    if (requestedVersion === undefined) {
+      throw apiError(428, 'version_required', 'protected record updates require If-Match or ifVersion');
+    }
+    // Do not reject a stale-looking version before the durable operation
+    // ledger is consulted: an identical retry must replay its committed
+    // outcome even when the document has since advanced.
+
+    const required = (key: string, max: number): string => {
+      const value = body[key];
+      if (typeof value !== 'string' || !value.trim()) {
+        throw apiError(400, 'protected_envelope_required', `${key} is required`);
+      }
+      const trimmed = value.trim();
+      if (trimmed.length > max) throw apiError(400, 'invalid_request', `${key} exceeds ${max} characters`);
+      return trimmed;
+    };
+    const operationId = required('operation_id', 200);
+    const fingerprint = required('request_fingerprint', 200);
+    const action = required('audit_action', 120);
+    const product = String(req.header('x-synapseone-product') || 'synapsedx').trim();
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(product)) {
+      throw apiError(400, 'invalid_request', 'x-synapseone-product must be a stable product id');
+    }
+    const assertedActor = String(req.header('x-synapseone-actor') || '').trim();
+    const actor = isMachineCredential(principal) && assertedActor ? assertedActor : (principal.userId || principal.subject);
+    const assertedOrg = String(req.header('x-synapseone-org') || '').trim();
+    const organization = isMachineCredential(principal) && assertedOrg
+      ? assertedOrg
+      : (principal.sourceTenantKey || principal.org || principal.tenantKey);
+    const now = new Date().toISOString();
+    const nextRecord: CapabilityRecord = {
+      ...document.data,
+      id: document.id,
+      datasetId: dataset.id,
+      data: { ...(document.data.data || {}), ...data },
+      updatedAt: now,
+    };
+    // `http.call` is the stable SDK escape hatch; it already accepts per-call
+    // headers in the published 0.9.1 client and remains compatible with the
+    // newer named `setProtectedDocument` helper.
+    const result = await client.http.call(
+      'PUT',
+      `/v1/base/collections/${encodeURIComponent(COLLECTIONS.records)}/documents/${encodeURIComponent(document.id)}/protected`,
+      {
+        data: nextRecord,
+        ifVersion: requestedVersion,
+        operation_id: operationId,
+        request_fingerprint: fingerprint,
+        audit_action: action,
+        correlation_id: correlationIdOf(req),
+        reason: typeof body.reason === 'string' ? body.reason.slice(0, 2000) : undefined,
+        product_metadata: {
+          dataset_id: dataset.id,
+          record_id: document.id,
+          requested_action: action,
+          requested_by: actor,
+          organization_id: organization,
+        },
+      },
+      {
+        headers: {
+          'x-synapseone-product': product,
+          'x-synapseone-actor': actor,
+          ...(organization ? { 'x-synapseone-org': organization } : {}),
+        },
+      },
+    ) as { id: string; version: number; created: boolean; replayed: boolean; audit?: unknown };
+
+    const saved: StoredDocument<CapabilityRecord> = {
+      id: document.id,
+      version: result.version,
+      data: nextRecord,
+      createdAt: document.createdAt || document.data.createdAt,
+      updatedAt: now,
+    };
+    setVersionHeaders(res, result.version);
+    res.json({
+      ...recordResponse(saved),
+      replayed: result.replayed,
+      audit: result.audit ?? null,
+    });
   }));
 
   app.patch('/v1/capabilities/datasets/:id/records/:recordId', handler(async (req, res) => {

@@ -293,6 +293,7 @@ interface FakeNotification {
 
 export class FakeTier1 {
   readonly collections = new Map<string, Map<string, StoredDoc>>();
+  readonly protectedOperations = new Map<string, { fingerprint: string; result: Json }>();
   readonly datasources = new Map<string, Datasource>();
   readonly storage = new Map<string, FakeObject>();
   readonly ocsBuckets = new Set<string>(['default']);
@@ -1226,6 +1227,36 @@ export class FakeTier1 {
         offset,
         nextCursor: nextOffset < docs.length ? Buffer.from(String(nextOffset)).toString('base64url') : null,
       });
+    }
+    const protectedMatch = path.match(/^\/v1\/base\/collections\/([^/]+)\/documents\/([^/]+)\/protected$/);
+    if (protectedMatch && method === 'PUT') {
+      const [, name, id] = protectedMatch;
+      const operationId = String(body?.operation_id || '');
+      const fingerprint = String(body?.request_fingerprint || '');
+      if (!operationId || !fingerprint) return this.json(res, 400, { error: 'protected_envelope_required' });
+      const operationKey = `${name}:${operationId}`;
+      const committed = this.protectedOperations.get(operationKey);
+      if (committed) {
+        if (committed.fingerprint !== fingerprint) return this.json(res, 409, { error: 'conflict' });
+        return this.json(res, 200, { ...committed.result, replayed: true });
+      }
+      const map = this.collection(name);
+      const current = map.get(id);
+      if (!current) return this.json(res, 404, { error: 'not_found' });
+      if (body?.ifVersion !== undefined && Number(body.ifVersion) !== current.version) {
+        return this.json(res, 409, { error: 'version_conflict', currentVersion: current.version });
+      }
+      const data = (body?.data ?? body?.object ?? current.data) as Json;
+      const doc = this.saveDoc(name, id, data, current.version + 1, current.createdAt);
+      const result = {
+        id,
+        version: doc.version,
+        created: false,
+        replayed: false,
+        audit: { operation_id: operationId, audit_id: `audit-${operationId}`, committed: true, replayed: false },
+      };
+      this.protectedOperations.set(operationKey, { fingerprint, result });
+      return this.json(res, 200, result);
     }
     const documentMatch = path.match(/^\/v1\/base\/collections\/([^/]+)\/documents\/([^/]+)$/);
     if (documentMatch) {

@@ -119,6 +119,8 @@ import {
   getWorkflowArtifactExecutionReadiness,
   getWorkflowArtifactOrgReadiness,
 } from "./workflow-artifacts";
+import { callSosDomainAction } from "../sos-actions";
+import { sosActionAllowed } from "../product-action-catalog";
 
 /** Owned by the DX workflow capability (same Tier-1 collection, read-only here). */
 const WORKFLOW_ARTIFACT_COLLECTION = "synapsedx_capability_workflow_artifacts";
@@ -968,6 +970,14 @@ function widgetSubmitState(
         roles.some((role) => ["admin", "manager"].includes(role)))
       ? { canSubmit: true, reason: "capability_ready" }
       : { canSubmit: false, reason: "mutation_not_supported" };
+  }
+  if (widget.productAction) {
+    if (!sosActionAllowed(widget.productAction.resource, widget.productAction.action)) {
+      return { canSubmit: false, reason: "product_action_not_registered" };
+    }
+    return roles.some((role) => role !== "viewer")
+      ? { canSubmit: true, reason: "product_action_ready" }
+      : { canSubmit: false, reason: "product_action_forbidden" };
   }
   if (!widget.workflowArtifactId)
     return { canSubmit: false, reason: "workflow_artifact_unbound" };
@@ -3664,6 +3674,64 @@ export function registerWorkspacePluginRoutes(
             actionId: String(req.query.action),
             product: entry.snapshot.product,
             resource: widget.resource,
+          },
+        });
+        res.json({ completed: true, result });
+        return;
+      }
+      if (widget.productAction) {
+        if (Object.keys(req.body || {}).some((key) => key !== "values")) {
+          throw apiError(400, "invalid_request", "expected declared values");
+        }
+        const rawValues = req.body?.values;
+        if (!rawValues || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+          throw apiError(400, "invalid_request", "the form payload requires a values object");
+        }
+        const values = { ...(rawValues as Record<string, unknown>) };
+        const targetId = values.target_id;
+        delete values.target_id;
+        const expectedVersionRaw = values.expected_version;
+        delete values.expected_version;
+        const idempotencyKey = values.idempotency_key;
+        delete values.idempotency_key;
+        let expectedVersion: number | undefined;
+        if (expectedVersionRaw !== undefined && expectedVersionRaw !== "") {
+          expectedVersion = Number(expectedVersionRaw);
+          if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+            throw apiError(400, "action_input_invalid", "expected_version must be a positive integer");
+          }
+        }
+        if (targetId !== undefined && (typeof targetId !== "string" || !targetId.trim())) {
+          throw apiError(400, "action_input_invalid", "target_id must be a non-empty string");
+        }
+        if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !idempotencyKey.trim())) {
+          throw apiError(400, "action_input_invalid", "idempotency_key must be a non-empty string");
+        }
+        const result = await callSosDomainAction(
+          config,
+          context.principal,
+          entry.effectiveRoles,
+          widget.productAction.resource,
+          widget.productAction.action,
+          {
+            ...(typeof targetId === "string" ? { target_id: targetId.trim() } : {}),
+            ...(typeof idempotencyKey === "string" ? { idempotency_key: idempotencyKey.trim() } : {}),
+            ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}),
+            input: values,
+          },
+        );
+        await recordAudit(context.client, config, {
+          actor: context.principal.subject,
+          tenant: context.tenant,
+          action: "workspace.product_action.execute",
+          correlationId: correlationIdOf(req),
+          details: {
+            pluginId: id,
+            widgetId: widget.id,
+            actionId: String(req.query.action),
+            product: entry.snapshot.product,
+            resource: widget.productAction.resource,
+            domainAction: widget.productAction.action,
           },
         });
         res.json({ completed: true, result });

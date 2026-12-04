@@ -48,6 +48,79 @@ test('caller-supplied record ids are preserved exactly', async () => {
   }
 });
 
+test('protected record updates replay the committed operation and reject a conflicting fingerprint', async () => {
+  const harness = await startHarness();
+  try {
+    await createDataset(harness, { slug: 'protected-records', name: 'Protected records' });
+    const created = await api(harness, '/v1/capabilities/datasets/protected-records/records', {
+      method: 'POST', token: 'user-token', body: { id: 'res-1', data: { status: 'available' } },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+
+    const payload = {
+      data: { status: 'reserved' },
+      ifVersion: 1,
+      operation_id: 'op-reserve-1',
+      request_fingerprint: 'sha256:reserve-1',
+      audit_action: 'resource.reserve',
+    };
+    const first = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-records/records/res-1/protected',
+      {
+        method: 'PUT', token: 'user-token', body: payload,
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.version, 2);
+    assert.equal(first.body.replayed, false);
+    assert.equal(first.body.audit.operation_id, 'op-reserve-1');
+
+    const replay = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-records/records/res-1/protected',
+      {
+        method: 'PUT', token: 'user-token', body: payload,
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.version, 2);
+    assert.equal(replay.body.replayed, true);
+
+    const conflict = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-records/records/res-1/protected',
+      {
+        method: 'PUT', token: 'user-token',
+        body: { ...payload, ifVersion: 2, request_fingerprint: 'sha256:different' },
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(conflict.status, 409);
+
+    const missingVersion = await api(
+      harness,
+      '/v1/capabilities/datasets/protected-records/records/res-1/protected',
+      {
+        method: 'PUT', token: 'user-token',
+        body: {
+          data: { status: 'reserved' },
+          operation_id: 'op-no-version',
+          request_fingerprint: 'sha256:no-version',
+          audit_action: 'resource.reserve',
+        },
+        headers: { 'x-synapseone-product': 'synapsecitysos' },
+      },
+    );
+    assert.equal(missingVersion.status, 428);
+    assert.equal(missingVersion.body.error.code, 'version_required');
+  } finally {
+    await harness.close();
+  }
+});
+
 test('publish:false withholds a record from the public projection on create and update', async () => {
   const harness = await startHarness();
   try {

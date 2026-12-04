@@ -41,6 +41,7 @@ import { registerHazardRoutes } from './routes/hazards';
 import { registerWarehouseRoutes } from './routes/warehouse';
 import { registerWorkspacePluginRoutes } from './routes/workspace-plugins';
 import { registerWorkflowArtifactRoutes } from './routes/workflow-artifacts';
+import { registerProductActionRoutes } from './routes/product-actions';
 import { startKttvScheduleProvisioning } from './kttv-schedule';
 
 export function createServer(config: ServiceConfig = loadConfig()): express.Express {
@@ -90,6 +91,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerWarehouseRoutes(app, config);
   registerWorkspacePluginRoutes(app, config);
   registerWorkflowArtifactRoutes(app, config);
+  registerProductActionRoutes(app, config);
 
   app.use(notFoundMiddleware());
   app.use(errorMiddleware());
