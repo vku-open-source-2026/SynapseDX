@@ -185,7 +185,7 @@ test('legacy PATCH is routed through the protected mutation contract when enable
     });
     assert.equal(updated.status, 200, JSON.stringify(updated.body));
     assert.equal(updated.body.data.status, 'closed');
-    assert.equal(harness.fake.protectedOperations.size, 2);
+    assert.equal(harness.fake.protectedOperations.size, 1);
   } finally {
     await harness.close();
   }

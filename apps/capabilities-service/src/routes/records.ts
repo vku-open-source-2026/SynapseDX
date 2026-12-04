@@ -67,6 +67,19 @@ function requirePublishable(dataset: DatasetRecord): void {
   }
 }
 
+function requireDomainMutation(datasetId: string): void {
+  // SOS is an explicitly protected product. Ordinary record writes must not
+  // bypass its domain authorization, transition, approval or resource rules.
+  // Unrelated datasets retain the original backward-compatible behaviour.
+  if (datasetId.startsWith('sos-')) {
+    throw apiError(
+      409,
+      'domain_action_required',
+      'SOS records must be mutated through an authorized SOS domain action.',
+    );
+  }
+}
+
 async function loadRecord(
   ctx: { client: import('@synapseone/sdk').SynapseOneClient },
   dataset: DatasetRecord,
@@ -395,6 +408,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireDomainMutation(datasetId);
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
     const extracted = dataset.geo ? extractRecordGeometry(data, dataset.geo.field) : {};
@@ -624,6 +638,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireDomainMutation(datasetId);
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
     const extracted = dataset.geo ? extractRecordGeometry(data, dataset.geo.field) : {};

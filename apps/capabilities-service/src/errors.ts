@@ -30,6 +30,7 @@ export type ErrorCode =
   | "protected_history_forbidden"
   | "projection_failed"
   | "history_unavailable"
+  | "domain_action_required"
   | "action_not_registered"
   | "action_governance"
   | "query_source_invalid"
