@@ -249,6 +249,16 @@ export const PRODUCT_RESOURCES: Record<
       path: "/v1/emergency/alerts",
       dataset: "sos-alerts",
     },
+    {
+      key: "sources",
+      path: "/v1/emergency/sources",
+      dataset: "sos-information-sources",
+    },
+    {
+      key: "observations",
+      path: "/v1/emergency/observations",
+      dataset: "sos-observations",
+    },
   ],
 };
 
