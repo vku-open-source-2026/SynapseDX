@@ -137,3 +137,36 @@ test('DSS resumes a failed PDF upload from the sealed CSV after source rows chan
   }
   assert.match(pdf, /%%EOF\s*$/);
 });
+
+test('DSS period close signs both sealed artifacts when Tier-1 signing is enabled', async () => {
+  const h = await startHarness({
+    SYNAPSEDX_SIGNING_ENABLED: 'true',
+    SYNAPSEDX_SIGNING_KEY_NAME: 'dss-close-evidence',
+    SYNAPSEDX_SIGNING_AUTO_PROVISION: 'true',
+  });
+  try {
+    const ds = await createDataset(h, { slug: 'dss-signed' });
+    assert.equal(ds.status, 201);
+    const datasetId = ds.body.id;
+    const records = h.fake.collections.get(COLLECTIONS.records)!;
+    records.set('sealed', { id: 'sealed', version: 1, createdAt: '2024-02-01T00:00:00Z', updatedAt: '2024-02-01T00:00:00Z',
+      data: { id: 'sealed', datasetId, createdAt: '2024-02-01T00:00:00Z', published: true,
+        data: { status: 'done', closedAt: '2024-02-01T04:00:00Z', currentLagHours: 4 } } });
+    const closed = await api(h, '/v1/capabilities/dss/period-close', {
+      token: 'user-token', method: 'POST',
+      body: { datasetId, period: '2024-02', previewFingerprint: undefined },
+    });
+    assert.equal(closed.status, 201, JSON.stringify(closed.body));
+    assert.equal(closed.body.signatures?.length, 2);
+    for (const entry of closed.body.signatures) {
+      assert.ok(entry.signatureId);
+      const verified = await api(h, `/v1/capabilities/signatures/${entry.signatureId}/verify`, {
+        token: 'user-token', method: 'POST', body: {},
+      });
+      assert.equal(verified.status, 200, JSON.stringify(verified.body));
+      assert.equal(verified.body.valid, true);
+      assert.equal(verified.body.trusted, true);
+      assert.equal(verified.body.resourceMatch, true);
+    }
+  } finally { await h.close(); }
+});
