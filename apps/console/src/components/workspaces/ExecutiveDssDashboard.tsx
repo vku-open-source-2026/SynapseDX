@@ -66,6 +66,8 @@ export interface DssExecutiveResponse {
   generatedAt: string;
   slaHours: number;
   days: number;
+  activeSource?: { id: string; label: string };
+  availableDatasets?: Array<{ id: string; name: string }>;
   lagging: {
     totalReceived: number;
     completedCount: number;
@@ -134,6 +136,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
 
   const [days, setDays] = useState<number>(30);
   const [slaHours, setSlaHours] = useState<number>(48);
+  const [datasetSource, setDatasetSource] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [priorityFilter, setPriorityFilter] = useState<string>('');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('');
@@ -150,11 +153,12 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
     const q = new URLSearchParams();
     q.set('days', String(days));
     q.set('slaHours', String(slaHours));
+    if (datasetSource) q.set('datasetId', datasetSource);
     if (statusFilter) q.set('status', statusFilter);
     if (priorityFilter) q.set('priority', priorityFilter);
     if (assigneeFilter) q.set('assignee', assigneeFilter);
     return q.toString();
-  }, [days, slaHours, statusFilter, priorityFilter, assigneeFilter]);
+  }, [days, slaHours, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
 
   const dssQuery = useQuery({
     queryKey: ['dss-executive', queryParams],
@@ -345,6 +349,26 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
 
       {/* Interactive Controls Bar (7.2.2 Bước 4 & 7.6.1 Bước 5) */}
       <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-dx-line bg-dx-surface px-4 py-3 text-xs print:hidden">
+        <label className="flex items-center gap-1.5">
+          <span className="font-semibold text-dx-muted">Nguồn:</span>
+          <select
+            aria-label="Nguồn dữ liệu DSS"
+            value={datasetSource}
+            onChange={(e) => {
+              setDatasetSource(e.target.value);
+              setCrossFilter(null);
+            }}
+            className={`${selectClassName} max-w-[200px] py-1 text-xs`}
+          >
+            <option value="">Tự động ({data?.activeSource?.label || 'Tasks / Datasets'})</option>
+            <option value="tasks">Công việc &amp; Dự án (Tasks)</option>
+            {(data?.availableDatasets ?? []).map((ds) => (
+              <option key={ds.id} value={ds.id}>
+                Dataset: {ds.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="flex items-center gap-1.5">
           <span className="font-semibold text-dx-muted">Phạm vi:</span>
           <select

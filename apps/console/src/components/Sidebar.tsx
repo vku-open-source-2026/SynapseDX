@@ -22,6 +22,7 @@ import {
   Globe,
   BookOpen,
   FolderOpen,
+  Gauge,
   LayoutTemplate,
   Workflow,
   Briefcase,
@@ -150,7 +151,8 @@ export function Sidebar() {
   const isIntelligenceHashActive =
     location.pathname === "/admin/modules" &&
     (intelligenceItems.some((item) => item.hash === currentHash) ||
-      currentHash === "drive");
+      currentHash === "drive" ||
+      currentHash === "reports");
 
   const orderedSections: Array<
     | { kind: "nav"; group: NavGroup; items: NavItem[] }
@@ -331,33 +333,62 @@ export function Sidebar() {
               {section.kind === "nav" &&
                 section.group === "D" &&
                 showIntelligenceShortcuts && (
-                  <Link
-                    to="/admin/modules"
-                    search={{ module: undefined }}
-                    hash="drive"
-                    onClick={() => setIsMobileOpen(false)}
-                    title="P.A.R.A Data Hub"
-                    aria-label="P.A.R.A Data Hub"
-                    aria-current={
-                      location.pathname === "/admin/modules" &&
-                      currentHash === "drive"
-                        ? "page"
-                        : undefined
-                    }
-                    className={cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
-                      collapsed && "lg:justify-center lg:px-0",
-                      location.pathname === "/admin/modules" &&
+                  <>
+                    <Link
+                      to="/admin/modules"
+                      search={{ module: undefined }}
+                      hash="reports"
+                      onClick={() => setIsMobileOpen(false)}
+                      title="Executive DSS (Chương 7)"
+                      aria-label="Executive DSS (Chương 7)"
+                      aria-current={
+                        location.pathname === "/admin/modules" &&
+                        currentHash === "reports"
+                          ? "page"
+                          : undefined
+                      }
+                      className={cn(
+                        "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
+                        collapsed && "lg:justify-center lg:px-0",
+                        location.pathname === "/admin/modules" &&
+                          currentHash === "reports"
+                          ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
+                          : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                      )}
+                    >
+                      <Gauge size={15} className="shrink-0" aria-hidden="true" />
+                      <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
+                        Executive DSS
+                      </span>
+                    </Link>
+                    <Link
+                      to="/admin/modules"
+                      search={{ module: undefined }}
+                      hash="drive"
+                      onClick={() => setIsMobileOpen(false)}
+                      title="P.A.R.A Data Hub"
+                      aria-label="P.A.R.A Data Hub"
+                      aria-current={
+                        location.pathname === "/admin/modules" &&
                         currentHash === "drive"
-                        ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
-                        : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
-                    )}
-                  >
-                    <FolderOpen size={15} className="shrink-0" aria-hidden="true" />
-                    <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
-                      P.A.R.A Data Hub
-                    </span>
-                  </Link>
+                          ? "page"
+                          : undefined
+                      }
+                      className={cn(
+                        "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
+                        collapsed && "lg:justify-center lg:px-0",
+                        location.pathname === "/admin/modules" &&
+                          currentHash === "drive"
+                          ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
+                          : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                      )}
+                    >
+                      <FolderOpen size={15} className="shrink-0" aria-hidden="true" />
+                      <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
+                        P.A.R.A Data Hub
+                      </span>
+                    </Link>
+                  </>
                 )}
             </div>
           ))}

@@ -735,7 +735,7 @@ export function DriveModule({
       ) : null}
 
       {viewMode === 'hub' ? (
-        <div className="grid gap-4 lg:grid-cols-[270px_1fr]">
+        <div className="grid gap-4 lg:grid-cols-[244px_1fr]">
           {/* Left Dynamic P.A.R.A Tree Sidebar */}
           <Card className="h-fit space-y-3 p-3">
             <div className="flex items-center justify-between px-1">
@@ -1039,15 +1039,16 @@ export function DriveModule({
                   />
                 </div>
               ) : (
-                <TableShell>
-                  <Thead>
-                    <Th>Tài sản dữ liệu</Th>
-                    <Th>Loại</Th>
-                    <Th>Nhánh P.A.R.A</Th>
-                    <Th>Bảo toàn</Th>
-                    <Th>Thao tác</Th>
-                  </Thead>
-                  <tbody>
+                <div className="overflow-x-auto">
+                  <TableShell>
+                    <Thead>
+                      <Th>Tài sản dữ liệu</Th>
+                      <Th>Loại</Th>
+                      <Th>Nhánh P.A.R.A</Th>
+                      <Th>Bảo toàn</Th>
+                      <Th>Thao tác</Th>
+                    </Thead>
+                    <tbody>
                     {filteredHubItems.map((item) => {
                       const meta = KIND_META[item.kind] ?? { label: item.kind, tone: 'neutral' as const };
                       const linkedFile = item.kind === 'file' ? allFiles.find((f) => f.id === item.id) : undefined;
@@ -1197,6 +1198,7 @@ export function DriveModule({
                     })}
                   </tbody>
                 </TableShell>
+                </div>
               )}
             </Card>
           </div>

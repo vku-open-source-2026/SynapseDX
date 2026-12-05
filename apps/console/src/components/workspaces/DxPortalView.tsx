@@ -249,6 +249,7 @@ export function DxPortalView({
     queryFn: () =>
       api.get<{
         counts?: { all: number; projects: number; areas: number; resources: number; archive: number };
+        items?: Array<{ kind: string; id: string; title: string; para: string; immutable?: boolean }>;
       }>('/v1/capabilities/para/hub'),
     retry: false,
   });
@@ -328,7 +329,11 @@ export function DxPortalView({
   const approvalItems = asArray<ApprovalItem>(approvals.data).slice(0, 5);
   const wikiItems = asArray<WorkspaceWikiItem>(workspaces.data).slice(0, 6);
   const resourceItems = asArray<ParaFileItem>(resources.data).slice(0, 6);
-  const customApps = asArray<WorkspaceAppItem>(registeredApps.data);
+  const BUILTIN_APP_SLUGS = new Set(['dx', 'city', 'sos', 'synapsecity', 'synapsecitysos']);
+  const customApps = asArray<WorkspaceAppItem>(registeredApps.data).filter(
+    (appItem) => !BUILTIN_APP_SLUGS.has(String(appItem.slug || appItem.name || '').toLowerCase()),
+  );
+  const paraTopItems = (paraHub.data?.items ?? []).slice(0, 5);
 
   const groupedRecords = useMemo(() => {
     const items = records.data?.items ?? [];
@@ -360,12 +365,16 @@ export function DxPortalView({
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg sm:text-3xl">
             {tab === 'portal'
               ? 'DX-Portal — Cổng điều hành H → P → D → I'
-              : 'Ứng dụng Quản lý Đa nhiệm (Mobile Multitask App)'}
+              : tab === 'dss'
+                ? 'Radar Điều hành DSS — Chuẩn Chương 7 DX-OS'
+                : 'Ứng dụng Quản lý Đa nhiệm (Mobile Multitask App)'}
           </h1>
           <p className="mt-1 text-sm text-dx-muted">
             {tab === 'portal'
               ? 'Tập trung bảng tin thông báo, SOP chuẩn P.A.R.A, phê duyệt HITL và điều hướng ứng dụng Tầng 3.'
-              : 'Biên dịch trực tiếp từ Cơ sở dữ liệu lõi Dataset sang giao diện thẻ & Kanban chuyển trạng thái Poka-Yoke.'}
+              : tab === 'dss'
+                ? 'Theo dõi Leading & Lagging Indicators, truy vấn chéo thời gian thực và chốt kỳ CSV bất biến vào P.A.R.A.'
+                : 'Biên dịch trực tiếp từ Cơ sở dữ liệu lõi Dataset sang giao diện thẻ & Kanban chuyển trạng thái Poka-Yoke.'}
           </p>
         </div>
         <div className="hidden items-center gap-2 rounded-xl border border-dx-line bg-dx-surface p-1 md:flex">
@@ -557,9 +566,9 @@ export function DxPortalView({
                 </div>
               ) : null}
               <div className="mt-4 space-y-2.5">
-                {workspaces.isLoading || resources.isLoading ? (
+                {workspaces.isLoading && resources.isLoading && paraHub.isLoading ? (
                   <Skeleton className="h-28 w-full" />
-                ) : wikiItems.length === 0 && resourceItems.length === 0 ? (
+                ) : wikiItems.length === 0 && resourceItems.length === 0 && paraTopItems.length === 0 ? (
                   <EmptyState
                     title="Chưa có tài liệu P.A.R.A"
                     message="Tạo không gian Wiki hoặc tải tài liệu SOP vào thư mục Resources trong P.A.R.A Drive."
@@ -600,6 +609,26 @@ export function DxPortalView({
                         )}
                       </div>
                     ))}
+                    {wikiItems.length === 0 && resourceItems.length === 0
+                      ? paraTopItems.map((item) => (
+                          <button
+                            key={`${item.kind}:${item.id}`}
+                            type="button"
+                            onClick={onOpenDrive}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-left text-xs transition hover:border-indigo-400"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-dx-fg">{item.title}</p>
+                              <p className="truncate text-[10px] uppercase text-dx-muted">
+                                {item.kind} · {item.id}
+                              </p>
+                            </div>
+                            <Pill tone={item.immutable ? 'ok' : 'neutral'}>
+                              {item.para.toUpperCase()}
+                            </Pill>
+                          </button>
+                        ))
+                      : null}
                   </>
                 )}
               </div>

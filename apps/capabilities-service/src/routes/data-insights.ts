@@ -1671,6 +1671,12 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const filterStatus = typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim() : undefined;
     const filterPriority = typeof req.query.priority === 'string' && req.query.priority.trim() ? req.query.priority.trim() : undefined;
     const filterAssignee = typeof req.query.assignee === 'string' && req.query.assignee.trim() ? req.query.assignee.trim() : undefined;
+    const requestedDatasetId = typeof req.query.datasetId === 'string' && req.query.datasetId.trim() ? req.query.datasetId.trim() : '';
+    const adminCaller = isAdmin(principal) || isTenantAdmin(principal);
+    const inOrgScope = (docTenant: unknown) => {
+      const t = String(docTenant || '');
+      return t === principal.tenantKey || (adminCaller && t.startsWith(`${principal.tenantKey}:`));
+    };
 
     const [
       tasksRes,
@@ -1684,17 +1690,25 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       snapsRes,
       ragRes,
     ] = await Promise.all([
-      queryDocuments<any>(client, COLLECTIONS.projectTasks, { where: { tenant: principal.tenantKey }, limit: 2000 })
+      queryDocuments<any>(client, COLLECTIONS.projectTasks, adminCaller
+        ? { limit: 2000 }
+        : { where: { tenant: principal.tenantKey }, limit: 2000 })
         .catch(() => ({ items: [] as Array<{ data: any }> })),
-      listScoped<any>(client, COLLECTIONS.projects, principal, { limit: 500 })
-        .catch(() => ({ items: [] as any[] })),
-      queryDocuments<any>(client, COLLECTIONS.approvals, { where: { tenant: principal.tenantKey }, limit: 1000 })
+      queryDocuments<any>(client, COLLECTIONS.projects, adminCaller
+        ? { limit: 500 }
+        : { where: { tenant: principal.tenantKey }, limit: 500 })
         .catch(() => ({ items: [] as Array<{ data: any }> })),
-      queryDocuments<any>(client, COLLECTIONS.processInstances, { where: { tenant: principal.tenantKey }, limit: 1000 })
+      queryDocuments<any>(client, COLLECTIONS.approvals, adminCaller
+        ? { limit: 1000 }
+        : { where: { tenant: principal.tenantKey }, limit: 1000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      queryDocuments<any>(client, COLLECTIONS.processInstances, adminCaller
+        ? { limit: 1000 }
+        : { where: { tenant: principal.tenantKey }, limit: 1000 })
         .catch(() => ({ items: [] as Array<{ data: any }> })),
       listScoped<QualityRunRecord>(client, COLLECTIONS.qualityRuns, principal, { limit: 200 })
         .catch(() => ({ items: [] as QualityRunRecord[] })),
-      queryDocuments<any>(client, COLLECTIONS.datasets, !isAdmin(principal)
+      queryDocuments<any>(client, COLLECTIONS.datasets, !adminCaller
         ? { where: { or: [{ tenant: principal.tenantKey }, { tenant: { exists: false } }] }, limit: 1000 }
         : { limit: 1000 }).catch(() => ({ items: [] as Array<{ data: any }> })),
       queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 })
@@ -1707,22 +1721,38 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         .catch(() => ({ items: [] as any[] })),
     ]);
 
-    const projectById = new Map<string, any>(projectsRes.items.map((p) => [p.id, p]));
+    const scopedTasks = tasksRes.items.filter((d) => inOrgScope(d.data?.tenant));
+    const scopedProjects = projectsRes.items.filter((d) => inOrgScope(d.data?.tenant)).map((d) => d.data);
+    const scopedApprovals = approvalsRes.items.filter((d) => inOrgScope(d.data?.tenant));
+    const scopedInstances = instancesRes.items.filter((d) => inOrgScope(d.data?.tenant));
+
+    const projectById = new Map<string, any>(scopedProjects.map((p) => [p.id, p]));
     const nowMs = Date.now();
     const cutoffMs = days > 0 ? nowMs - days * 86_400_000 : 0;
+    const TERMINAL_STATUS_RE = /^(done|closed|resolved|completed|approved|verified|archived)$/i;
 
-    const allNormalized = tasksRes.items.map(({ data: task }) => {
+    const visibleDatasets = datasetsRes.items
+      .map((d) => d.data)
+      .filter((d) => canAccessDataset(d, { authenticated: true, principal }) && (adminCaller || !d.tenant || d.tenant === (principal.sourceTenantKey || principal.tenantKey)));
+    const visibleDatasetById = new Map<string, any>();
+    for (const ds of visibleDatasets) {
+      visibleDatasetById.set(String(ds.id), ds);
+      if (ds.slug) visibleDatasetById.set(String(ds.slug), ds);
+    }
+
+    const normalizeTask = ({ data: task }: { data: any }) => {
       const proj = task.projectId ? projectById.get(task.projectId) : undefined;
       const createdAtStr = String(task.createdAt || nowIso());
       const updatedAtStr = String(task.updatedAt || createdAtStr);
       const createdMs = Date.parse(createdAtStr) || nowMs;
-      const closedMs = task.status === 'done' ? Date.parse(updatedAtStr) || nowMs : undefined;
+      const isDone = TERMINAL_STATUS_RE.test(String(task.status || ''));
+      const closedMs = isDone ? Date.parse(updatedAtStr) || nowMs : undefined;
       const currentLagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
       const priority = String(task.priority || (task.status === 'doing' ? 'high' : 'medium'));
       const assignee = String(task.assignee || 'Chưa phân công');
       const category = String(proj?.program || proj?.name || 'Vận hành chung');
-      const status = String(task.status || 'todo');
-      const slaBreached = status !== 'done' && currentLagHours > slaHours;
+      const status = isDone ? 'done' : String(task.status || 'todo');
+      const slaBreached = !isDone && currentLagHours > slaHours;
       return {
         id: String(task.id),
         title: String(task.title || task.id),
@@ -1738,7 +1768,83 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         slaBreached,
         createdMs,
       };
-    });
+    };
+
+    let allNormalized = scopedTasks.map(normalizeTask);
+    let activeSource = { id: 'tasks', label: 'Công việc & Dự án vận hành (Tasks)' };
+
+    const targetDataset =
+      requestedDatasetId && requestedDatasetId !== 'tasks'
+        ? visibleDatasetById.get(requestedDatasetId)
+        : undefined;
+
+    if (targetDataset || (requestedDatasetId !== 'tasks' && allNormalized.length === 0 && visibleDatasets.length > 0)) {
+      const recsRes = targetDataset
+        ? await queryDocuments<any>(client, COLLECTIONS.records, {
+            where: readableRecordsWhere(targetDataset, { authenticated: true, principal }),
+            limit: 500,
+          }).catch(() => ({ items: [] as Array<{ id: string; data: any }> }))
+        : await queryDocuments<any>(client, COLLECTIONS.records, {
+            limit: 500,
+          }).catch(() => ({ items: [] as Array<{ id: string; data: any }> }));
+
+      const datasetRecords = recsRes.items
+        .filter(({ data: rec }) => {
+          const ds = visibleDatasetById.get(String(rec?.datasetId || ''));
+          if (!ds) return false;
+          if (!adminCaller && !canReadRecords(ds, { authenticated: true, principal }) && !rec.published) return false;
+          return true;
+        })
+        .map(({ id: docId, data: rec }) => {
+          const payload = (rec?.data && typeof rec.data === 'object' ? rec.data : {}) as Record<string, any>;
+          const ds = visibleDatasetById.get(String(rec.datasetId || ''));
+          const createdAtStr = String(rec.createdAt || payload.createdAt || payload.reportedAt || nowIso());
+          const updatedAtStr = String(rec.updatedAt || payload.updatedAt || createdAtStr);
+          const createdMs = Date.parse(createdAtStr) || nowMs;
+          const rawStatus = String(payload.status || payload.state || (rec.published ? 'published' : 'open'));
+          const isDone = TERMINAL_STATUS_RE.test(rawStatus);
+          const closedMs = isDone ? Date.parse(updatedAtStr) || nowMs : undefined;
+          const currentLagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
+          const title = String(
+            payload.title || payload.name || payload.summary || payload.incidentType || payload.type || payload.code || docId,
+          );
+          const priority = String(payload.priority || payload.severity || payload.urgency || 'medium');
+          const assignee = String(
+            payload.assignee || payload.assignedTo || payload.owner || payload.reporter || payload.submittedBy || rec.createdBy || 'Chưa phân công',
+          );
+          const category = String(payload.category || payload.district || payload.ward || ds?.name || rec.datasetId || 'Dataset');
+          const handlingNote = String(payload.description || payload.notes || payload.resolution || payload.address || '');
+          const slaBreached = !isDone && currentLagHours > slaHours;
+          return {
+            id: String(rec.id || docId),
+            title,
+            assignee,
+            priority,
+            category,
+            status: isDone ? 'done' : rawStatus,
+            createdAt: createdAtStr,
+            updatedAt: updatedAtStr,
+            closedAt: closedMs ? updatedAtStr : undefined,
+            handlingNote,
+            currentLagHours,
+            slaBreached,
+            createdMs,
+          };
+        });
+
+      if (targetDataset) {
+        allNormalized = datasetRecords;
+        activeSource = { id: String(targetDataset.id), label: String(targetDataset.name || targetDataset.id) };
+      } else if (datasetRecords.length > 0) {
+        allNormalized = datasetRecords;
+        activeSource = { id: 'datasets', label: 'Dữ liệu Bản ghi từ các Bộ dữ liệu lõi (Datasets)' };
+      }
+    }
+
+    const availableDatasets = visibleDatasets
+      .filter((d) => d.status !== 'revoked')
+      .slice(0, 40)
+      .map((d) => ({ id: String(d.id), name: String(d.name || d.id) }));
 
     const dateFiltered = allNormalized.filter((row) => !cutoffMs || row.createdMs >= cutoffMs);
     const assignees = [...new Set(dateFiltered.map((r) => r.assignee))].sort();
@@ -1767,8 +1873,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const qualityPassed = qualityRes.items.filter((q) => q.status === 'passed').length;
     const trustScorePct = qualityTotal > 0 ? Math.round((qualityPassed / qualityTotal) * 100) : 100;
 
-    const pendingApprovals = approvalsRes.items.filter((d) => d.data?.status === 'pending').length;
-    const runningProcesses = instancesRes.items.filter((d) => d.data?.status === 'running').length;
+    const pendingApprovals = scopedApprovals.filter((d) => d.data?.status === 'pending').length;
+    const runningProcesses = scopedInstances.filter((d) => d.data?.status === 'running').length;
 
     const dayMap = new Map<string, { date: string; total: number; open: number; closed: number }>();
     for (const r of rows) {
@@ -1807,7 +1913,6 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const OPEN_FORMAT_RE = /\.(md|pdf|csv|json|xml|parquet|txt|yaml|yml|svg|png|jpe?g|webp|mp4|webm|docx|xlsx)$/i;
     const STRUCTURED_FILE_RE = /\.(csv|json|xml|parquet|xlsx)$/i;
     const activeFiles = filesRes.items.map((d) => d.data).filter((f) => !f.deletedAt);
-    const visibleDatasets = datasetsRes.items.map((d) => d.data).filter((d) => canAccessDataset(d, { authenticated: true, principal }));
     const structuredFiles = activeFiles.filter((f) => STRUCTURED_FILE_RE.test(String(f.filename || f.id)));
     const resourceFiles = activeFiles.filter((f) => (f.para || 'resources') === 'resources');
     const openFmtResFiles = resourceFiles.filter((f) => OPEN_FORMAT_RE.test(String(f.filename || f.id)));
@@ -1821,6 +1926,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       generatedAt: nowIso(),
       slaHours,
       days,
+      activeSource,
+      availableDatasets,
       lagging: {
         totalReceived: rows.length,
         completedCount: completedRows.length,
