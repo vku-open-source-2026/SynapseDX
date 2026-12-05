@@ -42,3 +42,9 @@ is build-only; its full text is in `licenses/MPL-2.0.txt` and source
 availability is described in [`licenses/SOURCE-OFFER.md`](licenses/SOURCE-OFFER.md).
 Concise notices are in
 [`licenses/THIRD-PARTY-NOTICES.txt`](licenses/THIRD-PARTY-NOTICES.txt).
+
+## Open Knowledge Reference
+
+- **Xây dựng Hệ điều hành Doanh nghiệp số: Từ Tư duy đến Hành động (DX-OS)** — <https://opendigitransform.gitbook.io/dx-os>
+  - License: Creative Commons Attribution 4.0 International ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode.vi))
+  - Use: Methodological concepts (H-P-D-I, P.A.R.A, Poka-Yoke, and Executive DSS) are referenced and adapted into SynapseDX's Apache-2.0 software implementation. No endorsement by the licensor is implied.

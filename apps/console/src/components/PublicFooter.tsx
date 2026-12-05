@@ -3,7 +3,7 @@
 import React from 'react';
 import { Link } from '@tanstack/react-router';
 import { useI18n } from '../lib/i18n-context';
-import { HEALTH, REPO, SDK, SELF_HOST } from '../lib/site';
+import { CC_BY_4, DXOS_GITBOOK, HEALTH, REPO, SDK, SELF_HOST } from '../lib/site';
 import { BrandMark } from './BrandMark';
 
 // py-1 gives each link a finger-sized tap area on phones without changing the look.
@@ -64,10 +64,23 @@ export function PublicFooter() {
         <Column title={f.licenses}>
           <Ext href={`${REPO}/blob/main/LICENSE`}>{l.source}</Ext>
           <Ext href={`${REPO}/blob/main/THIRD-PARTY.md`}>{l.thirdParty}</Ext>
+          <Ext href={DXOS_GITBOOK}>{l.dxosRef}</Ext>
         </Column>
       </div>
       <div className="border-t border-dx-line">
-        <p className="mx-auto max-w-6xl px-4 py-5 text-xs text-dx-muted sm:px-6">{f.bottom}</p>
+        <div className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-5 text-xs text-dx-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <p>{f.bottom}</p>
+          <p>
+            {f.dxosNote.prefix}
+            <a href={DXOS_GITBOOK} target="_blank" rel="noreferrer" className="underline decoration-dx-line underline-offset-2 hover:text-dx-accent">
+              {f.dxosNote.title}
+            </a>
+            {f.dxosNote.mid}
+            <a href={CC_BY_4} target="_blank" rel="noreferrer" className="underline decoration-dx-line underline-offset-2 hover:text-dx-accent">
+              {f.dxosNote.license}
+            </a>
+          </p>
+        </div>
       </div>
     </footer>
   );

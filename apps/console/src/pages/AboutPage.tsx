@@ -25,7 +25,7 @@ import { PublicFooter } from '../components/PublicFooter';
 import { FeatureGrid } from '../components/FeatureGrid';
 import { CARD_HOVER, H2 } from '../components/public-styles';
 import { useI18n } from '../lib/i18n-context';
-import { IMAGES, REPO, SDK, SELF_HOST, SITES } from '../lib/site';
+import { CC_BY_4, DXOS_GITBOOK, IMAGES, REPO, SDK, SELF_HOST, SITES } from '../lib/site';
 import { cn } from '../lib/utils';
 
 // Same order as `about.hpdi` in src/locales; the mono line names the console lanes behind each group (H-D-P-I).
@@ -178,6 +178,17 @@ export function AboutPage() {
           <h2 className={H2}>{a.hpdiTitle}</h2>
           <p className="mt-2 max-w-2xl text-dx-muted">{a.hpdiLead}</p>
           <FeatureGrid items={a.hpdi} icons={HPDI_ICONS} proof={HPDI_PROOF} columns={4} />
+          <p className="mt-4 text-xs text-dx-muted">
+            {a.hpdiAttribution.prefix}
+            <a href={DXOS_GITBOOK} target="_blank" rel="noreferrer" className="underline decoration-dx-line underline-offset-2 hover:text-dx-accent">
+              {a.hpdiAttribution.title}
+            </a>
+            {a.hpdiAttribution.mid}
+            <a href={CC_BY_4} target="_blank" rel="noreferrer" className="underline decoration-dx-line underline-offset-2 hover:text-dx-accent">
+              {a.hpdiAttribution.license}
+            </a>
+            {a.hpdiAttribution.suffix}
+          </p>
         </section>
 
         {/* Tier stack: where SynapseDX sits between the products and the platform. */}

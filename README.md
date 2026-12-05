@@ -207,3 +207,7 @@ npm run build:sdk
 ## Contributing & License
 
 Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) and [THIRD-PARTY.md](THIRD-PARTY.md).
+
+### Open Knowledge Attribution
+
+Methodological concepts in SynapseDX (H-P-D-I capability spaces, P.A.R.A structure, Poka-Yoke forms, and Executive DSS) are referenced and adapted from the open resource *"Xây dựng Hệ điều hành Doanh nghiệp số: Từ Tư duy đến Hành động"* ([DX-OS GitBook](https://opendigitransform.gitbook.io/dx-os)), published under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/legalcode.vi). This software implementation is an independent adaptation under Apache-2.0 and does not imply endorsement by the licensor.

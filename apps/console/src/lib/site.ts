@@ -7,6 +7,8 @@ export const SELF_HOST = `${REPO}#self-host`;
 export const SDK = `${REPO}/tree/main/sdks/capabilities-js`;
 export const IMAGES = 'https://github.com/orgs/vku-open-source-2026/packages?repo_name=SynapseDX';
 export const HEALTH = '/health';
+export const DXOS_GITBOOK = 'https://opendigitransform.gitbook.io/dx-os';
+export const CC_BY_4 = 'https://creativecommons.org/licenses/by/4.0/legalcode.vi';
 export const SITES = {
   one: 'https://synapseone.space',
   city: 'https://synapsecity.sbs',

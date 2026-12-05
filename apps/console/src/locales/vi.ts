@@ -41,6 +41,13 @@ export const vi = {
       contributing: 'Đóng góp mã',
       source: 'Mã nguồn: Apache-2.0',
       thirdParty: 'Thư viện bên thứ ba',
+      dxosRef: 'Phương pháp luận DX-OS (CC BY 4.0)',
+    },
+    dxosNote: {
+      prefix: 'Tham chiếu & chuyển thể từ tài liệu mở ',
+      title: 'Xây dựng Hệ điều hành Doanh nghiệp số (DX-OS)',
+      mid: ' theo giấy phép ',
+      license: 'CC BY 4.0',
     },
     bottom: '© 2026 SynapseDX · Apache-2.0 · Tầng 2 trên SynapseOne',
   },
@@ -121,6 +128,13 @@ export const vi = {
     ],
     hpdiTitle: 'Bốn không gian năng lực H-P-D-I',
     hpdiLead: 'Mỗi phân khu là một trụ cột đi đúng chuỗi tiến hóa Con người [H] → Quy trình [P] → Dữ liệu [D] → Trí tuệ [I].',
+    hpdiAttribution: {
+      prefix: 'Phương pháp luận H-P-D-I & P.A.R.A được tham chiếu và chuyển thể từ tài liệu mở ',
+      title: 'Xây dựng Hệ điều hành Doanh nghiệp số: Từ Tư duy đến Hành động',
+      mid: ' (',
+      license: 'CC BY 4.0',
+      suffix: ').',
+    },
     hpdi: [
       {
         title: 'Con người [H]',

@@ -43,6 +43,13 @@ export const en: Messages = {
       contributing: 'Contributing',
       source: 'Source: Apache-2.0',
       thirdParty: 'Third-party libraries',
+      dxosRef: 'DX-OS Methodology (CC BY 4.0)',
+    },
+    dxosNote: {
+      prefix: 'Adapted from the open guide ',
+      title: 'Xây dựng Hệ điều hành Doanh nghiệp số (DX-OS)',
+      mid: ' under ',
+      license: 'CC BY 4.0',
     },
     bottom: '© 2026 SynapseDX · Apache-2.0 · Tier 2 on SynapseOne',
   },
@@ -123,6 +130,13 @@ export const en: Messages = {
     ],
     hpdiTitle: 'Four H-P-D-I capability spaces',
     hpdiLead: 'Each space is a console pillar moving cleanly along Human → Process → Data → Intelligence.',
+    hpdiAttribution: {
+      prefix: 'H-P-D-I & P.A.R.A methodology is referenced and adapted from the open guide ',
+      title: 'Xây dựng Hệ điều hành Doanh nghiệp số: Từ Tư duy đến Hành động',
+      mid: ' (',
+      license: 'CC BY 4.0',
+      suffix: ').',
+    },
     hpdi: [
       {
         title: 'Human',
