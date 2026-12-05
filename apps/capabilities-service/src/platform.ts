@@ -9,6 +9,7 @@
  * state is the per-request auth result.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { BaseFilter, BaseQueryResult, SynapseOneClient, SynapseOneError } from '@synapseone/sdk';
 import { ServiceConfig } from './config';
 import { apiError } from './errors';
@@ -334,6 +335,41 @@ export async function queryDocuments<T>(
     offset: Number(result.offset || options.offset || 0),
     nextCursor: result.nextCursor ?? null,
   };
+}
+
+const readQueryWaiters: Array<() => void> = [];
+let activeReadQueries = 0;
+
+async function queryWithReadSlot<T>(client: SynapseOneClient, collection: string, options: QueryOptions) {
+  if (activeReadQueries < 6) activeReadQueries++;
+  else await new Promise<void>(resolve => readQueryWaiters.push(resolve));
+  try {
+    return await queryDocuments<T>(client, collection, options);
+  } finally {
+    const next = readQueryWaiters.shift();
+    if (next) next();
+    else activeReadQueries--;
+  }
+}
+
+export function isTransientQueryError(error: unknown): boolean {
+  return error instanceof SynapseOneError && [429, 502, 503, 504].includes(error.status ?? 0);
+}
+
+/**
+ * SynapseOne submits collection queries as POST, but they only read documents.
+ * A retry repeats the same page and frees its concurrency slot during backoff.
+ * Native document GETs already have this retry policy in the SDK.
+ */
+export async function queryDocumentsWithRetry<T>(client: SynapseOneClient, collection: string, options: QueryOptions) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await queryWithReadSlot<T>(client, collection, options);
+    } catch (error) {
+      if (attempt === 2 || !isTransientQueryError(error)) throw error;
+      await delay(125 * 2 ** attempt + Math.random() * 125);
+    }
+  }
 }
 
 /** Read every page of a filtered query (bounded, used for projections/purges). */

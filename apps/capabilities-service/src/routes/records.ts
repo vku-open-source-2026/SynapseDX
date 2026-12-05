@@ -11,7 +11,7 @@ import { validateDatasetId, validateRecordId } from '../ids';
 import { parsePagination, setPageHeaders } from '../pagination';
 import {
   COLLECTIONS, CapabilityRecord, DatasetRecord, StoredDocument, buildEvent, claimIdempotency,
-  correlationIdOf, emitEvent, getDocumentOrNull, idempotencyKeyOf, queryDocuments, recordAudit,
+  correlationIdOf, emitEvent, getDocumentOrNull, idempotencyKeyOf, queryDocuments, queryDocumentsWithRetry, recordAudit,
   requestFingerprint,
 } from '../platform';
 import {
@@ -245,7 +245,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const where = drafts && !publishedOnlyRequested
       ? { datasetId }
       : { and: [{ datasetId }, publishedRowFilter()] };
-    const result = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+    const result = await queryDocumentsWithRetry<CapabilityRecord>(client, COLLECTIONS.records, {
       where,
       orderBy: qualifiedOrderBy(req, req.query.orderBy) || { field: 'id', direction: 'asc' },
       limit: pagination.limit,

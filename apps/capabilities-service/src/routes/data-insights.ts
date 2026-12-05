@@ -7,15 +7,13 @@
  */
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { Express } from 'express';
-import { SynapseOneError } from '@synapseone/sdk';
-import { setTimeout as delay } from 'node:timers/promises';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
 import { isValidCron, nextCronRun } from '../cron';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import {
-  COLLECTIONS, ParaBucket, correlationIdOf, eventIdFor, isConflict, getDocumentOrNull, normalizeParaBucket, queryDocuments, recordAudit,
+  COLLECTIONS, ParaBucket, correlationIdOf, eventIdFor, isConflict, getDocumentOrNull, normalizeParaBucket, queryDocuments, queryDocumentsWithRetry, isTransientQueryError, recordAudit,
 } from '../platform';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -981,38 +979,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     return { para: 'resources', nodeId: 'res:library', inferred: true };
   }
 
-  const paraQueryWaiters: Array<() => void> = [];
-  let activeParaQueries = 0;
-
-  async function limitedParaQuery<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string,
-    options: Parameters<typeof queryDocuments>[2]) {
-    if (activeParaQueries < 6) activeParaQueries++;
-    else await new Promise<void>(resolve => paraQueryWaiters.push(resolve));
-    try {
-      return await queryDocuments<T>(client, collection, options);
-    } finally {
-      const next = paraQueryWaiters.shift();
-      if (next) next();
-      else activeParaQueries--;
-    }
-  }
-
   async function queryParaCollection<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string,
     options: Parameters<typeof queryDocuments>[2]) {
-    // SynapseOne sends collection searches as POST. Each search only reads
-    // documents, so it is safe to repeat the same page after a proxy failure.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await limitedParaQuery<T>(client, collection, options);
-      } catch (error) {
-        if (!(error instanceof SynapseOneError) || ![429, 502, 503, 504].includes(error.status ?? 0)) throw error;
-        if (attempt === 2) {
-          throw apiError(503, 'dependency_unavailable', 'The P.A.R.A catalog is temporarily unavailable', {
-            dependency: 'synapseone-base',
-          });
-        }
-        await delay(125 * 2 ** attempt + Math.random() * 125);
-      }
+    try {
+      return await queryDocumentsWithRetry<T>(client, collection, options);
+    } catch (error) {
+      if (!isTransientQueryError(error)) throw error;
+      throw apiError(503, 'dependency_unavailable', 'The P.A.R.A catalog is temporarily unavailable', {
+        dependency: 'synapseone-base',
+      });
     }
   }
 

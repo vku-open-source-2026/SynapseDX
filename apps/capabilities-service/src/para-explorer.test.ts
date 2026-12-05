@@ -206,3 +206,68 @@ test('P.A.R.A only retries transient failures of read-only catalog pages', async
     assert.equal(failures.length, 1);
   } finally { await h.close(); }
 });
+
+test('native Wiki and dataset reads recover after opening their catalog entries', async (context) => {
+  const h = await startHarness();
+  try {
+    const request = (path: string, method = 'GET', body?: unknown) =>
+      api(h, '/v1/capabilities/' + path, { token: 'user-token', method, body });
+    const ws = await request('workspaces', 'POST', { name: 'Pump operations', visibility: 'private' });
+    assert.equal(ws.status, 201);
+    const workspaceId = ws.body.workspace.id;
+    const pagePath = 'workspaces/' + workspaceId + '/pages';
+    const page = await request(pagePath, 'POST', { title: 'Pump procedure', markdown: 'Inspect the pump' });
+    const related = await request(pagePath, 'POST', { title: 'Inspection checklist', markdown: 'See [[Pump procedure]].' });
+    assert.equal(page.status, 201);
+    assert.equal(related.status, 201);
+    const pageId = page.body.page.id;
+
+    const dataset = await createDataset(h, { slug: 'pump-inventory', public: false });
+    assert.equal(dataset.status, 201);
+    const recordsPath = 'datasets/' + dataset.body.id + '/records';
+    const added = await request(recordsPath, 'POST', { id: 'pump-1', data: { quantity: 2 } });
+    assert.equal(added.status, 201);
+    assert.equal((await request('para/tree?assetKind=wiki&assetId=' + pageId)).body.total, 1);
+    assert.equal((await request('para/tree?assetKind=dataset&assetId=' + dataset.body.id)).body.total, 1);
+
+    const fake = h.fake as unknown as {
+      handleBase(method: string, path: string, url: URL, body: unknown, response: import('node:http').ServerResponse): void;
+    };
+    const handleBase = fake.handleBase.bind(fake);
+    const counts = new Map<string, number>();
+    const faults = new Set<string>();
+    context.mock.method(fake, 'handleBase', (...[method, path, url, body, response]: Parameters<typeof handleBase>) => {
+      const collection = method === 'POST' ? /^\/v1\/base\/collections\/([^/]+)\/query$/.exec(path)?.[1] : undefined;
+      if (collection) counts.set(collection, (counts.get(collection) ?? 0) + 1);
+      if (collection && faults.delete(collection)) {
+        response.writeHead(503, { 'content-type': 'text/html' });
+        response.end('<html>Temporary outage</html>');
+        return;
+      }
+      handleBase(method, path, url, body, response);
+    });
+
+    faults.add(COLLECTIONS.workspaces);
+    const workspaces = await request('workspaces');
+    assert.equal(workspaces.status, 200);
+    assert.ok(workspaces.body.items.some((item: any) => item.id === workspaceId));
+    assert.equal(counts.get(COLLECTIONS.workspaces), 2);
+
+    faults.add(COLLECTIONS.pages);
+    const pages = await request(pagePath);
+    assert.equal(pages.status, 200);
+    assert.equal(pages.body.total, 2);
+    faults.add(COLLECTIONS.pages);
+    const detail = await request('pages/' + pageId);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.backlinks.map((item: any) => item.id), [related.body.page.id]);
+    assert.equal(counts.get(COLLECTIONS.pages), 4);
+
+    faults.add(COLLECTIONS.records);
+    const rows = await request(recordsPath + '?limit=1');
+    assert.equal(rows.status, 200);
+    assert.equal(rows.body.total, 1);
+    assert.deepEqual(rows.body.items[0].data, { quantity: 2 });
+    assert.equal(counts.get(COLLECTIONS.records), 2);
+  } finally { await h.close(); }
+});

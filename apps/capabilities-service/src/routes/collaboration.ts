@@ -17,6 +17,7 @@ import {
   correlationIdOf,
   getDocumentOrNull,
   queryDocuments,
+  queryDocumentsWithRetry,
   recordAudit,
 } from "../platform";
 import { authenticatedReadContext, readContext, writeContext } from "./shared";
@@ -203,7 +204,7 @@ async function readWorkspacePages(
   let cursor: string | undefined;
   let total: number | undefined;
   do {
-    const page: Awaited<ReturnType<typeof queryDocuments<PageRecord>>> = await queryDocuments<PageRecord>(
+    const page: Awaited<ReturnType<typeof queryDocumentsWithRetry<PageRecord>>> = await queryDocumentsWithRetry<PageRecord>(
       client, COLLECTIONS.pages,
       { where, orderBy: { field: "id", direction: "asc" }, limit: 500, cursor, offset: seen.size },
     );
@@ -613,7 +614,7 @@ export function registerCollaborationRoutes(
     handler(async (req, res) => {
       const { principal, client } = await authenticatedReadContext(req, config);
       const admin = isAdmin(principal);
-      const result = await queryDocuments<WorkspaceRecord>(
+      const result = await queryDocumentsWithRetry<WorkspaceRecord>(
         client,
         COLLECTIONS.workspaces,
         {
