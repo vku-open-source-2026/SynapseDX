@@ -147,6 +147,7 @@ export async function createSignatureRecord(
   },
 ): Promise<{ record: SignatureRecord; replayed: boolean }> {
   const tenant = ctx.principal.tenantKey;
+  await ensureCollection(ctx.client, COLLECTIONS.signatures);
   const requestedKey = input.keyId || input.keyName || '';
   const deterministic = input.idempotencyKey
     ? 'sig_' + createHash('sha256').update(JSON.stringify([
@@ -275,7 +276,12 @@ export function registerSignatureRoutes(app: Express, config: ServiceConfig): vo
         resourceMatch = currentHash === digestFile(Buffer.from(record.payloadSnapshot, 'utf8'));
       }
     }
-    const verification = await tier1Verify(config, record.envelope, {}, ctx.caller);
+    const verification = await tier1Verify(
+      config,
+      record.envelope,
+      record.payloadSnapshot ? { payload: JSON.parse(record.payloadSnapshot) } : {},
+      ctx.caller,
+    );
     const revoked = record.status === 'revoked';
     const trusted = verification.valid === true && verification.trusted === true && !revoked
       && (resourceMatch !== false);
