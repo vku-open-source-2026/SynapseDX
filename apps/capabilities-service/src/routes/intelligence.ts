@@ -267,12 +267,20 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
   app.post('/v1/capabilities/ocr/jobs/:id/redact', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
     const { record: job } = await getScoped<OcrJobRecord>(client, COLLECTIONS.ocrJobs, String(req.params.id), principal, 'ocr_job_not_found');
+    if (job.redacted) throw apiError(409, 'already_redacted', 'this OCR job has already been redacted');
     const fields = job.fields.map((field) => ({ ...field, value: redactText(field.value) }));
     const pages = job.pages.map((page) => ({
       ...page, text: redactText(page.text),
       ...(page.lines ? { lines: page.lines.map((line) => ({ ...line, text: redactText(line.text) })) } : {}),
     }));
     const updated = await updateScoped(client, COLLECTIONS.ocrJobs, job.id, principal, { fields, pages, redacted: true } as any);
+    await recordAudit(client, config, {
+      actor: principal.subject,
+      tenant: principal.tenantKey,
+      action: 'ocr.redact',
+      correlationId: correlationIdOf(req),
+      details: { jobId: job.id, fields: fields.length, pages: pages.length },
+    });
     res.json({ job: updated });
   }));
 

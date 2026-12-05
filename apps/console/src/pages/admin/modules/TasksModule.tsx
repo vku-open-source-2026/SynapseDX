@@ -113,6 +113,7 @@ export function TasksModule() {
   const [incidentId, setIncidentId] = useState('');
   const [sourceApp, setSourceApp] = useState('');
   const [assetId, setAssetId] = useState('');
+  const [assetSearch, setAssetSearch] = useState('');
   const [location, setLocation] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -182,10 +183,27 @@ export function TasksModule() {
     retry: false,
     staleTime: 60_000,
   });
-  const orgDatasets = useQuery({
-    queryKey: ['tasks-datasets-options'],
-    queryFn: () =>
-      api.get<Array<{ id: string; name?: string }>>('/v1/capabilities/datasets?limit=100'),
+  // Asset picker: read the full tenant asset dataset in bounded pages so the
+  // 1,600+ production catalog is searchable instead of silently capped at 200.
+  const taskAssets = useQuery({
+    queryKey: ['tasks-city-assets'],
+    queryFn: async () => {
+      const items: Array<{ id: string; data: Record<string, unknown> }> = [];
+      let offset = 0;
+      let total = Number.POSITIVE_INFINITY;
+      while (offset < total && offset < 10_000) {
+        const page = await api.get<{
+          items: Array<{ id: string; data?: Record<string, unknown> }>;
+          total: number;
+        }>(`/v1/capabilities/datasets/city-assets/records?limit=500&offset=${offset}&orderBy=id:asc`);
+        const rows = page.items ?? [];
+        items.push(...rows.map((row) => ({ id: row.id, data: row.data ?? {} })));
+        total = Number.isFinite(page.total) ? page.total : items.length;
+        if (rows.length === 0) break;
+        offset += rows.length;
+      }
+      return items;
+    },
     retry: false,
     staleTime: 60_000,
   });
@@ -200,16 +218,20 @@ export function TasksModule() {
     }),
     [orgMembers.data],
   );
-  const cityAssets = useMemo(
-    () => ({
-      data: {
-        items: (Array.isArray(orgDatasets.data) ? orgDatasets.data : []).map((d) => ({
-          id: d.id,
-          data: { id: d.id, name: d.name || d.id },
-        })) as CityUserRecord[],
-      },
-    }),
-    [orgDatasets.data],
+  const assetOptions = useMemo(() => {
+    const needle = assetSearch.trim().toLowerCase();
+    return (taskAssets.data ?? [])
+      .filter((asset) => {
+        if (!needle) return true;
+        return `${String(asset.data.name ?? '')} ${String(asset.data.asset_code ?? '')} ${asset.id}`
+          .toLowerCase()
+          .includes(needle);
+      })
+      .slice(0, 100);
+  }, [taskAssets.data, assetSearch]);
+  const selectedAsset = useMemo(
+    () => (taskAssets.data ?? []).find((asset) => asset.id === assetId),
+    [taskAssets.data, assetId],
   );
 
   const selectedTask = useQuery({
@@ -414,6 +436,9 @@ export function TasksModule() {
                 ? { source: { app: sourceApp, recordId: incidentId.trim() } }
                 : { incident_id: incidentId || undefined }),
               asset_id: assetId || undefined,
+              asset_name: assetId
+                ? String(selectedAsset?.data.name || selectedAsset?.data.asset_code || assetId)
+                : undefined,
               location: location || undefined,
               startDate: startDate || undefined,
               endDate: endDate || undefined,
@@ -487,6 +512,13 @@ export function TasksModule() {
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Bộ dữ liệu / Tài sản', 'Dataset / Target')}</span>
+          <input
+            aria-label="Search assets"
+            className={`${inputClassName} !w-52`}
+            placeholder={t('Tìm tài sản theo tên/mã…', 'Search asset by name/code…')}
+            value={assetSearch}
+            onChange={(e) => setAssetSearch(e.target.value)}
+          />
           <select
             aria-label="Tài sản"
             className={`${inputClassName} !w-52`}
@@ -494,12 +526,21 @@ export function TasksModule() {
             onChange={(e) => setAssetId(e.target.value)}
           >
             <option value="">Không gắn bộ dữ liệu</option>
-            {cityAssets.data?.items?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {String(item.data.name || item.data.asset_code || item.id)}
+            {assetOptions.map((asset) => (
+              <option key={asset.id} value={asset.id}>
+                {String(asset.data.asset_code ? `${asset.data.asset_code} · ` : '')}
+                {String(asset.data.name || asset.id)}
               </option>
             ))}
           </select>
+          {taskAssets.data && taskAssets.data.length > assetOptions.length ? (
+            <span className="text-[11px] text-dx-muted">
+              {t(
+                `Hiển thị ${assetOptions.length}/${taskAssets.data.length} — nhập từ khóa để lọc`,
+                `Showing ${assetOptions.length}/${taskAssets.data.length} — refine search`,
+              )}
+            </span>
+          ) : null}
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Vị trí', 'Location')}</span>

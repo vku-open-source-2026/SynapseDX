@@ -360,3 +360,143 @@ test('a registered maintenance application links tasks to its own records', asyn
     await h.close();
   }
 });
+
+test('task writes enforce the assignable directory and keep manual incident context', async () => {
+  const h = await startHarness({ SYNAPSEDX_CITY_INCIDENT_DATASET: 'city-incidents' });
+  try {
+    const options = { method: 'POST', token: 'user-token' };
+    const project = await api(h, '/v1/capabilities/projects', {
+      ...options,
+      body: { name: 'Directory checks', startDate: '2026-11-01', endDate: '2026-12-31' },
+    });
+    const taskPath = `/v1/capabilities/projects/${project.body.project.id}/tasks`;
+    const ghost = await api(h, taskPath, { ...options, body: { title: 'Ghost', assignee: 'not-a-real-user' } });
+    assert.equal(ghost.status, 400);
+
+    const person = await api(h, '/v1/capabilities/people', {
+      ...options,
+      body: { subject: 'tech-1', name: 'Tech One', email: 'tech1@example.com', title: 'operator' },
+    });
+    assert.equal(person.status, 201, JSON.stringify(person.body));
+    const manager = await api(h, '/v1/capabilities/people', {
+      ...options,
+      body: { subject: 'manager-1', name: 'Manager One', title: 'manager' },
+    });
+    assert.equal(manager.status, 201, JSON.stringify(manager.body));
+
+    const allowed = await api(h, taskPath, { ...options, body: { title: 'Assigned', assignee: 'tech-1' } });
+    assert.equal(allowed.status, 201, JSON.stringify(allowed.body));
+    const rejected = await api(h, taskPath, { ...options, body: { title: 'Manager task', assignee: 'manager-1' } });
+    assert.equal(rejected.status, 400);
+
+    const doc = (id: string, data: Record<string, unknown>) =>
+      ({ id, data, createdAt: '', updatedAt: '', version: 1 });
+    h.fake.collections.set(COLLECTIONS.datasets, new Map([
+      ['city-incidents', doc('city-incidents', { tenant: 'org-a' })],
+    ]));
+    h.fake.collections.set(COLLECTIONS.records, new Map([
+      ['incident-a', doc('incident-a', {
+        datasetId: 'city-incidents', id: 'incident-a',
+        data: { asset_id: 'asset-a', location: { address: 'Alpha Road', coordinates: { latitude: 16, longitude: 108 } } },
+      })],
+      ['incident-b', doc('incident-b', {
+        datasetId: 'city-incidents', id: 'incident-b',
+        data: { asset_id: 'asset-b' },
+      })],
+    ]));
+
+    const linked = await api(h, taskPath, {
+      ...options,
+      body: { title: 'Linked incident', incident_id: 'incident-a', asset_id: 'manual-asset' },
+    });
+    assert.equal(linked.status, 201, JSON.stringify(linked.body));
+    assert.equal(linked.body.task.assetId, 'manual-asset');
+    assert.equal(linked.body.task.location, 'Alpha Road');
+    assert.ok((linked.body.task.history?.[0]?.note || '').includes('asset_override=manual-asset'));
+
+    const sameIncident = await api(h, `/v1/capabilities/project-tasks/${linked.body.task.id}`, {
+      method: 'PATCH', token: 'user-token', body: { incident_id: 'incident-a' },
+    });
+    assert.equal(sameIncident.status, 200, JSON.stringify(sameIncident.body));
+    assert.equal(sameIncident.body.task.assetId, 'manual-asset');
+    assert.equal(sameIncident.body.task.location, 'Alpha Road');
+
+    const reLinked = await api(h, `/v1/capabilities/project-tasks/${linked.body.task.id}`, {
+      method: 'PATCH', token: 'user-token', body: { incident_id: 'incident-b' },
+    });
+    assert.equal(reLinked.status, 200, JSON.stringify(reLinked.body));
+    assert.equal(reLinked.body.task.assetId, 'asset-b');
+    assert.equal(reLinked.body.task.location, 'Alpha Road');
+
+    const unlinked = await api(h, `/v1/capabilities/project-tasks/${linked.body.task.id}`, {
+      method: 'PATCH', token: 'user-token', body: { incident_id: '' },
+    });
+    assert.equal(unlinked.status, 200, JSON.stringify(unlinked.body));
+    assert.equal(unlinked.body.task.assetId, undefined);
+    assert.equal(unlinked.body.task.location, undefined);
+  } finally {
+    await h.close();
+  }
+});
+
+test('concurrent task patches both persist their history entries', async () => {
+  const h = await startHarness();
+  try {
+    const options = { method: 'POST', token: 'user-token' };
+    const project = await api(h, '/v1/capabilities/projects', {
+      ...options,
+      body: { name: 'Concurrent edits', startDate: '2026-11-01', endDate: '2026-12-31' },
+    });
+    const created = await api(h, `/v1/capabilities/projects/${project.body.project.id}/tasks`, {
+      ...options,
+      body: { title: 'Concurrent task' },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const taskPath = `/v1/capabilities/project-tasks/${created.body.task.id}`;
+    const [status, location] = await Promise.all([
+      api(h, taskPath, { method: 'PATCH', token: 'user-token', body: { status: 'doing' } }),
+      api(h, taskPath, { method: 'PATCH', token: 'user-token', body: { location: 'Updated Road' } }),
+    ]);
+    assert.equal(status.status, 200, JSON.stringify(status.body));
+    assert.equal(location.status, 200, JSON.stringify(location.body));
+    const latest = await api(h, taskPath, { token: 'user-token' });
+    assert.equal(latest.body.task.status, 'doing');
+    assert.equal(latest.body.task.location, 'Updated Road');
+    assert.ok(latest.body.task.history.some((entry: any) => entry.action === 'status'));
+    assert.ok(latest.body.task.history.some((entry: any) => entry.note === 'location'));
+  } finally {
+    await h.close();
+  }
+});
+
+test('demo seed is manager-only and idempotent across force retries', async () => {
+  const h = await startHarness();
+  try {
+    const seed = (token: string) => api(h, '/v1/capabilities/workspace-overview/seed', {
+      method: 'POST', token, body: { force: true },
+    });
+    const forbidden = await seed('user-token');
+    assert.equal(forbidden.status, 403);
+
+    const first = await seed('admin-token');
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal(first.body.tasks, 13);
+    const counts = () => ({
+      projects: h.fake.collections.get(COLLECTIONS.projects)?.size ?? 0,
+      tasks: h.fake.collections.get(COLLECTIONS.projectTasks)?.size ?? 0,
+      spaces: h.fake.collections.get(COLLECTIONS.workspaces)?.size ?? 0,
+      pages: h.fake.collections.get(COLLECTIONS.pages)?.size ?? 0,
+    });
+    const before = counts();
+
+    const second = await seed('admin-token');
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    assert.equal(second.body.seeded, false);
+    assert.deepEqual(counts(), before);
+    const seededTasks = [...(h.fake.collections.get(COLLECTIONS.projectTasks)?.values() ?? [])]
+      .map((entry: any) => entry.data);
+    assert.ok(seededTasks.every((task: any) => task.assignee === undefined));
+  } finally {
+    await h.close();
+  }
+});

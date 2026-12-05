@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Database, RefreshCw } from 'lucide-react';
 import { api } from '../../lib/api';
+import { fetchAllDatasets } from '../../lib/datasets';
 import { formatApiError } from '../../lib/httpClient';
 import { useAdminT } from '../../lib/i18n-context';
 import { trackAdminEvent } from '../../lib/telemetry';
@@ -75,6 +76,7 @@ function DatasetFormModal({
       ...(!editing || (form.get('public') === 'on') !== (initial?.public === true)
         ? { public: form.get('public') === 'on' }
         : {}),
+      ...(editing && initial?.version !== undefined ? { ifVersion: initial.version } : {}),
     };
     const licenseUrl = str('licenseUrl').trim();
     if (licenseUrl) payload.licenseUrl = licenseUrl;
@@ -268,7 +270,7 @@ export function DatasetsPage() {
 
   const datasetsQuery = useQuery({
     queryKey: ['datasets'],
-    queryFn: () => api.get<DatasetDto[]>('/v1/capabilities/datasets?limit=200'),
+    queryFn: () => fetchAllDatasets(),
     retry: false,
   });
   const datasets = datasetsQuery.data ?? [];

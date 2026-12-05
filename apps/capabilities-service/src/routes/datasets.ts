@@ -95,6 +95,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     if (!Number.isSafeInteger(offset) || offset < 0) throw apiError(400, 'invalid_cursor', 'invalid dataset cursor');
     const items = visible.slice(offset, offset + pagination.limit).map(item => ({
       ...item.data,
+      version: item.version,
       para:
         item.data.para ||
         (item.data.status === 'revoked'

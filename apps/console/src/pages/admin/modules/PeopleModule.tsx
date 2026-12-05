@@ -180,6 +180,7 @@ export function PeopleModule() {
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [suggestResult, setSuggestResult] = useState<SuggestResponse | null>(null);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
 
   const operatorOptions = useMemo(
@@ -207,13 +208,12 @@ export function PeopleModule() {
   const runSuggest = async () => {
     setSuggestBusy(true);
     setSuggestResult(null);
+    setSuggestError(null);
     try {
-      const result = await api.post<SuggestResponse>('/v1/capabilities/tasks/suggest-operator', {
-        candidates: operatorOptions.map((option) => option.value),
-      });
+      const result = await api.post<SuggestResponse>('/v1/capabilities/tasks/suggest-operator', {});
       setSuggestResult(result);
-    } catch {
-      setSuggestResult(null);
+    } catch (failure) {
+      setSuggestError(formatApiError(failure, 'Không thể phân tích tải operator.'));
     } finally {
       setSuggestBusy(false);
     }
@@ -532,6 +532,11 @@ export function PeopleModule() {
             </Button>
           ) : suggestBusy ? (
             <p role="status" className="text-sm">Đang phân tích…</p>
+          ) : suggestError ? (
+            <div role="alert" className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+              <p>{suggestError}</p>
+              <Button variant="ghost" onClick={() => void runSuggest()}>Thử lại</Button>
+            </div>
           ) : suggestResult ? (
             <div className="space-y-2">
               {suggestResult.suggestions.map((suggestion, index) => (

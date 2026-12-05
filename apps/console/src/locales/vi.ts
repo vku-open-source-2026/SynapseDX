@@ -66,6 +66,7 @@ export const vi = {
     catalogTitle: 'Danh mục năng lực trực tiếp',
     catalogBadge: 'đã xuất bản',
     catalogEmpty: 'Chưa có bộ dữ liệu công khai nào được xuất bản.',
+    catalogError: 'Không tải được danh mục dữ liệu công khai.',
     catalogEntity: 'Bộ dữ liệu {type}',
     published: 'Đã xuất bản',
     catalogFoot: 'Xuất bản sau khi kiểm duyệt viên duyệt',

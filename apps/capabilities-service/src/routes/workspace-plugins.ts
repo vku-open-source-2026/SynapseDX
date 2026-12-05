@@ -199,9 +199,10 @@ function queryInput(req: Request, op: StudioAction) {
   for (const [key, value] of Object.entries(req.query))
     if (typeof value !== "string" || value.length > 200)
       throw apiError(400, "query_input_invalid", `Invalid query value ${key}`);
-  // `bbox` is a server-validated map viewport, not a published action field.
+  // `bbox` and `mine` are server-validated transport filters, not published
+  // action fields. They are parsed by the widget data route below.
   const input = Object.fromEntries(Object.entries(req.query)
-    .filter(([key]) => key !== "action" && key !== "bbox")
+    .filter(([key]) => key !== "action" && key !== "bbox" && key !== "mine")
     .map(([key, value]) => [key, ["limit", "offset"].includes(key) ? Number(value) : value]));
   const issue = actionPayloadError(op, input);
   if (issue) throw apiError(400, "query_input_invalid", issue);
@@ -1439,6 +1440,7 @@ async function widgetDataPayload(
         "sortBy",
         "sortDirection",
         "bbox",
+        "mine",
       ]);
       if (Object.keys(req.query).some((key) => !allowedQuery.has(key)))
         throw apiError(
@@ -1482,6 +1484,28 @@ async function widgetDataPayload(
           product,
           widget.resource,
         );
+        const mineRaw = String(req.query.mine || "").toLowerCase();
+        if (mineRaw && !["0", "1", "true", "false"].includes(mineRaw)) {
+          throw apiError(400, "query_input_invalid", "mine must be 0/1/true/false");
+        }
+        const mineOnly = ["1", "true"].includes(mineRaw);
+        if (mineOnly && widget.resource === "commonTasks") {
+          const identities = new Set(
+            [
+              context.principal.subject,
+              context.principal.userId,
+              context.principal.email,
+              context.principal.username,
+            ]
+              .filter((value): value is string => typeof value === "string" && Boolean(value))
+              .map((value) => value.trim().toLowerCase()),
+          );
+          rows = rows.filter((row: any) => {
+            const assignee = String(row.assignee || "").trim().toLowerCase();
+            const creator = String(row.createdBy || "").trim().toLowerCase();
+            return identities.has(assignee) || identities.has(creator);
+          });
+        }
         const search = String(req.query.search || "").toLowerCase();
         if (search)
           rows = rows.filter((row: any) =>

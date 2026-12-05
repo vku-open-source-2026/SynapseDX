@@ -68,6 +68,7 @@ export const en: Messages = {
     catalogTitle: 'Live capability catalog',
     catalogBadge: 'published',
     catalogEmpty: 'No public datasets are published yet.',
+    catalogError: 'The public catalog could not be loaded.',
     catalogEntity: '{type} dataset',
     published: 'Published',
     catalogFoot: 'Moderator-approved publication',

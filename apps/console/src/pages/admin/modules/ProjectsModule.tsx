@@ -192,6 +192,14 @@ export function ProjectsModule() {
           <div className="grid gap-3 px-5 py-6">
             <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
           </div>
+        ) : projects.isError ? (
+          <div className="px-5 py-6">
+            <EmptyState
+              title="Projects could not be loaded"
+              message={(projects.error as Error)?.message || 'The capability service did not respond.'}
+              action={<Button variant="primary" onClick={() => void projects.refetch()}>Retry</Button>}
+            />
+          </div>
         ) : rows.length === 0 ? (
           <div className="px-5 py-6">
             <EmptyState

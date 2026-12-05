@@ -412,10 +412,12 @@ async function assertAssignable(
     return normalized(row.status || "active") === "active";
   });
   if (cityMatch) return;
-  const people = await listScoped<PersonRecord>(client, COLLECTIONS.people, principal, {
-    limit: 1000,
-  });
-  const personMatch = people.items.find((person) => {
+  const people = await collectAllScoped<PersonRecord>(
+    client,
+    COLLECTIONS.people,
+    principal,
+  );
+  const personMatch = people.find((person) => {
     const aliases = [person.subject, person.email, person.name, person.id].map(normalized);
     return aliases.includes(raw) && isAssignableRoleValue(person.title);
   });
@@ -427,15 +429,16 @@ async function assertAssignable(
   );
 }
 
-async function collectScopedTasks(
+async function collectAllScoped<T extends Record<string, any>>(
   client: SynapseOneClient,
+  collection: string,
   principal: CallerPrincipal,
   where: Record<string, unknown> = {},
-): Promise<{ items: Array<ProjectTaskRecord & ScopedRecord>; total: number }> {
-  const items: Array<ProjectTaskRecord & ScopedRecord> = [];
+): Promise<Array<T & ScopedRecord>> {
+  const items: Array<T & ScopedRecord> = [];
   let total = 0;
   do {
-    const page = await listScoped<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, principal, {
+    const page = await listScoped<T>(client, collection, principal, {
       where,
       limit: 1000,
       offset: items.length,
@@ -444,7 +447,54 @@ async function collectScopedTasks(
     items.push(...page.items);
     if (!page.items.length) break;
   } while (items.length < total);
-  return { items, total };
+  return items;
+}
+
+async function collectScopedTasks(
+  client: SynapseOneClient,
+  principal: CallerPrincipal,
+  where: Record<string, unknown> = {},
+): Promise<{ items: Array<ProjectTaskRecord & ScopedRecord>; total: number }> {
+  const items = await collectAllScoped<ProjectTaskRecord>(
+    client,
+    COLLECTIONS.projectTasks,
+    principal,
+    where,
+  );
+  return { items, total: items.length };
+}
+
+/**
+ * Canonical set of aliases for active, assignable operators. Seed data and the
+ * operator suggester use the same directory contract as task writes, so demo
+ * records never point at fabricated usernames.
+ */
+async function assignableAliasSet(
+  client: SynapseOneClient,
+  principal: CallerPrincipal,
+): Promise<Set<string>> {
+  const aliases = new Set<string>();
+  try {
+    for (const row of await cityUserRows(client)) {
+      if (!isAssignableRoleValue(row.role || row.workspaceRole || row.title)) continue;
+      if (normalized(row.status || "active") !== "active") continue;
+      for (const alias of assigneeAliases(row)) aliases.add(alias);
+    }
+  } catch {
+    /* City directory is optional for non-city tenants. */
+  }
+  try {
+    const people = await collectAllScoped<PersonRecord>(client, COLLECTIONS.people, principal);
+    for (const person of people) {
+      if (!isAssignableRoleValue(person.title)) continue;
+      for (const alias of [person.subject, person.email, person.name, person.id]) {
+        if (normalized(alias)) aliases.add(normalized(alias));
+      }
+    }
+  } catch {
+    /* People directory is optional for tenants that only use City users. */
+  }
+  return aliases;
 }
 
 function validatePeriod(period: string): string {
@@ -1940,6 +1990,16 @@ function validatePokaYokeValues(
       const incidentContext = b.source !== undefined
         ? await linkedTaskContext(context, b.source)
         : await incidentTaskContext(client, optionalString(b.incident_id, "incident_id", 128), config, principal);
+      const explicitAssetId = optionalString(b.asset_id, "asset_id", 128);
+      const assetOverride = Boolean(
+        incidentContext?.assetId &&
+        explicitAssetId &&
+        normalized(explicitAssetId) !== normalized(incidentContext.assetId),
+      );
+      const createNote = [
+        nextAssignee ? `assignee=${nextAssignee}` : "",
+        assetOverride ? `asset_override=${explicitAssetId}` : "",
+      ].filter(Boolean).join("; ");
       const task = (await createScoped(
         client,
         COLLECTIONS.projectTasks,
@@ -1950,7 +2010,7 @@ function validatePokaYokeValues(
           ...(nextAssignee ? { assignee: nextAssignee } : {}),
           incidentId: incidentContext?.incidentId,
           source: incidentContext?.source,
-          assetId: optionalString(b.asset_id, "asset_id", 128) || incidentContext?.assetId,
+          assetId: explicitAssetId || incidentContext?.assetId,
           assetName: optionalString(b.asset_name, "asset_name", 200) || incidentContext?.assetName,
           location: optionalString(b.location, "location", 500) || incidentContext?.location,
           latitude: explicitLatitude ?? incidentContext?.latitude,
@@ -1965,7 +2025,7 @@ function validatePokaYokeValues(
               by: principal.subject,
               action: "create",
               to: status,
-              ...(nextAssignee ? { note: `assignee=${nextAssignee}` } : {}),
+              ...(createNote ? { note: createNote } : {}),
             },
           ],
         } as any,
@@ -1975,7 +2035,7 @@ function validatePokaYokeValues(
         tenant: principal.tenantKey,
         action: "project.task.create",
         correlationId: correlationIdOf(req),
-        details: { projectId: project.id, taskId: task.id, assignee: task.assignee, status: task.status, incidentId: task.incidentId, source: task.source, assetId: task.assetId, location: task.location },
+        details: { projectId: project.id, taskId: task.id, assignee: task.assignee, status: task.status, incidentId: task.incidentId, source: task.source, assetId: task.assetId, assetOverride, location: task.location },
       });
       res.status(201).json({ task });
     }),
@@ -1986,44 +2046,28 @@ function validatePokaYokeValues(
     handler(async (req, res) => {
       const context = await writeContext(req, config);
       const { principal, client } = context;
-      const { record: task, version } = await getScoped<ProjectTaskRecord>(
-        client,
-        COLLECTIONS.projectTasks,
-        String(req.params.id),
-        principal,
-        "task_not_found",
-      );
       const b = (req.body || {}) as Record<string, unknown>;
-      let nextAssignee: string | undefined;
-      if (b.assignee !== undefined) {
-        nextAssignee = b.assignee === null || b.assignee === ""
+      const assigneeProvided = b.assignee !== undefined;
+      const nextAssignee: string | undefined = !assigneeProvided
+        ? undefined
+        : b.assignee === null || b.assignee === ""
           ? ""
           : optionalString(b.assignee, "assignee", 128);
-        if (nextAssignee && normalized(nextAssignee) !== normalized(task.assignee)) {
-          await assertAssignable(client, principal, nextAssignee);
-        }
-      }
       let nextStatus: ProjectTaskRecord["status"] | undefined;
-      if (b.status !== undefined) {
+      const statusProvided = b.status !== undefined;
+      if (statusProvided) {
         const value = String(b.status);
         if (!["todo", "doing", "done"].includes(value)) {
           throw apiError(400, "invalid_request", "status must be todo, doing or done");
         }
         nextStatus = value as ProjectTaskRecord["status"];
       }
-      const nextStartDate =
-        b.startDate !== undefined ? dateValue(b.startDate, "startDate") : task.startDate;
-      const nextEndDate =
-        b.endDate !== undefined ? dateValue(b.endDate, "endDate") : task.endDate;
-      if (
-        nextStartDate &&
-        nextEndDate &&
-        new Date(nextStartDate).getTime() > new Date(nextEndDate).getTime()
-      ) {
-        throw apiError(400, "invalid_request", "task startDate must be before endDate");
-      }
-      const nextEstimate =
-        b.estimateHours !== undefined ? estimateHoursValue(b.estimateHours) : undefined;
+      const startProvided = b.startDate !== undefined;
+      const endProvided = b.endDate !== undefined;
+      const requestedStartDate = startProvided ? dateValue(b.startDate, "startDate") : undefined;
+      const requestedEndDate = endProvided ? dateValue(b.endDate, "endDate") : undefined;
+      const estimateProvided = b.estimateHours !== undefined;
+      const nextEstimate = estimateProvided ? estimateHoursValue(b.estimateHours) : undefined;
       const hasLatitude = b.latitude !== undefined;
       const hasLongitude = b.longitude !== undefined;
       if (hasLatitude !== hasLongitude) {
@@ -2039,7 +2083,8 @@ function validatePokaYokeValues(
           (hasLongitude && b.longitude !== "" && explicitLongitude === undefined)) {
         throw apiError(400, "invalid_request", "latitude or longitude is out of range");
       }
-      const nextIncidentId = b.incident_id === undefined
+      const incidentProvided = b.incident_id !== undefined;
+      const nextIncidentId = !incidentProvided
         ? undefined
         : b.incident_id === null || b.incident_id === ""
           ? undefined
@@ -2047,122 +2092,170 @@ function validatePokaYokeValues(
       if (b.source !== undefined && b.incident_id !== undefined) {
         throw apiError(400, "invalid_request", "supply only one task source");
       }
-      const nextSource = b.source !== undefined ? await linkedTaskContext(context, b.source) : undefined;
-      const incidentChanged = b.source !== undefined
-        ? Boolean(task.incidentId) || JSON.stringify(nextSource?.source) !== JSON.stringify(task.source)
-        : b.incident_id !== undefined && (Boolean(task.source) || normalized(nextIncidentId) !== normalized(task.incidentId));
-      const incidentContext = b.source !== undefined ? nextSource
-        : incidentChanged ? await incidentTaskContext(client, nextIncidentId, config, principal) : undefined;
-      const patch: Record<string, unknown> = {
-        ...(b.title !== undefined
-          ? { title: requiredString(b.title, "title", 1, 240) }
-          : {}),
-        ...(nextAssignee !== undefined ? { assignee: nextAssignee } : {}),
-        ...(b.startDate !== undefined ? { startDate: nextStartDate } : {}),
-        ...(b.endDate !== undefined ? { endDate: nextEndDate } : {}),
-        ...(nextEstimate !== undefined ? { estimateHours: nextEstimate } : {}),
-        ...(nextStatus !== undefined ? { status: nextStatus } : {}),
-        ...(incidentChanged
-          ? {
+      const sourceProvided = b.source !== undefined;
+      const nextSource = sourceProvided ? await linkedTaskContext(context, b.source) : undefined;
+      const titleProvided = b.title !== undefined;
+      const requestedTitle = titleProvided ? requiredString(b.title, "title", 1, 240) : undefined;
+      const assetIdProvided = b.asset_id !== undefined;
+      const requestedAssetId = assetIdProvided
+        ? b.asset_id === "" ? undefined : optionalString(b.asset_id, "asset_id", 128)
+        : undefined;
+      const assetNameProvided = b.asset_name !== undefined;
+      const requestedAssetName = assetNameProvided
+        ? b.asset_name === "" ? undefined : optionalString(b.asset_name, "asset_name", 200)
+        : undefined;
+      const locationProvided = b.location !== undefined;
+      const requestedLocation = locationProvided
+        ? b.location === "" ? undefined : optionalString(b.location, "location", 500)
+        : undefined;
+
+      // Optimistic concurrency is retried so two dispatchers editing different
+      // fields both commit their history entries instead of one losing the CAS.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { record: task, version } = await getScoped<ProjectTaskRecord>(
+          client,
+          COLLECTIONS.projectTasks,
+          String(req.params.id),
+          principal,
+          "task_not_found",
+        );
+        if (nextAssignee && normalized(nextAssignee) !== normalized(task.assignee)) {
+          await assertAssignable(client, principal, nextAssignee);
+        }
+        const nextStartDate = startProvided ? requestedStartDate : task.startDate;
+        const nextEndDate = endProvided ? requestedEndDate : task.endDate;
+        if (
+          nextStartDate &&
+          nextEndDate &&
+          new Date(nextStartDate).getTime() > new Date(nextEndDate).getTime()
+        ) {
+          throw apiError(400, "invalid_request", "task startDate must be before endDate");
+        }
+        const incidentChanged = sourceProvided
+          ? Boolean(task.incidentId) || JSON.stringify(nextSource?.source) !== JSON.stringify(task.source)
+          : incidentProvided && (Boolean(task.source) || normalized(nextIncidentId) !== normalized(task.incidentId));
+        const incidentContext = sourceProvided ? nextSource
+          : incidentChanged ? await incidentTaskContext(client, nextIncidentId, config, principal) : undefined;
+        const explicitUnlink = sourceProvided
+          ? b.source === null
+          : incidentProvided && (b.incident_id === null || b.incident_id === "");
+        let incidentPatch: Record<string, unknown> = {};
+        if (incidentChanged) {
+          if (explicitUnlink) {
+            incidentPatch = {
+              incidentId: undefined,
+              source: undefined,
+              assetId: undefined,
+              assetName: undefined,
+              location: undefined,
+              latitude: undefined,
+              longitude: undefined,
+            };
+          } else {
+            // Linking a new incident copies only the fields that incident
+            // actually supplies; manual corrections survive missing fields.
+            incidentPatch = {
               incidentId: incidentContext?.incidentId,
               source: incidentContext?.source,
-              assetId: incidentContext?.assetId,
-              assetName: incidentContext?.assetName,
-              location: incidentContext?.location,
-              latitude: incidentContext?.latitude,
-              longitude: incidentContext?.longitude,
-            }
-          : {}),
-        ...(b.asset_id !== undefined
-          ? { assetId: b.asset_id === "" ? undefined : optionalString(b.asset_id, "asset_id", 128) }
-          : {}),
-        ...(b.asset_name !== undefined
-          ? { assetName: b.asset_name === "" ? undefined : optionalString(b.asset_name, "asset_name", 200) }
-          : {}),
-        ...(b.location !== undefined
-          ? { location: b.location === "" ? undefined : optionalString(b.location, "location", 500) }
-          : {}),
-        ...(hasLatitude
-          ? { latitude: explicitLatitude ?? (incidentChanged ? incidentContext?.latitude : undefined) }
-          : incidentChanged ? { latitude: incidentContext?.latitude } : {}),
-        ...(hasLongitude
-          ? { longitude: explicitLongitude ?? (incidentChanged ? incidentContext?.longitude : undefined) }
-          : incidentChanged ? { longitude: incidentContext?.longitude } : {}),
-      };
-      const historyEntries: TaskHistoryEntry[] = [...(task.history || [])];
-      const now = nowIso();
-      const addHistory = (field: string, from: unknown, to: unknown) => {
-        if (String(from ?? "") === String(to ?? "")) return;
-        historyEntries.push({
-          at: now,
-          by: principal.subject,
-          action: "update",
-          from: from === undefined || from === null || from === "" ? "—" : String(from),
-          to: to === undefined || to === null || to === "" ? "—" : String(to),
-          note: field,
-        });
-      };
-      if (nextAssignee !== undefined && normalized(nextAssignee) !== normalized(task.assignee)) {
-        historyEntries.push({
-          at: now,
-          by: principal.subject,
-          action: "assignee",
-          from: task.assignee || "Unassigned",
-          to: nextAssignee || "Unassigned",
-        });
-      }
-      if (nextStatus !== undefined && nextStatus !== task.status) {
-        historyEntries.push({
-          at: now,
-          by: principal.subject,
-          action: "status",
-          from: task.status,
-          to: nextStatus,
-        });
-      }
-      for (const [field, value] of Object.entries(patch)) {
-        if (field === "assignee" || field === "status") continue;
-        if (field === "source") addHistory(field, task.source && JSON.stringify(task.source), value && JSON.stringify(value));
-        else addHistory(field, (task as any)[field], value);
-      }
-      const nextTask = {
-        ...task,
-        ...patch,
-        updatedAt: now,
-        ...(historyEntries.length !== (task.history || []).length
-          ? { history: historyEntries.slice(-100) }
-          : {}),
-      };
-      let saved: any;
-      try {
-        saved = await client.base.updateDocument(COLLECTIONS.projectTasks, task.id, {
-          data: nextTask as unknown as Record<string, unknown>,
-          ifVersion: version,
-        });
-      } catch (error) {
-        if (error instanceof SynapseOneError && error.status === 409) {
-          throw apiError(409, "version_conflict", "the task was modified by another request");
+              ...(incidentContext?.assetId !== undefined ? { assetId: incidentContext.assetId } : {}),
+              ...(incidentContext?.assetName !== undefined ? { assetName: incidentContext.assetName } : {}),
+              ...(incidentContext?.location !== undefined ? { location: incidentContext.location } : {}),
+              ...(incidentContext?.latitude !== undefined ? { latitude: incidentContext.latitude } : {}),
+              ...(incidentContext?.longitude !== undefined ? { longitude: incidentContext.longitude } : {}),
+            };
+          }
         }
-        throw error;
+        const patch: Record<string, unknown> = {
+          ...(titleProvided ? { title: requestedTitle } : {}),
+          ...(assigneeProvided ? { assignee: nextAssignee } : {}),
+          ...(startProvided ? { startDate: nextStartDate } : {}),
+          ...(endProvided ? { endDate: nextEndDate } : {}),
+          ...(estimateProvided ? { estimateHours: nextEstimate } : {}),
+          ...(statusProvided ? { status: nextStatus } : {}),
+          ...incidentPatch,
+          ...(assetIdProvided ? { assetId: requestedAssetId } : {}),
+          ...(assetNameProvided ? { assetName: requestedAssetName } : {}),
+          ...(locationProvided ? { location: requestedLocation } : {}),
+          ...(hasLatitude ? { latitude: explicitLatitude } : {}),
+          ...(hasLongitude ? { longitude: explicitLongitude } : {}),
+        };
+        const historyEntries: TaskHistoryEntry[] = [...(task.history || [])];
+        const now = nowIso();
+        const addHistory = (field: string, from: unknown, to: unknown) => {
+          if (String(from ?? "") === String(to ?? "")) return;
+          historyEntries.push({
+            at: now,
+            by: principal.subject,
+            action: "update",
+            from: from === undefined || from === null || from === "" ? "—" : String(from),
+            to: to === undefined || to === null || to === "" ? "—" : String(to),
+            note: field,
+          });
+        };
+        if (assigneeProvided && normalized(nextAssignee) !== normalized(task.assignee)) {
+          historyEntries.push({
+            at: now,
+            by: principal.subject,
+            action: "assignee",
+            from: task.assignee || "Unassigned",
+            to: nextAssignee || "Unassigned",
+          });
+        }
+        if (statusProvided && nextStatus !== task.status) {
+          historyEntries.push({
+            at: now,
+            by: principal.subject,
+            action: "status",
+            from: task.status,
+            to: nextStatus,
+          });
+        }
+        for (const [field, value] of Object.entries(patch)) {
+          if (field === "assignee" || field === "status") continue;
+          if (field === "source") addHistory(field, task.source && JSON.stringify(task.source), value && JSON.stringify(value));
+          else addHistory(field, (task as any)[field], value);
+        }
+        const nextTask = {
+          ...task,
+          ...patch,
+          updatedAt: now,
+          ...(historyEntries.length !== (task.history || []).length
+            ? { history: historyEntries.slice(-100) }
+            : {}),
+        };
+        let saved: any;
+        try {
+          saved = await client.base.updateDocument(COLLECTIONS.projectTasks, task.id, {
+            data: nextTask as unknown as Record<string, unknown>,
+            ifVersion: version,
+          });
+        } catch (error) {
+          if (error instanceof SynapseOneError && error.status === 409) {
+            if (attempt < 2) continue;
+            throw apiError(409, "version_conflict", "the task was modified by another request");
+          }
+          throw error;
+        }
+        if (historyEntries.length !== (task.history || []).length) {
+          await recordAudit(client, config, {
+            actor: principal.subject,
+            tenant: principal.tenantKey,
+            action: "project.task.update",
+            correlationId: correlationIdOf(req),
+            details: {
+              taskId: task.id,
+              projectId: task.projectId,
+              fields: Object.keys(patch),
+              fromAssignee: task.assignee,
+              toAssignee: nextAssignee !== undefined ? nextAssignee : task.assignee,
+              fromStatus: task.status,
+              toStatus: nextStatus !== undefined ? nextStatus : task.status,
+            },
+          });
+        }
+        res.json({ task: saved.data });
+        return;
       }
-      if (historyEntries.length !== (task.history || []).length) {
-        await recordAudit(client, config, {
-          actor: principal.subject,
-          tenant: principal.tenantKey,
-          action: "project.task.update",
-          correlationId: correlationIdOf(req),
-          details: {
-            taskId: task.id,
-            projectId: task.projectId,
-            fields: Object.keys(patch),
-            fromAssignee: task.assignee,
-            toAssignee: nextAssignee !== undefined ? nextAssignee : task.assignee,
-            fromStatus: task.status,
-            toStatus: nextStatus !== undefined ? nextStatus : task.status,
-          },
-        });
-      }
-      res.json({ task: saved.data });
     }),
   );
 
@@ -2184,9 +2277,11 @@ function validatePokaYokeValues(
         projectId ? { projectId } : {},
       );
       const city = await cityUserRows(client);
-      const people = await listScoped<PersonRecord>(client, COLLECTIONS.people, principal, {
-        limit: 1000,
-      });
+      const people = await collectAllScoped<PersonRecord>(
+        client,
+        COLLECTIONS.people,
+        principal,
+      );
       type Candidate = { label: string; aliases: string[] };
       const candidates = new Map<string, Candidate>();
       for (const row of city) {
@@ -2199,18 +2294,27 @@ function validatePokaYokeValues(
           aliases: assigneeAliases(row),
         });
       }
-      for (const person of people.items) {
+      for (const person of people) {
         if (!isAssignableRoleValue(person.title)) continue;
+        const personAliases = [person.subject, person.email, person.name, person.id]
+          .map(normalized)
+          .filter(Boolean);
+        // Directory sources overlap: a City row may be keyed by username and
+        // the People row by email. Merge every alias into one canonical
+        // candidate instead of ranking the same person twice.
+        const existing = [...candidates.values()].find((candidate) =>
+          candidate.aliases.some((alias) => personAliases.includes(alias)),
+        );
+        if (existing) {
+          existing.aliases = [...new Set([...existing.aliases, ...personAliases])];
+          continue;
+        }
         const key = normalized(person.email || person.name || person.subject);
         if (!key) continue;
-        if (!candidates.has(key)) {
-          candidates.set(key, {
-            label: person.name || person.email || person.subject,
-            aliases: [person.subject, person.email, person.name, person.id]
-              .map(normalized)
-              .filter(Boolean),
-          });
-        }
+        candidates.set(key, {
+          label: person.name || person.email || person.subject,
+          aliases: personAliases,
+        });
       }
       const load = new Map<string, { active: number; todo: number; doing: number; hours: number; overdue: number }>();
       const ensure = (key: string) => {
@@ -2681,21 +2785,10 @@ function validatePokaYokeValues(
       const { principal, client } = await writeContext(req, config);
       const body = (req.body || {}) as Record<string, unknown>;
       const force = body.force === true;
-      const existing = await queryDocuments<ProjectTaskRecord>(
-        client,
-        COLLECTIONS.projectTasks,
-        { where: { tenant: principal.tenantKey }, limit: 5 },
-      );
-      if (existing.total > 0) {
-        // Seeding is intentionally idempotent. `force` used to append a second
-        // complete set of projects/tasks/pages; refusing the duplicate is safer
-        // than silently polluting a shared workspace.
-        res.json({
-          ok: true,
-          seeded: false,
-          reason: force ? "tenant already has seed tasks; duplicate seed refused" : "tenant already has tasks",
-        });
-        return;
+      const isManager =
+        isTenantAdmin(principal) || principal.scopes.includes("synapsedx:manager");
+      if (!isManager) {
+        throw apiError(403, "forbidden", "this action requires an app manager");
       }
       const me = principal.subject;
       const today = new Date().toISOString().slice(0, 10);
@@ -2724,8 +2817,36 @@ function validatePokaYokeValues(
           budget: 640_000_000,
         },
       ];
+      const [existingTasks, existingProjects] = await Promise.all([
+        collectAllScoped<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, principal),
+        collectAllScoped<ProjectRecord>(client, COLLECTIONS.projects, principal),
+      ]);
+      const seedProjectNames = new Set(projectSeeds.map((seed) => seed.name));
+      const existingSeedProjects = existingProjects.filter((project) =>
+        seedProjectNames.has(String(project.name)),
+      );
+      if (existingTasks.length > 0 && existingSeedProjects.length === 0) {
+        // Never mix demo records into a tenant that already has real tasks.
+        res.json({
+          ok: true,
+          seeded: false,
+          reason: force
+            ? "tenant already has tasks; duplicate seed refused"
+            : "tenant already has tasks",
+        });
+        return;
+      }
+
+      let createdProjects = 0;
+      let reusedProjects = 0;
       const projects: ProjectRecord[] = [];
       for (const seed of projectSeeds) {
+        const existing = existingProjects.find((project) => project.name === seed.name);
+        if (existing) {
+          projects.push(existing as unknown as ProjectRecord);
+          reusedProjects += 1;
+          continue;
+        }
         projects.push(
           (await createScoped(client, COLLECTIONS.projects, principal, {
             ...seed,
@@ -2733,6 +2854,7 @@ function validatePokaYokeValues(
             gates: [],
           } as any)) as unknown as ProjectRecord,
         );
+        createdProjects += 1;
       }
       const taskSeeds: Array<{
         project: number;
@@ -2757,34 +2879,54 @@ function validatePokaYokeValues(
         { project: 2, title: "Kết nối cảm biến ánh sáng", status: "todo", assignee: "technician6", estimateHours: 8, startDate: today, endDate: in60 },
         { project: 2, title: "Chạy thử tự động bật/tắt theo giờ", status: "done", assignee: "technician1", estimateHours: 6, startDate: today, endDate: today },
       ];
+      const assignable = await assignableAliasSet(client, principal);
       let createdTasks = 0;
       for (const seed of taskSeeds) {
+        const project = projects[seed.project];
+        if (existingTasks.some((task) => task.projectId === project.id && task.title === seed.title)) {
+          continue;
+        }
+        const assignee =
+          seed.assignee && assignable.has(normalized(seed.assignee))
+            ? seed.assignee
+            : undefined;
         await createScoped(client, COLLECTIONS.projectTasks, principal, {
-          projectId: projects[seed.project].id,
+          projectId: project.id,
           title: seed.title,
           status: seed.status,
-          ...(seed.assignee ? { assignee: seed.assignee } : {}),
+          ...(assignee ? { assignee } : {}),
           ...(seed.estimateHours ? { estimateHours: seed.estimateHours } : {}),
           ...(seed.startDate ? { startDate: seed.startDate } : {}),
           ...(seed.endDate ? { endDate: seed.endDate } : {}),
           history: [
-            { at: nowIso(), by: principal.subject, action: "create", to: seed.status, note: `assignee=${seed.assignee || "Unassigned"}` },
+            { at: nowIso(), by: principal.subject, action: "create", to: seed.status, note: `assignee=${assignee || "Unassigned"}` },
           ],
         } as any);
         createdTasks += 1;
       }
       // Wiki spaces + pages (section=workspace needs visible data).
+      const [existingSpaces, existingPages] = await Promise.all([
+        collectAllScoped<any>(client, COLLECTIONS.workspaces, principal),
+        collectAllScoped<any>(client, COLLECTIONS.pages, principal),
+      ]);
       const spaceIds: string[] = [];
+      let createdSpaces = 0;
       for (const space of [
         { name: "Sổ tay vận hành đô thị", para: "areas", visibility: "team" },
         { name: "Quy trình ứng trực mưa bão", para: "projects", visibility: "team" },
       ] as const) {
+        const existing = existingSpaces.find((row) => row.name === space.name);
+        if (existing) {
+          spaceIds.push(String(existing.id));
+          continue;
+        }
         const created = await createScoped(client, COLLECTIONS.workspaces, principal, {
           ...space,
           owner: me,
           members: [],
         } as any);
         spaceIds.push((created as any).id);
+        createdSpaces += 1;
       }
       const pageSeeds = [
         { space: 0, title: "Quy trình kiểm tra mặt đường", markdown: "# Kiểm tra mặt đường\n- Khảo sát\n- Chụp ảnh\n- Ghi nhận vị trí", tags: ["van-hanh"] },
@@ -2794,9 +2936,13 @@ function validatePokaYokeValues(
       ];
       let createdPages = 0;
       for (const seed of pageSeeds) {
+        const workspaceId = spaceIds[seed.space];
+        if (existingPages.some((page) => page.workspaceId === workspaceId && page.title === seed.title)) {
+          continue;
+        }
         const isAreaSpace = seed.space === 0;
         await createScoped(client, COLLECTIONS.pages, principal, {
-          workspaceId: spaceIds[seed.space],
+          workspaceId,
           title: seed.title,
           markdown: seed.markdown,
           folder: isAreaSpace ? "areas" : "projects",
@@ -2810,28 +2956,40 @@ function validatePokaYokeValues(
       // One published process with a running instance for automation stats.
       let createdProcesses = 0;
       try {
-        const process = (await createScoped(client, COLLECTIONS.processes, principal, {
-          name: "Tiếp nhận sự cố hạ tầng",
-          version: 1,
-          published: true,
-          nodes: [
-            { id: "start", type: "start" },
-            { id: "review", type: "userTask" },
-            { id: "end", type: "end" },
-          ],
-          connections: { start: { main: [[{ node: "review" }]] }, review: { main: [[{ node: "end" }]] } },
-          versions: [],
-        } as any)) as unknown as { id: string };
-        await createScoped(client, COLLECTIONS.processInstances, principal, {
-          processId: process.id,
-          processVersion: 1,
-          status: "running",
-          currentNode: "review",
-          input: { channel: "demo-seed" },
-          history: [{ node: "start", at: nowIso(), by: me, action: "start" }],
-          assignee: me,
-        } as any);
-        createdProcesses = 1;
+        const [existingProcesses, existingInstances] = await Promise.all([
+          collectAllScoped<any>(client, COLLECTIONS.processes, principal),
+          collectAllScoped<any>(client, COLLECTIONS.processInstances, principal),
+        ]);
+        let process = existingProcesses.find((row) => row.name === "Tiếp nhận sự cố hạ tầng");
+        if (!process) {
+          process = (await createScoped(client, COLLECTIONS.processes, principal, {
+            name: "Tiếp nhận sự cố hạ tầng",
+            version: 1,
+            published: true,
+            nodes: [
+              { id: "start", type: "start" },
+              { id: "review", type: "userTask" },
+              { id: "end", type: "end" },
+            ],
+            connections: { start: { main: [[{ node: "review" }]] }, review: { main: [[{ node: "end" }]] } },
+            versions: [],
+          } as any)) as unknown as { id: string };
+          createdProcesses += 1;
+        }
+        const hasInstance = existingInstances.some(
+          (instance) => instance.processId === process!.id && instance.status === "running",
+        );
+        if (!hasInstance) {
+          await createScoped(client, COLLECTIONS.processInstances, principal, {
+            processId: process.id,
+            processVersion: 1,
+            status: "running",
+            currentNode: "review",
+            input: { channel: "demo-seed" },
+            history: [{ node: "start", at: nowIso(), by: me, action: "start" }],
+            assignee: me,
+          } as any);
+        }
       } catch {
         createdProcesses = 0;
       }
@@ -2840,14 +2998,26 @@ function validatePokaYokeValues(
         tenant: principal.tenantKey,
         action: "workspace.demo.seed",
         correlationId: correlationIdOf(req),
-        details: { projects: projects.length, tasks: createdTasks, pages: createdPages },
+        details: {
+          forced: force,
+          projects: projects.length,
+          createdProjects,
+          reusedProjects,
+          tasks: createdTasks,
+          spaces: createdSpaces,
+          pages: createdPages,
+          processes: createdProcesses,
+        },
       });
       res.status(201).json({
         ok: true,
-        seeded: true,
+        seeded: createdProjects + createdTasks + createdSpaces + createdPages + createdProcesses > 0,
+        idempotent: true,
         projects: projects.map((project) => ({ id: project.id, name: project.name })),
         tasks: createdTasks,
-        spaces: spaceIds.length,
+        createdProjects,
+        reusedProjects,
+        spaces: createdSpaces,
         pages: createdPages,
         processes: createdProcesses,
       });

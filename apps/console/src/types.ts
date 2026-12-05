@@ -20,6 +20,7 @@ export interface DatasetDto {
   retentionDays?: number;
   pendingEvents?: unknown[];
   updatedAt?: string;
+  version?: number;
 }
 
 export interface RecordDto {

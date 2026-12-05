@@ -78,7 +78,7 @@ export function PublicHomePage() {
                 ))
               ) : isError ? (
                 <li className="px-5 py-10 text-center text-sm text-dx-muted">
-                  <p role="alert">{h.catalogEmpty}</p>
+                  <p role="alert">{h.catalogError}</p>
                   <button type="button" className="mt-2 font-semibold text-dx-accent underline" onClick={() => void refetch()}>
                     Retry
                   </button>
@@ -87,16 +87,22 @@ export function PublicHomePage() {
                 <li className="px-5 py-10 text-center text-sm text-dx-muted">{h.catalogEmpty}</li>
               ) : (
                 publicDatasets.map((dataset) => (
-                  <li key={dataset.id} className="flex items-start justify-between gap-4 px-5 py-4">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-dx-fg">{dataset.name || dataset.id}</p>
-                      <p className="mt-0.5 truncate text-sm text-dx-muted">
-                        {dataset.description || fill(h.catalogEntity, { type: dataset.entityType || 'Entity' })}
-                      </p>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900">
-                      {h.published}
-                    </span>
+                  <li key={dataset.id} className="px-5 py-4">
+                    <Link
+                      to="/datasets"
+                      search={{ dataset: dataset.slug || dataset.id }}
+                      className="flex items-start justify-between gap-4 rounded-lg transition hover:text-dx-accent"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-dx-fg">{dataset.name || dataset.id}</p>
+                        <p className="mt-0.5 truncate text-sm text-dx-muted">
+                          {dataset.description || fill(h.catalogEntity, { type: dataset.entityType || 'Entity' })}
+                        </p>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900">
+                        {h.published}
+                      </span>
+                    </Link>
                   </li>
                 ))
               )}

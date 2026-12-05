@@ -8,7 +8,7 @@ import { PublicHeader } from '../components/PublicHeader';
 import { PublicFooter } from '../components/PublicFooter';
 import { Modal } from '../components/Modal';
 import { Button, EmptyState, Skeleton } from '../components/ui';
-import { api } from '../lib/api';
+import { fetchAllDatasets } from '../lib/datasets';
 import { useI18n } from '../lib/i18n-context';
 import type { DatasetDto } from '../types';
 
@@ -53,11 +53,11 @@ export function PublicDatasetsPage() {
   const navigate = useNavigate();
   const query = useQuery({
     queryKey: ['public-datasets-all'],
-    queryFn: () => api.get<{ items?: DatasetDto[] } | DatasetDto[]>('/v1/capabilities/datasets?limit=500'),
+    queryFn: () => fetchAllDatasets(),
     retry: false,
   });
   const datasets = useMemo(() => {
-    const raw = Array.isArray(query.data) ? query.data : query.data?.items ?? [];
+    const raw = query.data ?? [];
     const needle = search.trim().toLowerCase();
     return raw
       .filter((dataset) => dataset.public && dataset.status === 'published')

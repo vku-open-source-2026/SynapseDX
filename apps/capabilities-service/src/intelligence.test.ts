@@ -29,6 +29,12 @@ test('OCR queues low-confidence fields and writes approved records with provenan
     assert.equal(redacted.status, 200);
     assert.equal(redacted.body.job.redacted, true);
     assert.ok(redacted.body.job.fields.find((field: any) => field.name === 'Email').value.includes('[REDACTED:email]'));
+    const repeatedRedact = await api(harness, `/v1/capabilities/ocr/jobs/${jobId}/redact`, { method: 'POST', token: 'user-token', body: {} });
+    assert.equal(repeatedRedact.status, 409);
+    assert.equal(repeatedRedact.body.error.code, 'already_redacted');
+    const audit = harness.fake.collections.get(COLLECTIONS.audit);
+    assert.ok([...(audit?.values() ?? [])].some((entry: any) =>
+      entry.data?.action === 'ocr.redact' && entry.data?.details?.jobId === jobId));
 
     for (const [field, value] of [['Name', 'John Smith'], ['Email', 'john@example.com'], ['Amount', '99']] as const) {
       const corrected = await api(harness, `/v1/capabilities/ocr/jobs/${jobId}/fields/${field}/correct`, {

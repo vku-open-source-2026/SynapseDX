@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Runtime widget card: loads DX widget data and executes bound forms in DX. */
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CodeWidget } from "./CodeWidget";
 import { SafeWidget } from "./SafeWidget";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { BoardActions } from "./CollectionViews";
-import { useAuthStore } from "../../stores/authStore";
 import type { WidgetData, WorkflowSdkVersions } from "../../lib/workspaces";
 import { useI18n, fill } from "../../lib/i18n-context";
 import {
@@ -75,7 +74,6 @@ export function RuntimeWidgetCard({
 }) {
   const actions = useContext(WorkspaceActions);
   const selection = useContext(RecordSelection);
-  const context = useAuthStore((state) => state.context);
   const [offset, setOffset] = useState(0),
     [search, setSearch] = useState(""),
     [term, setTerm] = useState(""),
@@ -84,12 +82,6 @@ export function RuntimeWidgetCard({
   const [previousOffsets, setPreviousOffsets] = useState<number[]>([]);
   const { m } = useI18n();
   const isTaskWidget = widget.resource === "commonTasks";
-  const me = useMemo(() => {
-    const ids = [context?.user?.id, context?.user?.email, context?.user?.displayName]
-      .filter(Boolean)
-      .map((value) => String(value).toLowerCase());
-    return new Set(ids);
-  }, [context?.user?.id, context?.user?.email, context?.user?.displayName]);
   const read = widgets.find(w => w.id === widget.onLoad)?.operation;
   const accepts = (field: string) => read?.kind === "function" || read?.mappings.some(m => m.field === field && m.source === "event" && m.value === field);
   useEffect(() => {
@@ -121,13 +113,14 @@ export function RuntimeWidgetCard({
       offset,
       term,
       bbox,
+      mineOnly,
       widget.onLoad,
     ],
     queryFn: async () => {
       if (!actions || !widget.onLoad)
         throw new Error(m.workspace.queryNeedsAction);
-      // `mine` is not a declarative or sandbox query key. Keep this as a
-      // local task filter instead of publishing an unsupported mapping.
+      // `mine` is a server-side task filter; the backend resolves the caller's
+      // canonical identity set before pagination so older rows are reachable.
       const value = (await actions.run(
         widget.onLoad,
         {
@@ -135,6 +128,7 @@ export function RuntimeWidgetCard({
           offset,
           search: term,
           ...(bbox ? { bbox } : {}),
+          ...(mineOnly && isTaskWidget ? { mine: "1" } : {}),
         },
         { silent: true },
       )) as WidgetData;
@@ -201,15 +195,6 @@ export function RuntimeWidgetCard({
       actionId: "",
     });
   };
-  const filteredData = useMemo(() => {
-    if (!isTaskWidget || !mineOnly || !query.data) return query.data;
-    if (me.size === 0) return query.data;
-    const rows = (query.data.rows || []).filter((row) => {
-      const haystack = `${String((row as any).assignee ?? "")} ${String((row as any).createdBy ?? "")}`.toLowerCase();
-      return [...me].some((id) => id && haystack.includes(id));
-    });
-    return { ...query.data, rows, total: rows.length };
-  }, [isTaskWidget, mineOnly, query.data, me]);
   const hasPagination = ["table", "list", "map", "kanban", "timeline"].includes(
     widget.type,
   );
@@ -350,7 +335,7 @@ export function RuntimeWidgetCard({
             installedId={installedId}
             widget={widget}
             product={product}
-            data={filteredData}
+            data={query.data}
             onSpatialSearch={widget.type === "map" ? (value) => {
               setBbox(value);
               setOffset(0);

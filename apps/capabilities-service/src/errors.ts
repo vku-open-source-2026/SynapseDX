@@ -125,6 +125,7 @@ export type ErrorCode =
   | "exchange_forbidden"
   | "illegal_transition"
   | "version_conflict"
+  | "already_redacted"
   | "idempotency_key_required"
   | "idempotency_key_reuse"
   | "idempotency_in_progress"

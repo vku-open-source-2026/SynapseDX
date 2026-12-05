@@ -351,6 +351,7 @@ export async function fetchWidgetData(
     sortBy?: string;
     sortDirection?: string;
     bbox?: string;
+    mine?: string;
   } = {},
   actionId?: string,
 ): Promise<WidgetData> {

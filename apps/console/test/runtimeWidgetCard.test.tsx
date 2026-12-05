@@ -165,7 +165,7 @@ describe("RuntimeWidgetCard pagination", () => {
     expect(screen.getByRole("button", { name: "Next", exact: true })).toHaveProperty("disabled", true);
   });
 
-  it("retains pagination for maps and never sends the unsupported mine query key", async () => {
+  it("retains pagination for maps and sends the server-side mine filter for task tables", async () => {
     const run = vi.fn(async () => ({
       rows: [],
       total: 0,
@@ -177,7 +177,9 @@ describe("RuntimeWidgetCard pagination", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "My tasks" }));
     expect(screen.getByRole("navigation", { name: "Records pagination" })).toBeTruthy();
-    expect(run.mock.calls.every(([, event]) => !("mine" in (event ?? {})))).toBe(true);
+    await waitFor(() =>
+      expect(run.mock.calls.at(-1)?.[1]).toMatchObject({ mine: "1", offset: 0 }),
+    );
 
     cleanup();
     renderCard(pageWidget("map"), run);
