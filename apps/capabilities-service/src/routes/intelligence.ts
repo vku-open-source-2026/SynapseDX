@@ -51,7 +51,7 @@ interface AgentRunRecord {
   toolCalls: Array<{ tool: string; args?: Record<string, any> }>; output?: Record<string, any>;
   approvalId?: string; correlationId: string; costUsd: number; latencyMs: number; trace: Record<string, any>;
 }
-interface RagDocumentRecord {
+export interface RagDocumentRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
   title: string; sourceType: string; sourceId: string; acl: string[]; text: string;
   sourceVersion?: number;

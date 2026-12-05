@@ -198,7 +198,7 @@ export function WorkspacePage() {
   const theme = activeApp ? APPS[activeApp] : ORGANIZATION_THEME;
   const sectionLabel = isOrganizationView
     ? organizationTool?.label || selectedModule?.label || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
-    : isChatView ? "Chat & Hộp thư" : isDriveView ? "P.A.R.A Data Tree" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
+    : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
   const radarDraftKey = context?.user?.id && context.tenant ? JSON.stringify([context.tenant, context.user.id]) : undefined;
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -221,6 +221,14 @@ export function WorkspacePage() {
         room: undefined,
         dataset,
       },
+    });
+  };
+  const openDrive = (folder?: string, asset?: string) => {
+    setMobile(false);
+    void navigate({
+      to: "/workspace",
+      search: { product: activeApp, page: undefined, section: "drive", module: undefined,
+        record: undefined, resource: undefined, widget: undefined, folder, asset },
     });
   };
   useEffect(() => {
@@ -734,6 +742,10 @@ export function WorkspacePage() {
             <DriveModule
               product={app}
               mode="member"
+              key={app}
+              folder={search.folder}
+              asset={search.asset}
+              navigateTo={openDrive}
               onOpenDataset={(!isOrganizationView || organizationModules.has("tasks")) ? datasetId =>
                 go(activeApp, undefined, "multitask", datasetId) : undefined}
             />
@@ -757,8 +769,8 @@ export function WorkspacePage() {
               selectedDatasetId={search.dataset}
               onSelectDataset={datasetId => go(activeApp, undefined, "multitask", datasetId)}
               onSelectApp={nextApp => go(nextApp)}
-              onOpenDrive={organizationModules.has("drive") ? () => go(activeApp, undefined, "drive") : undefined}
-              canReadWiki={organizationModules.has("workspace")}
+              onOpenDrive={organizationModules.has("drive") ? openDrive : undefined}
+              onOpenWiki={organizationModules.has("workspace") ? () => go(undefined, undefined, "workspace") : undefined}
               onOpenInbox={organizationModules.has("inbox") ? () => go(undefined, undefined, "inbox") : undefined}
             />
           ) : search.page && !page ? (

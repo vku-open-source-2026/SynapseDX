@@ -237,6 +237,14 @@ test('1-click SOS war-room creates idempotent group and unfurls live SOS resourc
     assert.equal(linkUnfurl.body.kind, 'dataset_table');
     assert.equal(linkUnfurl.body.datasetSlug, 'sos-eop-plans');
     assert.ok(linkUnfurl.body.rows.length >= 1);
+    const paraLink = '/workspace?product=sos&section=drive&asset=wiki%3Aguide';
+    const para = await api(harness, '/v1/capabilities/chat/unfurl', {
+      method: 'POST', token: 'admin-token', body: { url: 'https://synapsedx.sbs' + paraLink },
+    });
+    assert.equal(para.status, 200);
+    assert.equal(para.body.kind, 'synapse_link');
+    assert.equal(para.body.href, paraLink);
+    assert.equal(para.body.rows, undefined);
   } finally {
     await harness.close();
   }

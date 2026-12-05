@@ -13,7 +13,7 @@ function show(view: 'home' | 'hpdi' | 'multitask', draftScope?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}>
     {view === 'hpdi' ? <HpdiDashboard draftScope={draftScope} /> :
-      <DxPortalView view={view} grantedApps={[]} cacheScope="test" canReadWiki onOpenInbox={vi.fn()}
+      <DxPortalView view={view} grantedApps={[]} cacheScope="test" onOpenWiki={vi.fn()} onOpenInbox={vi.fn()}
         onSelectApp={vi.fn()} onOpenDrive={vi.fn()} />}
   </QueryClientProvider>);
 }
@@ -40,7 +40,7 @@ it('shows successful portal sources beside a failed source', async () => {
   vi.spyOn(api, 'get').mockImplementation(async path => {
     if (path.endsWith('/inbox')) return { items: [{ id: 'i1', title: 'Inbox item', status: 'read' }] };
     if (path.includes('/approvals')) throw new Error('Approvals unavailable');
-    if (path.includes('/files?')) return { items: [{ id: 'f1', filename: 'SOP.pdf' }] };
+    if (path.includes('/para/tree?')) return { items: [{ id: 'f1', kind: 'file', title: 'SOP.pdf', paraNodeId: 'res:documents' }] };
     return { items: [] };
   });
   show('home');

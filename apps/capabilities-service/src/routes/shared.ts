@@ -13,7 +13,7 @@ import { CapabilityRecord, DatasetRecord, serviceClient } from '../platform';
 import { DatasetDocument, isRecordPublished, loadDataset } from '../publication';
 import { workspaceAccess } from '../workspace-access';
 
-const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files)(?:\/|$)/;
+const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files|para)(?:\/|$)/;
 
 export function canUseOrganizationCommonCapabilities(principal: CallerPrincipal): boolean {
   return isTenantAdmin(principal) || isMachineCredential(principal) || hasReadScope(principal);
@@ -190,6 +190,12 @@ export function assertCanWriteDataset(dataset: DatasetRecord, caller: Caller): v
   if (!canWriteDataset(dataset, caller)) throw apiError(404, 'dataset_not_found', 'dataset not found');
 }
 
+/** Product data requires a persisted app grant even when its dataset is published. */
+export function requiredDatasetApp(id: string, principal?: CallerPrincipal): 'city' | 'sos' | null {
+  if (!principal || isMachineCredential(principal) || isTenantAdmin(principal)) return null;
+  return id.startsWith('city-') ? 'city' : id.startsWith('sos-') ? 'sos' : null;
+}
+
 /**
  * Resolve a dataset and enforce access. `mode` selects the record/metadata
  * boundary: private records always require tenancy even for public datasets.
@@ -202,9 +208,9 @@ export async function accessibleDataset(
 ): Promise<DatasetDocument> {
   const found = await loadDataset(client, id);
   if (!found) throw apiError(404, 'dataset_not_found', 'dataset not found');
-  const product = id.startsWith('city-') ? 'city' : id.startsWith('sos-') ? 'sos' : null;
   const principal = caller.principal;
-  if (product && principal && !isMachineCredential(principal) && !isTenantAdmin(principal)) {
+  const product = requiredDatasetApp(id, principal);
+  if (product && principal) {
     // Anonymous/public projection endpoints remain public. Authenticated product
     // source data requires an app grant; user API keys inherit that same gate.
     const subject = principal.userId || principal.subject;

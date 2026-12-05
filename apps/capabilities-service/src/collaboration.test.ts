@@ -127,3 +127,70 @@ test('workspace pages version, permissions, backlinks and missing attachments (#
     await harness.close();
   }
 });
+
+test('native Wiki reads backlinks beyond 1000 pages and editors can claim legacy page tenancy', async () => {
+  const harness = await startHarness();
+  harness.fake.tokens.set('wiki-reader-token', { sub: 'viewer-1', account: 'acct-a', org: 'org-a', scopes: ['read'] });
+  try {
+    const workspace = await api(harness, '/v1/capabilities/workspaces', {
+      method: 'POST', token: 'user-token',
+      body: { name: 'Workshop Wiki', members: [{ subject: 'viewer-1', role: 'viewer' }] },
+    });
+    assert.equal(workspace.status, 201);
+    const workspaceId = workspace.body.workspace.id;
+    const created = await api(harness, `/v1/capabilities/workspaces/${workspaceId}/pages`, {
+      method: 'POST', token: 'user-token', body: { title: 'Pump procedure', markdown: 'Original' },
+    });
+    assert.equal(created.status, 201);
+    const id = created.body.page.id as string;
+    const documents = harness.fake.collections.get(COLLECTIONS.pages)!;
+    const page = documents.get(id)!;
+    const tenant = page.data.tenant;
+    delete page.data.tenant;
+    for (let index = 0; index < 1001; index++) {
+      const otherId = 'wiki-' + String(index).padStart(4, '0');
+      const lastPage = index === 1000;
+      documents.set(otherId, {
+        ...page,
+        id: otherId,
+        data: {
+          ...page.data,
+          tenant,
+          id: otherId,
+          title: 'Workshop reference ' + index,
+          markdown: lastPage ? 'Refer to [[Pump procedure]].' : '',
+        },
+      });
+    }
+    const foreignId = 'wiki-foreign';
+    documents.set(foreignId, {
+      ...page,
+      id: foreignId,
+      data: { ...page.data, id: foreignId, tenant: 'other-org', markdown: 'Foreign [[Pump procedure]]' },
+    });
+
+    const list = await api(harness, `/v1/capabilities/workspaces/${workspaceId}/pages`, { token: 'wiki-reader-token' });
+    assert.equal(list.status, 200, JSON.stringify(list.body.error));
+    assert.equal(list.body.total, 1002);
+    assert.ok(list.body.items.some((item: any) => item.id === 'wiki-1000'));
+    assert.ok(!list.body.items.some((item: any) => item.id === foreignId));
+    const detail = await api(harness, `/v1/capabilities/pages/${id}`, { token: 'wiki-reader-token' });
+    assert.equal(detail.status, 200, JSON.stringify(detail.body.error));
+    assert.deepEqual(detail.body.backlinks.map((item: any) => item.id), ['wiki-1000']);
+
+    const denied = await api(harness, `/v1/capabilities/pages/${id}`, {
+      method: 'PUT', token: 'wiki-reader-token', body: { markdown: 'Unauthorized' },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(documents.get(id)!.data.tenant, undefined);
+    const updated = await api(harness, `/v1/capabilities/pages/${id}`, {
+      method: 'PUT', token: 'user-token', body: { markdown: 'Edited procedure', ifVersion: 1 },
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.page.tenant, tenant);
+    assert.equal(updated.body.page.versions[0].markdown, 'Original');
+    assert.equal(updated.body.page.markdown, 'Edited procedure');
+  } finally {
+    await harness.close();
+  }
+});

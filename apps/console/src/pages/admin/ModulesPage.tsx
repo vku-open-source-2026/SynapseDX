@@ -124,14 +124,14 @@ const CORE_LANE_LINKS: CoreLaneLink[] = [
 
 export function ModulesPage() {
   const context = useAuthStore((state) => state.context);
-  const routeSearch = useSearch({ from: '/admin/modules' }) as unknown as { module?: string };
+  const routeSearch = useSearch({ from: '/admin/modules' });
   const location = useLocation();
   const navigate = useNavigate();
   const hashId = location.hash.replace(/^#/, '');
   const active = hashId || routeSearch.module || '';
   const [search, setSearch] = useState('');
   const [laneFilter, setLaneFilter] = useState<LaneKey | null>(null);
-  const [targetApp, setTargetApp] = useState<TargetApp>('org');
+  const targetApp: TargetApp = routeSearch.product ?? 'org';
 
   // Apply X-Workspace-App synchronously before child QueryClient fires its initial queries.
   useMemo(() => {
@@ -180,7 +180,7 @@ export function ModulesPage() {
               key={lane}
               type="button"
               onClick={() => {
-                if (entry) void navigate({ to: '/admin/modules', search: {} as never, hash: '' });
+                if (entry) void navigate({ to: '/admin/modules', search: { module: undefined, product: routeSearch.product }, hash: '' });
                 setLaneFilter((prev) => (prev === lane ? null : lane));
               }}
               className={`relative flex flex-col gap-1 rounded-xl border p-3 text-left transition ${
@@ -211,7 +211,10 @@ export function ModulesPage() {
             aria-label="Target app"
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-dx-fg"
             value={targetApp}
-            onChange={(event) => setTargetApp(event.target.value as TargetApp)}
+            onChange={(event) => {
+              const next = event.target.value as TargetApp;
+              void navigate({ to: '/admin/modules', search: { module: undefined, product: next === 'org' ? undefined : next }, hash: active });
+            }}
           >
             <option value="org">Toàn tổ chức (DX-OS Open-Core)</option>
             <option value="city">SynapseCity (Tầng 3 · Đô thị)</option>
@@ -230,7 +233,7 @@ export function ModulesPage() {
             <Button
               variant="ghost"
               onClick={() => {
-                void navigate({ to: '/admin/modules', search: {} as never, hash: '' });
+                void navigate({ to: '/admin/modules', search: { module: undefined, product: routeSearch.product }, hash: '' });
               }}
             >
               <ArrowLeft size={15} aria-hidden="true" /> Catalog
@@ -252,7 +255,7 @@ export function ModulesPage() {
               <Link
                 key={item.id}
                 to="/admin/modules"
-                search={{} as never}
+                search={{ module: undefined, product: routeSearch.product }}
                 hash={item.id}
                 data-action="module-tab"
                 data-id={item.id}
@@ -336,7 +339,7 @@ export function ModulesPage() {
                       <div className="mt-4 flex items-center justify-between border-t border-dx-line pt-3">
                         <Link
                           to="/admin/modules"
-                          search={{} as never}
+                          search={{ module: undefined, product: routeSearch.product }}
                           hash={item.id}
                           data-action="module-tab"
                           data-id={item.id}

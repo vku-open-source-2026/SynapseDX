@@ -24,6 +24,7 @@ The Tier-1 SDK is installed unmodified from the public npm registry as
 | `nginx:1.27-alpine` base image packages | Alpine/musl/OpenSSL | MIT/BSD/Apache-2.0 | container runtime |
 | Tesseract OCR (`tesseract-ocr`, Debian bookworm) | 5.3 | Apache-2.0 | OCR engine in the capabilities image, run as a separate process |
 | Tesseract language data (`tesseract-ocr-eng`, `tesseract-ocr-vie`) | 4.1 | Apache-2.0 | English and Vietnamese OCR models |
+| fflate | 0.8.2 | MIT | ZIP download for P.A.R.A folders in the console |
 | Liberation Mono | 2.1.5 | SIL OFL-1.1 | embedded font subsets for Vietnamese DSS PDF reports; see `licenses/Liberation-Mono.txt` |
 | Leptonica (`liblept5`, Tesseract dependency) | 1.82 | BSD-2-Clause | image decoding for Tesseract |
 

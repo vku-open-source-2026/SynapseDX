@@ -7,7 +7,7 @@
  */
 import { Express } from "express";
 import { SynapseOneError } from "@synapseone/sdk";
-import { isAdmin } from "../auth";
+import { hasWriteScope, isAdmin } from "../auth";
 import { ServiceConfig } from "../config";
 import { apiError } from "../errors";
 import { parsePagination } from "../pagination";
@@ -93,7 +93,7 @@ interface WorkspaceRecord {
   members: Array<{ subject: string; role: "owner" | "editor" | "viewer" }>;
 }
 
-interface PageRecord {
+export interface PageRecord {
   id: string;
   tenant: string;
   createdBy: string;
@@ -131,24 +131,24 @@ function inQuietHours(prefs: PreferenceRecord, at = new Date()): boolean {
     : hour >= start || hour < end;
 }
 
-function canAccessWorkspace(
+export function canAccessWorkspace(
   ws: WorkspaceRecord,
   subject: string,
   admin: boolean,
 ): boolean {
   if (admin) return true;
   if (ws.owner === subject) return true;
-  return ws.members.some((m) => m.subject === subject);
+  return (ws.members ?? []).some((m) => m.subject === subject);
 }
 
-function canEditWorkspace(
+export function canEditWorkspace(
   ws: WorkspaceRecord,
   subject: string,
   admin: boolean,
 ): boolean {
   if (admin) return true;
   if (ws.owner === subject) return true;
-  return ws.members.some(
+  return (ws.members ?? []).some(
     (m) => m.subject === subject && (m.role === "owner" || m.role === "editor"),
   );
 }
@@ -181,7 +181,7 @@ export async function loadPage(
     COLLECTIONS.pages,
     id,
   );
-  if (!document || document.data.tenant !== tenant)
+  if (!document || (document.data.tenant && document.data.tenant !== tenant))
     throw apiError(404, "page_not_found", "page not found");
   const ws = await loadWorkspace(client, document.data.workspaceId, tenant);
   const allowed = write
@@ -189,6 +189,62 @@ export async function loadPage(
     : canAccessWorkspace(ws, subject, admin);
   if (!allowed) throw apiError(404, "page_not_found", "page not found");
   return { page: document.data, ws, version: document.version };
+}
+
+/** Scan the authorized workspace in stable document order, including pages saved before tenant was recorded. */
+async function readWorkspacePages(
+  client: Awaited<ReturnType<typeof authenticatedReadContext>>["client"],
+  workspace: WorkspaceRecord,
+  folder?: string,
+): Promise<PageRecord[]> {
+  const where = { workspaceId: workspace.id, ...(folder ? { folder } : {}) };
+  const visible: PageRecord[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  let total: number | undefined;
+  do {
+    const page: Awaited<ReturnType<typeof queryDocuments<PageRecord>>> = await queryDocuments<PageRecord>(
+      client, COLLECTIONS.pages,
+      { where, orderBy: { field: "id", direction: "asc" }, limit: 500, cursor, offset: seen.size },
+    );
+    total ??= page.total;
+    if (total !== page.total || (page.nextCursor && page.nextCursor === cursor)) {
+      throw apiError(409, "version_conflict", "workspace pages changed while reading; retry");
+    }
+    for (const document of page.items) {
+      if (seen.has(document.id)) throw apiError(409, "version_conflict", "workspace pages changed while reading; retry");
+      seen.add(document.id);
+      const data = document.data;
+      if (data.workspaceId === workspace.id && (!data.tenant || data.tenant === workspace.tenant)) visible.push(data);
+    }
+    if (!page.items.length && seen.size !== total) {
+      throw apiError(503, "dependency_unavailable", "could not read all workspace pages");
+    }
+    cursor = page.nextCursor || undefined;
+  } while (seen.size < total);
+  if (cursor || seen.size !== total) throw apiError(503, "dependency_unavailable", "could not read all workspace pages");
+  return visible;
+}
+
+async function updateAuthorizedPage(
+  client: Awaited<ReturnType<typeof writeContext>>["client"],
+  page: PageRecord,
+  workspace: WorkspaceRecord,
+  patch: Partial<PageRecord>,
+  ifVersion: number,
+): Promise<PageRecord> {
+  try {
+    const saved = await client.base.updateDocument(COLLECTIONS.pages, page.id, {
+      data: { ...page, ...patch, tenant: workspace.tenant, updatedAt: nowIso() },
+      ifVersion,
+    });
+    return saved.data as unknown as PageRecord;
+  } catch (error) {
+    if (error instanceof SynapseOneError && error.status === 409) {
+      throw apiError(409, "version_conflict", "the record was modified by another request");
+    }
+    throw error;
+  }
 }
 
 export function registerCollaborationRoutes(
@@ -561,21 +617,15 @@ export function registerCollaborationRoutes(
         client,
         COLLECTIONS.workspaces,
         {
-          ...(principal.workspaceApp || !admin
-            ? { where: { tenant: principal.tenantKey } }
-            : {}),
+          where: { tenant: principal.tenantKey },
           limit: 1000,
         },
       );
       const items = result.items
         .map((item) => item.data)
-        .filter(
-          (ws) =>
-            admin ||
-            (ws.tenant === principal.tenantKey &&
-              canAccessWorkspace(ws, principal.subject, false)),
-        );
-      res.json({ items, total: items.length });
+        .filter((ws) => ws.tenant === principal.tenantKey && canAccessWorkspace(ws, principal.subject, admin))
+        .map((ws) => ({ ...ws, canEdit: hasWriteScope(principal) && canEditWorkspace(ws, principal.subject, admin) }));
+      res.json({ items, total: items.length, canCreate: hasWriteScope(principal) });
     }),
   );
 
@@ -679,7 +729,7 @@ export function registerCollaborationRoutes(
       .filter(
         (candidate) =>
           candidate.id !== page.id &&
-          candidate.markdown.toLowerCase().includes(needle),
+          (candidate.markdown || "").toLowerCase().includes(needle),
       )
       .map((candidate) => ({ id: candidate.id, title: candidate.title }));
   }
@@ -740,21 +790,9 @@ export function registerCollaborationRoutes(
       );
       if (!canAccessWorkspace(ws, principal.subject, isAdmin(principal)))
         throw apiError(404, "workspace_not_found", "workspace not found");
-      const where: Record<string, unknown> = { workspaceId: ws.id };
-      if (req.query.folder) where.folder = String(req.query.folder);
-      const result = await queryDocuments<PageRecord>(
-        client,
-        COLLECTIONS.pages,
-        {
-          where,
-          orderBy: { field: "updatedAt", direction: "desc" },
-          limit: 1000,
-        },
-      );
-      res.json({
-        items: result.items.map((item) => item.data),
-        total: result.total,
-      });
+      const items = await readWorkspacePages(client, ws, typeof req.query.folder === "string" ? req.query.folder : undefined);
+      items.sort((left, right) => (right.updatedAt || "").localeCompare(left.updatedAt || "") || left.id.localeCompare(right.id));
+      res.json({ items, total: items.length });
     }),
   );
 
@@ -769,12 +807,9 @@ export function registerCollaborationRoutes(
         principal.subject,
         isAdmin(principal),
       );
-      const all = await queryDocuments<PageRecord>(client, COLLECTIONS.pages, {
-        where: { workspaceId: ws.id },
-        limit: 1000,
-      });
+      const all = await readWorkspacePages(client, ws);
       const attachments: PageRecord["attachments"] = [];
-      for (const attachment of page.attachments) {
+      for (const attachment of page.attachments || []) {
         const file = await getDocumentOrNull<any>(
           client,
           COLLECTIONS.files,
@@ -789,11 +824,12 @@ export function registerCollaborationRoutes(
       }
       res.json({
         page: { ...page, attachments },
-        workspace: { id: ws.id, name: ws.name },
-        backlinks: backlinksFor(
-          page,
-          all.items.map((item) => item.data),
-        ),
+        workspace: {
+          id: ws.id,
+          name: ws.name,
+          canEdit: hasWriteScope(principal) && canEditWorkspace(ws, principal.subject, isAdmin(principal)),
+        },
+        backlinks: backlinksFor(page, all),
       });
     }),
   );
@@ -802,7 +838,7 @@ export function registerCollaborationRoutes(
     "/v1/capabilities/pages/:id",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { page } = await loadPage(
+      const { page, ws, version } = await loadPage(
         client,
         String(req.params.id),
         principal.tenantKey,
@@ -840,11 +876,10 @@ export function registerCollaborationRoutes(
           by: principal.subject,
         },
       ].slice(-50);
-      const updated = await updateScoped(
+      const updated = await updateAuthorizedPage(
         client,
-        COLLECTIONS.pages,
-        page.id,
-        principal,
+        page,
+        ws,
         {
           title: nextTitle,
           markdown: nextMarkdown,
@@ -864,8 +899,8 @@ export function registerCollaborationRoutes(
           ...(body.tags !== undefined
             ? { tags: stringArray(body.tags, "tags", 30) }
             : {}),
-        } as any,
-        ifVersion,
+        },
+        ifVersion ?? version,
       );
       await recordAudit(client, config, {
         actor: principal.subject,
@@ -906,7 +941,7 @@ export function registerCollaborationRoutes(
     "/v1/capabilities/pages/:id/attachments",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { page } = await loadPage(
+      const { page, ws, version } = await loadPage(
         client,
         String(req.params.id),
         principal.tenantKey,
@@ -936,13 +971,7 @@ export function registerCollaborationRoutes(
         ...(page.attachments || []).filter((item) => item.fileId !== fileId),
         attachment,
       ].slice(-100);
-      const updated = await updateScoped(
-        client,
-        COLLECTIONS.pages,
-        page.id,
-        principal,
-        { attachments } as any,
-      );
+      const updated = await updateAuthorizedPage(client, page, ws, { attachments }, version);
       res.status(201).json({ attachment, page: updated });
     }),
   );

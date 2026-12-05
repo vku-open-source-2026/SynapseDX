@@ -435,6 +435,14 @@ fallback rules. SDK: `dx.plans.*`.
 
 For a monthly DSS close, configure the report schedule with `{"cron":"0 6 1 * *","dssClose":{"priority":"high"}}`. The report's dataset (or `tasks` when omitted) and the DSS filters determine the rows. The scheduler identity that configures the schedule calls `report-schedules/run-due` in the same tenant. Each occurrence closes the preceding UTC calendar month through the manual close implementation, stores the CSV and PDF in Drive, and records both file IDs in `schedule.lastClose`. A failed occurrence stays due for retry. The optional filters are `priority`, `status`, `category`, `assignee`, `onlyOverdue` and `slaHours`.
 
+## P.A.R.A explorer
+
+`GET /v1/capabilities/para/tree` returns `nodes`, `items`, `total`, and folder permissions. The four root IDs are `root:projects`, `root:areas`, `root:resources`, and `root:archive`. A node's `count` includes its descendants. `directCount` counts entries placed in the folder itself. Use `?nodeId=root:resources&scope=direct&limit=25&offset=0` to browse direct entries, or omit `scope=direct` to include descendants. `kind` and `q` filter the list. `treeOnly=true` omits the entries. `assetKind` with `assetId` locates a readable asset after a move.
+
+Create a folder with `POST /v1/capabilities/para/nodes` and `{name,parentId}`. Edit or move it with `PATCH /v1/capabilities/para/nodes/:id`. A folder with entries or child folders must be emptied before deletion or moving between root categories. Move an existing asset with `PATCH /v1/capabilities/para/items/:kind/:id` and `{paraNodeId}`. `canDeposit` identifies eligible destination folders. Source authorization also applies to previews and downloads.
+
+Send `X-Workspace-App: city` or `X-Workspace-App: sos` when browsing an authorized application workspace. The returned Wiki and file references retain the source scope. An omitted header selects the organization workspace.
+
 ## Intelligence (#43, #44, #45)
 
 - `/v1/capabilities/ocr/jobs` + `/:id/redact` + `/:id/fields/:field/correct`: page/bbox provenance, low-confidence queue, PII redaction and record creation with provenance.

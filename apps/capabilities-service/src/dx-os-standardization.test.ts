@@ -401,8 +401,8 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     // Chapter 7 P.A.R.A Hierarchy, Executive DSS Dashboard, Period Close & 3-2-1 Manifest
     const hubCh7 = await api(harness, '/v1/capabilities/para/hub', { token: 'user-token' });
     assert.equal(hubCh7.status, 200);
-    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:10-governance' && !n.parentId));
-    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:40-assets' && !n.parentId));
+    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:10-governance' && n.parentId === 'root:resources'));
+    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:40-assets' && n.parentId === 'root:resources'));
     assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:open-data' && n.parentId === 'res:40-assets'));
     assert.ok(hubCh7.body.sovereignty && typeof hubCh7.body.sovereignty.openFormatResourcesPct === 'number');
 

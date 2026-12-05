@@ -20,12 +20,14 @@ import { pipeline } from 'node:stream/promises';
 import { readDatasetArchive, readLegacyArchive, writeDatasetArchive } from '../dataset-archive';
 import { datasetFingerprint } from '../dataset-evidence';
 import { ensureOcsBucket } from './files';
+import { canAccessWorkspace, canEditWorkspace, loadPage, type PageRecord } from './collaboration';
+import { visibleRagSources, type RagDocumentRecord } from './intelligence';
 import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
 import { assertRecipientBinding, readNotificationPreference } from './notifications';
 import { validateFormSchema } from '../form-schema';
-import { readContext, writeContext } from './shared';
-import { canReadRecords, authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere } from './shared';
+import { accessibleDataset, readContext, requiredDatasetApp, writeContext } from './shared';
+import { canReadRecords, authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, canWriteDataset, readableRecordsWhere } from './shared';
 import {
   createScoped, deleteScoped, getScoped, listScoped, newId, nowIso, objectValue, optionalString,
   requiredString, stringArray, updateScoped,
@@ -915,6 +917,16 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     aclRoles?: string[];
   }
 
+  const paraRoots: Record<ParaBucket, string> = {
+    projects: 'Dự án', areas: 'Lĩnh vực', resources: 'Tài nguyên', archive: 'Lưu trữ',
+  };
+  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot'] as const;
+  type ParaKind = typeof paraKinds[number];
+  type ParaQuery = {
+    paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string; kind?: ParaKind;
+    direct?: boolean; treeOnly?: boolean; limit?: number; offset?: number; assetId?: string;
+  };
+
   function defaultNodeForPara(para: ParaBucket, hint = ''): string {
     if (para === 'projects') return 'proj:general';
     if (para === 'resources') return 'res:library';
@@ -944,7 +956,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   ): { para: ParaBucket; nodeId: string; inferred: boolean } {
     if (f.immutable) {
       return {
-        para: 'archive',
+        para: normalizeParaBucket(f.para, 'archive')!,
         nodeId: String(f.paraNodeId || '') || 'arch:worm',
         inferred: !f.para,
       };
@@ -970,57 +982,42 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   async function buildParaTreePayload(
     client: any,
     principal: any,
-    params: { paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string },
+    params: ParaQuery,
   ) {
+    const tenant = principal.tenantKey;
+    const scoped = async <T>(collection: string) => (
+      await readAll<T>(client, collection, { where: { tenant } })
+    ).items.map(({ data }) => data);
     const [
-      customNodesRes,
-      projectsRes,
-      orgUnitsRes,
-      filesRes,
-      datasetsRes,
-      wsRes,
-      pagesRes,
-      formsRes,
-      reportsRes,
-      dashRes,
-      snapsRes,
-      ragRes,
-      whReportsRes,
-      whDashRes,
+      customNodes, projects, orgUnits, files, datasetsRes, workspaces,
+      forms, reports, dashboards, snapshots, rag, warehouseReports, warehouseDashboards,
     ] = await Promise.all([
-      listScoped<ParaNodeRecord>(client, COLLECTIONS.paraNodes, principal, { limit: 500 }),
-      listScoped<any>(client, COLLECTIONS.projects, principal, { limit: 500 }),
-      listScoped<any>(client, COLLECTIONS.orgUnits, principal, { limit: 500 }),
-      queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
-      queryDocuments<any>(
-        client,
-        COLLECTIONS.datasets,
-        !isAdmin(principal)
-          ? { where: { or: [{ tenant: principal.tenantKey }, { tenant: { exists: false } }] }, limit: 1000 }
-          : { limit: 1000 },
-      ),
-      queryDocuments<any>(client, COLLECTIONS.workspaces, { where: { tenant: principal.tenantKey }, limit: 500 }),
-      queryDocuments<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
-      listScoped<any>(client, COLLECTIONS.forms, principal, { limit: 500 }),
-      listScoped<ReportRecord>(client, COLLECTIONS.reports, principal, { limit: 500 }),
-      listScoped<DashboardRecord>(client, COLLECTIONS.dashboards, principal, { limit: 200 }),
-      listScoped<any>(client, COLLECTIONS.datasetSnapshots, principal, { limit: 200 }),
-      listScoped<any>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 }),
-      listScoped<any>(client, COLLECTIONS.warehouseReports, principal, { limit: 300 }),
-      listScoped<any>(client, COLLECTIONS.warehouseDashboards, principal, { limit: 200 }),
+      scoped<ParaNodeRecord>(COLLECTIONS.paraNodes),
+      scoped<any>(COLLECTIONS.projects),
+      scoped<any>(COLLECTIONS.orgUnits),
+      scoped<any>(COLLECTIONS.files),
+      readAll<any>(client, COLLECTIONS.datasets, {
+        where: { or: [{ tenant: principal.sourceTenantKey || tenant }, { tenant: { exists: false } }] },
+      }),
+      scoped<any>(COLLECTIONS.workspaces),
+      scoped<any>(COLLECTIONS.forms),
+      scoped<ReportRecord>(COLLECTIONS.reports),
+      scoped<DashboardRecord>(COLLECTIONS.dashboards),
+      scoped<any>(COLLECTIONS.datasetSnapshots),
+      scoped<RagDocumentRecord>(COLLECTIONS.ragDocuments),
+      scoped<any>(COLLECTIONS.warehouseReports),
+      scoped<any>(COLLECTIONS.warehouseDashboards),
     ]);
-
-    const visibleWsById = new Map<string, any>();
-    for (const doc of wsRes.items) {
-      const ws = doc.data;
-      if (
-        isAdmin(principal) ||
-        ws.visibility === 'team' ||
-        ws.owner === principal.subject ||
-        (Array.isArray(ws.members) && ws.members.includes(principal.subject))
-      ) {
-        visibleWsById.set(ws.id, ws);
-      }
+    const visibleWsById = new Map(workspaces
+      .filter(ws => canAccessWorkspace(ws, principal.subject, isAdmin(principal)))
+      .map(ws => [ws.id, ws]));
+    const wikiPages: PageRecord[] = [];
+    const workspaceIds = [...visibleWsById.keys()];
+    for (let offset = 0; offset < workspaceIds.length; offset += 100) {
+      const result = await readAll<PageRecord>(client, COLLECTIONS.pages, {
+        where: [{ field: 'workspaceId', op: 'in', value: workspaceIds.slice(offset, offset + 100) }],
+      });
+      wikiPages.push(...result.items.map(({ data }) => data).filter(page => !page.tenant || page.tenant === tenant));
     }
 
     const OPEN_FORMAT_RE = /\.(md|pdf|csv|json|xml|parquet|txt|yaml|yml|svg|png|jpe?g|webp|mp4|webm|docx|xlsx)$/i;
@@ -1029,7 +1026,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const visibleDatasetIds = new Set<string>();
     const datasetIndex = new Map<string, { para: ParaBucket; nodeId: string }>();
     const allItems: Array<{
-      kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot';
+      kind: ParaKind;
       id: string;
       title: string;
       para: ParaBucket;
@@ -1042,10 +1039,20 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       subtitle?: string;
       status?: string;
       folderPath?: string;
+      workspaceId?: string;
+      datasetId?: string;
+      contentType?: string;
+      size?: number;
+      warehouseType?: 'report' | 'dashboard';
+      sourceType?: string;
+      sourceId?: string;
+      downloadable?: boolean;
+      canMove: boolean;
       updatedAt?: string;
     }> = [];
 
-    for (const proj of projectsRes.items) {
+    const canWrite = hasWriteScope(principal);
+    for (const proj of projects) {
       const archived = proj.status === 'archived' || proj.status === 'completed';
       const para: ParaBucket = archived ? 'archive' : 'projects';
       const paraNodeId = archived ? 'arch:projects' : `proj:${proj.id}`;
@@ -1058,6 +1065,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         dataClass: 'unstructured',
         owner: proj.createdBy,
         immutable: archived,
+        canMove: false,
         subtitle: `${proj.program || 'Portfolio'} · Stage ${proj.stage || 1}`,
         status: proj.status || 'active',
         updatedAt: proj.updatedAt || proj.createdAt,
@@ -1066,7 +1074,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
 
     for (const doc of datasetsRes.items) {
       const d = doc.data;
-      if (!canAccessDataset(d, { authenticated: true, principal })) continue;
+      const requiredApp = requiredDatasetApp(d.id, principal);
+      if (requiredApp && !principal.workspaceProducts?.includes(requiredApp)) continue;
+      if (!canReadRecords(d, { authenticated: true, principal })) continue;
       if (!isAdmin(principal) && d.tenant && d.tenant !== (principal.sourceTenantKey || principal.tenantKey)) continue;
       visibleDatasetIds.add(d.id);
       const cls = inferDatasetClassification(d);
@@ -1081,15 +1091,17 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         dataClass: 'structured',
         owner: d.paraOwner || d.owner,
         immutable: false,
+        canMove: canWriteDataset(d, { authenticated: true, principal }),
         subtitle: `${d.entityType || 'Entity'} · ${d.status || 'draft'}`,
         status: d.status,
         updatedAt: d.updatedAt || d.createdAt,
       });
     }
 
-    for (const doc of filesRes.items) {
-      const f = doc.data;
+    const filesWithLegacyPaths = new Set<string>();
+    for (const f of files) {
       if (f.deletedAt) continue;
+      if (f.folderPath && !f.paraNodeId) filesWithLegacyPaths.add(f.id);
       const cls = inferFileClassification(f, datasetIndex);
       const fname = String(f.filename || f.id);
       allItems.push({
@@ -1103,21 +1115,26 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         dataClass: STRUCTURED_FILE_RE.test(fname) ? 'structured' : 'unstructured',
         owner: f.owner,
         immutable: Boolean(f.immutable),
+        canMove: canWrite && !f.immutable,
+        downloadable: Boolean(f.storageKey),
+        contentType: f.contentType,
+        size: f.size,
+        datasetId: f.datasetId && visibleDatasetIds.has(f.datasetId) ? f.datasetId : undefined,
         subtitle: f.contentType,
         folderPath: f.folderPath,
         updatedAt: f.updatedAt || f.createdAt,
       });
     }
 
-    for (const doc of pagesRes.items) {
-      const p = doc.data;
+    const wikiItems = new Map<string, typeof allItems[number]>();
+    for (const p of wikiPages) {
       const ws = visibleWsById.get(p.workspaceId);
       if (!ws) continue;
       const explicitPara = normalizeParaBucket(p.folder);
       const para = explicitPara || normalizeParaBucket(ws.para, 'resources')!;
       const explicitNode = String(p.paraNodeId || '').trim();
       const paraNodeId = explicitNode || (para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para));
-      allItems.push({
+      const item: typeof allItems[number] = {
         kind: 'wiki',
         id: p.id,
         title: p.title || p.id,
@@ -1127,12 +1144,16 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         owner: ws.owner,
         immutable: false,
         subtitle: ws.name,
+        workspaceId: p.workspaceId,
+        canMove: canWrite && canEditWorkspace(ws, principal.subject, isAdmin(principal)),
         folderPath: p.folder || ws.para || 'resources',
         updatedAt: p.updatedAt || p.createdAt,
-      });
+      };
+      allItems.push(item);
+      wikiItems.set(item.id, item);
     }
 
-    for (const doc of ragRes.items) {
+    for (const doc of await visibleRagSources(client, principal, rag)) {
       const explicitPara = normalizeParaBucket(doc.para);
       const para = explicitPara || 'resources';
       const explicitNode = String(doc.paraNodeId || '').trim();
@@ -1146,12 +1167,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         inferred: !explicitPara || !explicitNode,
         owner: doc.createdBy,
         immutable: false,
-        subtitle: `${doc.sourceType || 'knowledge'} · ${doc.chunkCount ?? 1} đoạn RAG`,
+        canMove: canWrite,
+        subtitle: doc.sourceType || 'knowledge',
+        sourceType: doc.sourceType,
+        sourceId: doc.sourceId,
         updatedAt: doc.updatedAt || doc.createdAt,
       });
     }
 
-    for (const form of formsRes.items) {
+    for (const form of forms) {
       const explicitPara = normalizeParaBucket((form as any).para);
       const para: ParaBucket = explicitPara || 'resources';
       const paraNodeId = String((form as any).paraNodeId || '') || (para === 'resources' ? 'res:forms' : defaultNodeForPara(para));
@@ -1164,13 +1188,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         inferred: !explicitPara,
         owner: form.createdBy,
         immutable: false,
+        canMove: canWrite,
         subtitle: form.public ? 'Biểu mẫu công khai' : 'Biểu mẫu nội bộ',
         status: form.published ? 'published' : 'draft',
         updatedAt: form.updatedAt || form.createdAt,
       });
     }
 
-    for (const rep of reportsRes.items) {
+    for (const rep of reports) {
       const explicitPara = normalizeParaBucket((rep as any).para);
       const dsParent = rep.datasetId ? datasetIndex.get(rep.datasetId) : undefined;
       const para: ParaBucket = explicitPara || dsParent?.para || 'areas';
@@ -1187,12 +1212,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         inferred: !explicitPara,
         owner: rep.createdBy,
         immutable: false,
+        canMove: canWrite,
+        datasetId: rep.datasetId && visibleDatasetIds.has(rep.datasetId) ? rep.datasetId : undefined,
         subtitle: `${rep.kind}${rep.datasetId ? ` · ${rep.datasetId}` : ''}`,
         updatedAt: rep.updatedAt || rep.createdAt,
       });
     }
 
-    for (const dash of dashRes.items) {
+    for (const dash of dashboards) {
       const explicitPara = normalizeParaBucket((dash as any).para);
       const para: ParaBucket = explicitPara || 'areas';
       const paraNodeId = String((dash as any).paraNodeId || '') || defaultNodeForPara(para);
@@ -1205,12 +1232,13 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         inferred: !explicitPara,
         owner: dash.createdBy,
         immutable: false,
+        canMove: canWrite,
         subtitle: `${(dash.widgets || []).length} widget(s)`,
         updatedAt: dash.updatedAt || dash.createdAt,
       });
     }
 
-    for (const whRep of whReportsRes.items) {
+    for (const whRep of warehouseReports) {
       const explicitPara = normalizeParaBucket(whRep.para);
       const para = explicitPara || 'areas';
       const explicitNode = String(whRep.paraNodeId || '').trim();
@@ -1224,12 +1252,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         inferred: !explicitPara || !explicitNode,
         owner: whRep.createdBy,
         immutable: false,
+        canMove: canWrite,
+        warehouseType: 'report',
         subtitle: `SQL Report · ${whRep.visibility || 'private'}`,
         updatedAt: whRep.updatedAt || whRep.createdAt,
       });
     }
 
-    for (const whDash of whDashRes.items) {
+    for (const whDash of warehouseDashboards) {
       const explicitPara = normalizeParaBucket(whDash.para);
       const para = explicitPara || 'areas';
       const explicitNode = String(whDash.paraNodeId || '').trim();
@@ -1243,12 +1273,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         inferred: !explicitPara || !explicitNode,
         owner: whDash.createdBy,
         immutable: false,
+        canMove: canWrite,
+        warehouseType: 'dashboard',
         subtitle: `Warehouse Dashboard · ${(whDash.widgets || []).length} widget(s)`,
         updatedAt: whDash.updatedAt || whDash.createdAt,
       });
     }
 
-    for (const snap of snapsRes.items) {
+    for (const snap of snapshots) {
       if (snap.datasetId && !visibleDatasetIds.has(snap.datasetId)) continue;
       allItems.push({
         kind: 'snapshot',
@@ -1258,24 +1290,19 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         paraNodeId: 'arch:snapshots',
         owner: snap.createdBy,
         immutable: true,
+        canMove: false,
+        datasetId: snap.datasetId,
+        downloadable: Boolean(snap.archive || (Array.isArray(snap.records) && !snap.truncated && snap.rowCount === snap.records.length)),
         subtitle: `${snap.rowCount ?? 0} bản ghi · SHA-256 ${String(snap.snapshotHash || '').slice(0, 12)}`,
         updatedAt: snap.createdAt,
       });
     }
 
-    const callerRoles = new Set((principal.roles || []).map((r: string) => String(r).toLowerCase()));
-    const visibleCustomNodes = customNodesRes.items.filter((node) => {
-      if (!node.aclRoles?.length) return true;
-      if (isAdmin(principal) || isTenantAdmin(principal)) return true;
-      return node.aclRoles.some((r) => callerRoles.has(String(r).toLowerCase()));
-    });
-
-    const nodeCountMap = new Map<string, number>();
-    for (const item of allItems) {
-      nodeCountMap.set(item.paraNodeId, (nodeCountMap.get(item.paraNodeId) || 0) + 1);
-    }
-
-    type TreeNodeView = {
+    const callerRoles = new Set((principal.roles || []).map((role: string) => role.toLowerCase()));
+    const customById = new Map(customNodes.map(node => [node.id, node]));
+    const canBrowseFolder = (node: ParaNodeRecord) =>
+      !node.aclRoles?.length || isTenantAdmin(principal) || node.aclRoles.some(role => callerRoles.has(role.toLowerCase()));
+    const treeNodes: Array<{
       id: string;
       parentId?: string;
       para: ParaBucket;
@@ -1283,18 +1310,28 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       description?: string;
       source: 'system' | 'project' | 'org_unit' | 'app' | 'custom';
       count: number;
+      directCount: number;
       projectId?: string;
       aclRoles?: string[];
+      canManage: boolean;
+      canRename: boolean;
+      canDelete: boolean;
+      canDeposit: boolean;
+    }> = [];
+    const addNode = (node: Omit<typeof treeNodes[number], 'count' | 'directCount' | 'canManage' | 'canRename' | 'canDelete' | 'canDeposit'>) => {
+      const custom = customById.get(node.id);
+      const canManage = canWrite && !!custom && (isTenantAdmin(principal) || custom.createdBy === principal.subject);
+      treeNodes.push({ ...node, parentId: node.parentId ?? (node.id.startsWith('root:') ? undefined : `root:${node.para}`),
+        count: 0, directCount: 0, canManage, canRename: canManage, canDelete: canManage,
+        canDeposit: canWrite && !/^(wiki|path):/.test(node.id) });
     };
-
-    const treeNodes: TreeNodeView[] = [];
-    const addNode = (n: Omit<TreeNodeView, 'count'>) => {
-      treeNodes.push({ ...n, count: nodeCountMap.get(n.id) || 0 });
-    };
+    for (const para of Object.keys(paraRoots) as ParaBucket[]) {
+      addNode({ id: `root:${para}`, para, name: paraRoots[para], source: 'system' });
+    }
 
     // [P] Projects branches (active projects auto-mounted + general bucket)
     addNode({ id: 'proj:general', para: 'projects', name: 'Dự án & Hồ sơ chung', source: 'system' });
-    for (const proj of projectsRes.items) {
+    for (const proj of projects) {
       if (proj.status === 'archived' || proj.status === 'completed') continue;
       addNode({
         id: `proj:${proj.id}`,
@@ -1308,13 +1345,13 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
 
     // [A] Areas branches (Core + optional City/SOS app spaces + Org Units)
     addNode({ id: 'area:app:core', para: 'areas', name: 'Dữ liệu vận hành Lõi (DX Core)', source: 'app' });
-    if ((nodeCountMap.get('area:app:city') || 0) > 0) {
-      addNode({ id: 'area:app:city', para: 'areas', name: 'Ứng dụng Tầng 3 · SynapseCity', source: 'app' });
+    if (allItems.some(item => item.paraNodeId === 'area:app:city') || customNodes.some(node => node.parentId === 'area:app:city')) {
+      addNode({ id: 'area:app:city', para: 'areas', name: 'SynapseCity', source: 'app' });
     }
-    if ((nodeCountMap.get('area:app:sos') || 0) > 0) {
-      addNode({ id: 'area:app:sos', para: 'areas', name: 'Ứng dụng Tầng 3 · SynapseCity SOS', source: 'app' });
+    if (allItems.some(item => item.paraNodeId === 'area:app:sos') || customNodes.some(node => node.parentId === 'area:app:sos')) {
+      addNode({ id: 'area:app:sos', para: 'areas', name: 'SynapseCity SOS', source: 'app' });
     }
-    for (const unit of orgUnitsRes.items) {
+    for (const unit of orgUnits) {
       addNode({
         id: `area:unit:${unit.id}`,
         para: 'areas',
@@ -1342,63 +1379,110 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     addNode({ id: 'arch:revoked', para: 'archive', name: 'Datasets Đã thu hồi', source: 'system' });
     addNode({ id: 'arch:projects', para: 'archive', name: 'Dự án Đã kết thúc & Lưu trữ', source: 'system' });
 
-    for (const custom of visibleCustomNodes) {
-      addNode({
-        id: custom.id,
-        parentId: custom.parentId,
-        para: custom.para,
-        name: custom.name,
-        description: custom.description,
-        source: 'custom',
-        aclRoles: custom.aclRoles,
-      });
+    // Mount each readable Wiki under its own folder when a page has no explicit
+    // P.A.R.A placement. The native Workspace remains the source of membership.
+    const mountedWikis = new Set<string>();
+    for (const page of wikiPages) {
+      const workspace = visibleWsById.get(page.workspaceId);
+      const item = wikiItems.get(page.id);
+      if (!workspace || !item || page.paraNodeId) continue;
+      const id = `wiki:${item.para}:${workspace.id}`;
+      if (!mountedWikis.has(id)) {
+        addNode({ id, parentId: item.paraNodeId, para: item.para,
+          name: workspace.name || workspace.id, source: 'system' });
+        mountedWikis.add(id);
+      }
+      item.paraNodeId = id;
     }
+    const systemById = new Map(treeNodes.map(node => [node.id, node]));
+    const addedPaths = new Set<string>();
+    for (const item of allItems) {
+      if (item.kind !== 'file' || !item.folderPath || !filesWithLegacyPaths.has(item.id)) continue;
+      let parentId = systemById.has(item.paraNodeId) ? item.paraNodeId : `root:${item.para}`;
+      for (const name of item.folderPath.split('/').map(part => part.trim()).filter(Boolean).slice(0, 12)) {
+        const id = 'path:' + createHash('sha256').update(JSON.stringify([tenant, parentId, name])).digest('hex').slice(0, 32);
+        if (!addedPaths.has(id)) {
+          addNode({ id, parentId, para: item.para, name, source: 'system' });
+          addedPaths.add(id);
+        }
+        parentId = id;
+      }
+      item.paraNodeId = parentId;
+    }
+    for (const node of treeNodes) systemById.set(node.id, node);
 
+    const resolvedParents = new Map<string, string | null>();
+    function visibleParent(node: ParaNodeRecord, stack: Set<string>): string | null {
+      if (resolvedParents.has(node.id)) return resolvedParents.get(node.id)!;
+      if (stack.has(node.id) || stack.size >= 100 || !canBrowseFolder(node)) return null;
+      const parent = node.parentId ? customById.get(node.parentId) : undefined;
+      const builtin = node.parentId ? systemById.get(node.parentId) : undefined;
+      const parentVisible = !parent || visibleParent(parent, new Set([...stack, node.id]));
+      const parentId = !parentVisible ? null : parent?.para === node.para ? parent.id
+        : builtin?.para === node.para ? builtin.id : `root:${node.para}`;
+      resolvedParents.set(node.id, parentId);
+      return parentId;
+    }
+    for (const custom of customNodes) {
+      const parentId = visibleParent(custom, new Set());
+      if (parentId) addNode({ id: custom.id, parentId, para: custom.para, name: custom.name,
+        description: custom.description, source: 'custom', aclRoles: custom.aclRoles });
+    }
+    const nodesById = new Map(treeNodes.map(node => [node.id, node]));
+    const visibleItems = allItems.filter(item => !customById.has(item.paraNodeId) || nodesById.has(item.paraNodeId));
+    for (const item of visibleItems) {
+      const folder = nodesById.get(item.paraNodeId);
+      if (folder) item.para = folder.para;
+      else {
+        item.inferred = true;
+        item.paraNodeId = nodesById.has(defaultNodeForPara(item.para, item.id))
+          ? defaultNodeForPara(item.para, item.id) : `root:${item.para}`;
+      }
+      const home = nodesById.get(item.paraNodeId)!;
+      home.directCount++;
+      for (let ancestor: typeof home | undefined = home; ancestor; ancestor = nodesById.get(ancestor.parentId || '')) ancestor.count++;
+    }
+    for (const node of treeNodes) {
+      node.canDelete &&= node.directCount === 0 && !customNodes.some(child => child.parentId === node.id);
+    }
+    const activeNode = params.nodeFilter && nodesById.get(params.nodeFilter);
+    if (params.nodeFilter && !activeNode) throw apiError(404, 'not_found', 'folder not found');
     const childrenByParent = new Map<string, string[]>();
-    for (const n of treeNodes) {
-      if (n.parentId) {
-        const list = childrenByParent.get(n.parentId) || [];
-        list.push(n.id);
-        childrenByParent.set(n.parentId, list);
-      }
+    for (const node of treeNodes) if (node.parentId) {
+      const siblings = childrenByParent.get(node.parentId) || [];
+      siblings.push(node.id);
+      childrenByParent.set(node.parentId, siblings);
     }
-    for (const n of treeNodes) {
-      const childIds = childrenByParent.get(n.id);
-      if (childIds?.length) {
-        let sum = nodeCountMap.get(n.id) || 0;
-        for (const cid of childIds) sum += nodeCountMap.get(cid) || 0;
-        n.count = sum;
-      }
+    const activeNodeSet = activeNode ? new Set([activeNode.id]) : undefined;
+    if (activeNodeSet && !params.direct) {
+      for (const nodeId of activeNodeSet) for (const childId of childrenByParent.get(nodeId) || []) activeNodeSet.add(childId);
     }
-
-    const activeNodeSet = params.nodeFilter
-      ? new Set<string>([params.nodeFilter, ...(childrenByParent.get(params.nodeFilter) || [])])
-      : null;
 
     const counts = {
-      all: allItems.length,
-      projects: allItems.filter((i) => i.para === 'projects').length,
-      areas: allItems.filter((i) => i.para === 'areas').length,
-      resources: allItems.filter((i) => i.para === 'resources').length,
-      archive: allItems.filter((i) => i.para === 'archive').length,
+      all: visibleItems.length,
+      projects: visibleItems.filter((i) => i.para === 'projects').length,
+      areas: visibleItems.filter((i) => i.para === 'areas').length,
+      resources: visibleItems.filter((i) => i.para === 'resources').length,
+      archive: visibleItems.filter((i) => i.para === 'archive').length,
     };
 
-    const structuredCount = allItems.filter(
+    const structuredCount = visibleItems.filter(
       (i) =>
         i.dataClass === 'structured' ||
         ['dataset', 'report', 'dashboard', 'warehouse', 'snapshot'].includes(i.kind),
     ).length;
-    const unstructuredCount = allItems.length - structuredCount;
-    const resourceFiles = allItems.filter((i) => i.para === 'resources' && i.kind === 'file');
+    const unstructuredCount = visibleItems.length - structuredCount;
+    const resourceFiles = visibleItems.filter((i) => i.para === 'resources' && i.kind === 'file');
     const openFormatResourcesCount = resourceFiles.filter((i) => i.openFormat).length;
     const nonOpenFormatResourcesCount = resourceFiles.length - openFormatResourcesCount;
     const openFormatResourcesPct =
       resourceFiles.length > 0 ? Math.round((openFormatResourcesCount / resourceFiles.length) * 100) : 100;
-    const wormLockedCount = allItems.filter((i) => i.immutable).length;
+    const wormLockedCount = visibleItems.filter((i) => i.immutable).length;
 
-    const unclassifiedLegacyCount = allItems.filter((i) => i.inferred).length;
+    const unclassifiedLegacyCount = visibleItems.filter((i) => i.inferred).length;
     const searchNeedle = (params.q || '').trim().toLowerCase();
-    const filtered = allItems
+    const filtered = visibleItems
+      .filter(item => (!params.kind || item.kind === params.kind) && (!params.assetId || item.id === params.assetId))
       .filter((item) => (!params.paraFilter || item.para === params.paraFilter))
       .filter((item) => (!activeNodeSet || activeNodeSet.has(item.paraNodeId)))
       .filter((item) => {
@@ -1407,7 +1491,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         return true;
       })
       .filter((item) => (!searchNeedle || `${item.title} ${item.subtitle || ''} ${item.kind} ${item.id} ${item.paraNodeId}`.toLowerCase().includes(searchNeedle)))
-      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
 
     const byKind = {
       project: filtered.filter((i) => i.kind === 'project').length,
@@ -1438,7 +1522,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         wormLockedCount,
       },
       nodes: treeNodes,
-      items: filtered,
+      permissions: { manageFolders: canWrite, upload: canWrite },
+      total: filtered.length,
+      items: params.treeOnly ? [] : filtered.slice(params.offset ?? 0, params.limit === undefined ? undefined : (params.offset ?? 0) + params.limit),
     };
   }
 
@@ -1451,51 +1537,141 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const nodeFilter = typeof req.query.nodeId === 'string' && req.query.nodeId.trim() ? req.query.nodeId.trim() : undefined;
     const smart = typeof req.query.smart === 'string' ? req.query.smart : undefined;
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
-    res.json(await buildParaTreePayload(client, principal, { paraFilter, nodeFilter, smart, q }));
+    const rawKind = req.query.assetKind ?? req.query.kind;
+    const kind = typeof rawKind === 'string' && (paraKinds as readonly string[]).includes(rawKind) ? rawKind as ParaKind : undefined;
+    const assetId = typeof req.query.assetId === 'string' ? req.query.assetId : undefined;
+    if ((rawKind !== undefined && !kind) || (req.query.assetId !== undefined && (!assetId || !kind))) {
+      throw apiError(400, 'invalid_request', 'an asset lookup requires a valid kind and id');
+    }
+    const limit = req.query.limit === undefined ? undefined : Math.max(0, Math.min(100, Number(req.query.limit) || 0));
+    const offset = Math.max(0, Math.trunc(Number(req.query.offset) || 0));
+    const data = await buildParaTreePayload(client, principal, {
+      paraFilter, nodeFilter, smart, q, kind, assetId, limit, offset,
+      direct: req.query.scope === 'direct', treeOnly: req.query.treeOnly === 'true',
+    });
+    res.setHeader('cache-control', 'private, no-store');
+    res.json(data);
   });
 
   app.get('/v1/capabilities/para/hub', handleParaHub);
   app.get('/v1/capabilities/para/tree', handleParaHub);
 
+  // Serialize folder changes and moves from this process. Tier-1 versions protect
+  // each persisted update, and reads repair legacy links with a missing parent.
+  const paraWrites = new Map<string, Promise<void>>();
+  async function withParaWrite<T>(tenant: string, update: () => Promise<T>): Promise<T> {
+    const previous = paraWrites.get(tenant) ?? Promise.resolve();
+    const next = previous.then(update);
+    const settled = next.then(() => undefined, () => undefined);
+    paraWrites.set(tenant, settled);
+    try { return await next; }
+    finally {
+      if (paraWrites.get(tenant) === settled) paraWrites.delete(tenant);
+    }
+  }
+
+  function assertedPara(raw: unknown): ParaBucket | undefined {
+    if (raw === undefined) return undefined;
+    const para = normalizeParaBucket(raw);
+    if (!para) throw apiError(400, 'invalid_request', 'invalid P.A.R.A category');
+    return para;
+  }
+
+  async function findFolder(client: any, principal: any, nodeId: string) {
+    const tree = await buildParaTreePayload(client, principal, { nodeFilter: nodeId, treeOnly: true });
+    return { node: tree.nodes.find(node => node.id === nodeId)!, nodes: tree.nodes };
+  }
+
+  async function folderHasContent(client: any, tenant: string, nodeId: string) {
+    const collections = [
+      COLLECTIONS.files, COLLECTIONS.datasets, COLLECTIONS.pages, COLLECTIONS.forms,
+      COLLECTIONS.reports, COLLECTIONS.dashboards, COLLECTIONS.ragDocuments,
+      COLLECTIONS.warehouseReports, COLLECTIONS.warehouseDashboards,
+    ];
+    const queries = await Promise.all([
+      queryDocuments<ParaNodeRecord>(client, COLLECTIONS.paraNodes, { where: { tenant, parentId: nodeId }, limit: 1 }),
+      // Include legacy documents and source records hidden by permissions.
+      // Folder IDs are globally unique, so any existing reference blocks deletion.
+      ...collections.map(collection => queryDocuments(client, collection, {
+        where: { paraNodeId: nodeId, ...(collection === COLLECTIONS.files ? { deletedAt: { exists: false } } : {}) },
+        limit: 1,
+      })),
+    ]);
+    return queries.some(result => result.items.length > 0);
+  }
+
   app.post('/v1/capabilities/para/nodes', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
-    const b = (req.body || {}) as Record<string, unknown>;
-    const para = normalizeParaBucket(b.para);
-    if (!para) {
-      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
-    }
-    const node = await createScoped(client, COLLECTIONS.paraNodes, principal, {
-      para,
-      parentId: optionalString(b.parentId, 'parentId', 128),
-      name: requiredString(b.name, 'name', 1, 160),
-      description: optionalString(b.description, 'description', 400),
-      ...(Array.isArray(b.aclRoles) ? { aclRoles: stringArray(b.aclRoles, 'aclRoles', 20) } : {}),
-    } as any);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const node = await withParaWrite(principal.tenantKey, async () => {
+      const parentId = optionalString(body.parentId, 'parentId', 128);
+      const requestedPara = assertedPara(body.para);
+      const parent = parentId ? (await findFolder(client, principal, parentId)).node : undefined;
+      const para = parent?.para ?? requestedPara;
+      if (!para || (parent && requestedPara && parent.para !== requestedPara) || (parent && !parent.canDeposit)) {
+        throw apiError(400, 'invalid_request', 'select a folder within its P.A.R.A category');
+      }
+      if (body.aclRoles !== undefined && !isTenantAdmin(principal)) {
+        throw apiError(403, 'forbidden', 'folder access requires organization administration');
+      }
+      return createScoped(client, COLLECTIONS.paraNodes, principal, {
+        para, parentId: parent?.id ?? `root:${para}`,
+        name: requiredString(body.name, 'name', 1, 160),
+        description: optionalString(body.description, 'description', 400),
+        ...(Array.isArray(body.aclRoles) ? { aclRoles: stringArray(body.aclRoles, 'aclRoles', 20) } : {}),
+      });
+    });
     res.status(201).json({ node });
   }));
 
   app.patch('/v1/capabilities/para/nodes/:id', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
     const id = String(req.params.id);
-    await getScoped<ParaNodeRecord>(client, COLLECTIONS.paraNodes, id, principal, 'para_node_not_found');
-    const b = (req.body || {}) as Record<string, unknown>;
-    const patch: Partial<ParaNodeRecord> = {};
-    if (b.name !== undefined) patch.name = requiredString(b.name, 'name', 1, 160);
-    if (b.description !== undefined) patch.description = optionalString(b.description, 'description', 400);
-    if (b.parentId !== undefined) patch.parentId = optionalString(b.parentId, 'parentId', 128);
-    if (b.para !== undefined) {
-      const nextPara = normalizeParaBucket(b.para);
-      if (!nextPara) throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive');
-      patch.para = nextPara;
-    }
-    if (b.aclRoles !== undefined) patch.aclRoles = stringArray(b.aclRoles, 'aclRoles', 20);
-    const node = await updateScoped(client, COLLECTIONS.paraNodes, id, principal, patch as any);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const node = await withParaWrite(principal.tenantKey, async () => {
+      const current = await findFolder(client, principal, id);
+      if (!current.node.canManage) throw apiError(403, 'forbidden', 'folder owner or administrator permission required');
+      const patch: Partial<ParaNodeRecord> = {};
+      if (body.name !== undefined) patch.name = requiredString(body.name, 'name', 1, 160);
+      if (body.description !== undefined) patch.description = optionalString(body.description, 'description', 400);
+      if (body.aclRoles !== undefined) {
+        if (!isTenantAdmin(principal)) throw apiError(403, 'forbidden', 'folder access requires organization administration');
+        patch.aclRoles = stringArray(body.aclRoles, 'aclRoles', 20);
+      }
+      if (body.parentId !== undefined || body.para !== undefined) {
+        const requestedPara = assertedPara(body.para);
+        const parentId = optionalString(body.parentId, 'parentId', 128) ?? `root:${requestedPara ?? current.node.para}`;
+        const nodes = new Map(current.nodes.map(node => [node.id, node]));
+        const parent = nodes.get(parentId);
+        if (!parent) throw apiError(404, 'not_found', 'destination folder not found');
+        if ((requestedPara && parent.para !== requestedPara) || !parent.canDeposit) {
+          throw apiError(400, 'invalid_request', 'select a folder within its P.A.R.A category');
+        }
+        for (let cursor: typeof parent | undefined = parent; cursor; cursor = nodes.get(cursor.parentId || '')) {
+          if (cursor.id === id) throw apiError(409, 'version_conflict', 'a folder cannot be moved into itself');
+        }
+        if (parent.para !== current.node.para && await folderHasContent(client, principal.tenantKey, id)) {
+          throw apiError(409, 'version_conflict', 'move the folder contents before changing its P.A.R.A category');
+        }
+        patch.para = parent.para;
+        patch.parentId = parentId;
+      }
+      return updateScoped<ParaNodeRecord>(client, COLLECTIONS.paraNodes, id, principal, patch);
+    });
     res.json({ node });
   }));
 
   app.delete('/v1/capabilities/para/nodes/:id', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
-    await deleteScoped(client, COLLECTIONS.paraNodes, String(req.params.id), principal);
+    const id = String(req.params.id);
+    await withParaWrite(principal.tenantKey, async () => {
+      const { node } = await findFolder(client, principal, id);
+      if (!node.canManage) throw apiError(403, 'forbidden', 'folder owner or administrator permission required');
+      if (await folderHasContent(client, principal.tenantKey, id)) {
+        throw apiError(409, 'version_conflict', 'move the contents or subfolders before deleting this folder');
+      }
+      await deleteScoped(client, COLLECTIONS.paraNodes, id, principal);
+    });
     res.json({ deleted: true });
   }));
 
@@ -1649,99 +1825,97 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   }));
 
   app.patch('/v1/capabilities/para/items/:kind/:id', handler(async (req, res) => {
-    const { principal, client } = await writeContext(req, config);
+    const { caller, principal, client } = await writeContext(req, config);
     const kind = String(req.params.kind);
     const id = String(req.params.id);
     const b = (req.body || {}) as Record<string, unknown>;
-    const nextPara = normalizeParaBucket(b.para);
-    if (!nextPara) {
-      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
-    }
-    const nextNodeId = b.paraNodeId ? String(b.paraNodeId).trim().slice(0, 128) : defaultNodeForPara(nextPara, id);
-    const now = nowIso();
+    const requestedPara = assertedPara(b.para);
+    const nextNodeId = optionalString(b.paraNodeId, 'paraNodeId', 128) ?? (requestedPara ? defaultNodeForPara(requestedPara, id) : undefined);
+    if (!nextNodeId) throw apiError(400, 'invalid_request', 'destination folder is required');
+    return withParaWrite(principal.tenantKey, async () => {
+      const validKind = (paraKinds as readonly string[]).includes(kind);
+      if (!validKind || kind === 'project') throw apiError(400, 'invalid_request', 'unsupported asset type');
+      const selection = await buildParaTreePayload(client, principal, { kind: kind as ParaKind, assetId: id });
+      const destination = selection.nodes.find(node => node.id === nextNodeId);
+      if (!destination) throw apiError(404, 'not_found', 'destination folder not found');
+      const nextPara = destination.para;
+      if ((requestedPara && requestedPara !== nextPara) || !destination.canDeposit) {
+        throw apiError(400, 'invalid_request', 'select a writable folder within its P.A.R.A category');
+      }
+      const asset = selection.items[0];
+      if (!asset) throw apiError(404, 'not_found', 'asset not found');
+      if (!asset.immutable && !asset.canMove) throw apiError(403, 'forbidden', 'asset cannot be moved');
+      const now = nowIso();
 
-    if (kind === 'snapshot') {
-      throw apiError(409, 'file_immutable_worm', 'legal snapshots are immutable inside archive');
-    }
+      if (kind === 'snapshot') {
+        throw apiError(409, 'file_immutable_worm', 'legal snapshots are immutable inside archive');
+      }
 
-    if (kind === 'file') {
-      const found = await getDocumentOrNull<any>(client, COLLECTIONS.files, id);
-      if (!found || found.data.deletedAt || (!isAdmin(principal) && found.data.tenant !== principal.tenantKey)) {
-        throw apiError(404, 'file_not_found', 'file not found');
-      }
-      if (found.data.immutable) {
-        throw apiError(409, 'file_immutable_worm', 'file is locked by WORM legal hold');
-      }
-      await client.base.updateDocument(COLLECTIONS.files, id, {
-        data: { ...found.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
-      });
-    } else if (kind === 'dataset') {
-      const found = await loadDataset(client, id);
-      if (!found || !canAccessDataset(found.data, { authenticated: true, principal }) || (!isAdmin(principal) && found.data.tenant && found.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) {
-        throw apiError(404, 'dataset_not_found', 'dataset not found');
-      }
-      await client.base.updateDocument(COLLECTIONS.datasets, found.data.id, {
-        data: { ...found.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
-      });
-    } else if (kind === 'form') {
-      await getScoped(client, COLLECTIONS.forms, id, principal, 'form_not_found');
-      await updateScoped(client, COLLECTIONS.forms, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
-    } else if (kind === 'report') {
-      await getScoped(client, COLLECTIONS.reports, id, principal, 'report_not_found');
-      await updateScoped(client, COLLECTIONS.reports, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
-    } else if (kind === 'dashboard') {
-      await getScoped(client, COLLECTIONS.dashboards, id, principal, 'dashboard_not_found');
-      await updateScoped(client, COLLECTIONS.dashboards, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
-    } else if (kind === 'wiki') {
-      const pageDoc = await getDocumentOrNull<any>(client, COLLECTIONS.pages, id);
-      if (!pageDoc || pageDoc.data.tenant !== principal.tenantKey) {
-        throw apiError(404, 'page_not_found', 'page not found');
-      }
-      const wsDoc = await getDocumentOrNull<any>(client, COLLECTIONS.workspaces, pageDoc.data.workspaceId);
-      const ws = wsDoc?.data;
-      const canEdit =
-        isAdmin(principal) ||
-        isTenantAdmin(principal) ||
-        ws?.owner === principal.subject ||
-        (Array.isArray(ws?.members) &&
-          ws.members.some((m: any) => m?.subject === principal.subject && (m?.role === 'owner' || m?.role === 'editor')));
-      if (!ws || !canEdit) {
-        throw apiError(403, 'forbidden', 'workspace editor permission required');
-      }
-      await client.base.updateDocument(COLLECTIONS.pages, id, {
-        data: { ...pageDoc.data, folder: nextPara, paraNodeId: nextNodeId, updatedAt: now },
-      });
-    } else if (kind === 'rag') {
-      await getScoped(client, COLLECTIONS.ragDocuments, id, principal, 'rag_document_not_found');
-      await updateScoped(client, COLLECTIONS.ragDocuments, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
-    } else if (kind === 'warehouse') {
-      const whRep = await getDocumentOrNull<any>(client, COLLECTIONS.warehouseReports, id);
-      if (whRep && whRep.data.tenant === principal.tenantKey) {
-        await client.base.updateDocument(COLLECTIONS.warehouseReports, id, {
-          data: { ...whRep.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
-        });
-      } else {
-        const whDash = await getDocumentOrNull<any>(client, COLLECTIONS.warehouseDashboards, id);
-        if (!whDash || whDash.data.tenant !== principal.tenantKey) {
-          throw apiError(404, 'report_not_found', 'warehouse report or dashboard not found');
+      if (kind === 'file') {
+        const found = await getDocumentOrNull<any>(client, COLLECTIONS.files, id);
+        if (!found || found.data.deletedAt || found.data.tenant !== principal.tenantKey) {
+          throw apiError(404, 'file_not_found', 'file not found');
         }
-        await client.base.updateDocument(COLLECTIONS.warehouseDashboards, id, {
-          data: { ...whDash.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+        if (found.data.immutable) {
+          throw apiError(409, 'file_immutable_worm', 'file is locked by WORM legal hold');
+        }
+        await client.base.updateDocument(COLLECTIONS.files, id, {
+          data: { ...found.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+          ifVersion: found.version,
         });
+      } else if (kind === 'dataset') {
+        const { document, data } = await accessibleDataset(client, id, caller, 'write');
+        await client.base.updateDocument(COLLECTIONS.datasets, data.id, {
+          data: { ...data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+          ifVersion: document.version,
+        });
+      } else if (kind === 'form') {
+        await getScoped(client, COLLECTIONS.forms, id, principal, 'form_not_found');
+        await updateScoped(client, COLLECTIONS.forms, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
+      } else if (kind === 'report') {
+        await getScoped(client, COLLECTIONS.reports, id, principal, 'report_not_found');
+        await updateScoped(client, COLLECTIONS.reports, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
+      } else if (kind === 'dashboard') {
+        await getScoped(client, COLLECTIONS.dashboards, id, principal, 'dashboard_not_found');
+        await updateScoped(client, COLLECTIONS.dashboards, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
+      } else if (kind === 'wiki') {
+        const { page, version } = await loadPage(client, id, principal.tenantKey, principal.subject, isAdmin(principal), true);
+        await client.base.updateDocument(COLLECTIONS.pages, id, {
+          data: { ...page, folder: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+          ifVersion: version,
+        });
+      } else if (kind === 'rag') {
+        await getScoped(client, COLLECTIONS.ragDocuments, id, principal, 'rag_document_not_found');
+        await updateScoped(client, COLLECTIONS.ragDocuments, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
+      } else if (kind === 'warehouse') {
+        const whRep = await getDocumentOrNull<any>(client, COLLECTIONS.warehouseReports, id);
+        if (whRep && whRep.data.tenant === principal.tenantKey) {
+          await client.base.updateDocument(COLLECTIONS.warehouseReports, id, {
+            data: { ...whRep.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+          });
+        } else {
+          const whDash = await getDocumentOrNull<any>(client, COLLECTIONS.warehouseDashboards, id);
+          if (!whDash || whDash.data.tenant !== principal.tenantKey) {
+            throw apiError(404, 'report_not_found', 'warehouse report or dashboard not found');
+          }
+          await client.base.updateDocument(COLLECTIONS.warehouseDashboards, id, {
+            data: { ...whDash.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+          });
+        }
+      } else {
+        throw apiError(400, 'invalid_request', `unsupported P.A.R.A item kind "${kind}"`);
       }
-    } else {
-      throw apiError(400, 'invalid_request', `unsupported P.A.R.A item kind "${kind}"`);
-    }
 
-    await recordAudit(client, config, {
-      actor: principal.subject,
-      tenant: principal.tenantKey,
-      action: 'para.reclassify',
-      ...(kind === 'dataset' ? { datasetId: id } : {}),
-      correlationId: correlationIdOf(req),
-      details: { kind, id, para: nextPara, paraNodeId: nextNodeId },
+      await recordAudit(client, config, {
+        actor: principal.subject,
+        tenant: principal.tenantKey,
+        action: 'para.reclassify',
+        ...(kind === 'dataset' ? { datasetId: id } : {}),
+        correlationId: correlationIdOf(req),
+        details: { kind, id, para: nextPara, paraNodeId: nextNodeId },
+      });
+      res.json({ ok: true, kind, id, para: nextPara, paraNodeId: nextNodeId });
     });
-    res.json({ ok: true, kind, id, para: nextPara, paraNodeId: nextNodeId });
   }));
 
   async function readAll<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string, options: Parameters<typeof queryDocuments>[2]) {

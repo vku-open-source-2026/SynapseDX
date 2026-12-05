@@ -3,6 +3,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { loadSession } from '../lib/httpClient';
 import { WorkspacePage } from '../pages/WorkspacePage';
+import { paraSearch } from '../lib/para-search';
 import { CAPABILITY_MODULES } from '../lib/workspaces';
 export const Route = createFileRoute('/workspace')({
   beforeLoad: ({ location }) => {
@@ -20,7 +21,11 @@ export const Route = createFileRoute('/workspace')({
     widget: string | undefined;
     room?: string;
     dataset?: string;
+    folder?: string;
+    asset?: string;
+    wikiPage?: string;
   } => ({
+    ...paraSearch(search),
     product: search.product === 'city' || search.product === 'sos' || search.product === 'dx' ? search.product : undefined,
     page: typeof search.page === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(search.page) ? search.page : undefined,
     section:typeof search.section==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(search.section)?search.section:undefined,

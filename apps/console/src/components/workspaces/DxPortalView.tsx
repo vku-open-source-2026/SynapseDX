@@ -10,10 +10,8 @@ import {
   CheckCircle2,
   Database,
   ExternalLink,
-  FolderOpen,
   LayoutGrid,
   Plus,
-  ShieldCheck,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
@@ -36,24 +34,6 @@ interface ApprovalItem {
   title?: string;
   action: string;
   status: string;
-  createdAt?: string;
-}
-
-interface WorkspaceWikiItem {
-  id: string;
-  name: string;
-  slug?: string;
-  para?: string;
-  description?: string;
-}
-
-interface ParaFileItem {
-  id: string;
-  title?: string;
-  filename: string;
-  para?: string;
-  folderPath?: string;
-  immutable?: boolean;
   createdAt?: string;
 }
 
@@ -160,8 +140,8 @@ export function DxPortalView({
   onSelectDataset,
   onSelectApp,
   onOpenDrive,
+  onOpenWiki,
   onOpenInbox,
-  canReadWiki = false,
 }: {
   grantedApps: Array<'city' | 'sos'>;
   cacheScope: string;
@@ -170,9 +150,9 @@ export function DxPortalView({
   selectedDatasetId?: string;
   onSelectDataset?: (id: string) => void;
   onSelectApp: (app: 'city' | 'sos') => void;
-  onOpenDrive?: () => void;
+  onOpenDrive?: (folder?: string, asset?: string) => void;
   onOpenInbox?: () => void;
-  canReadWiki?: boolean;
+  onOpenWiki?: () => void;
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
@@ -193,16 +173,6 @@ export function DxPortalView({
     enabled: isHome && (Boolean(onOpenInbox) || isAdmin),
     queryFn: () => getItems<ApprovalItem>('/v1/capabilities/approvals?status=pending'),
   });
-  const workspaces = useQuery({
-    queryKey: ['dx-portal', cacheScope, 'workspaces'],
-    enabled: isHome && canReadWiki,
-    queryFn: () => getItems<WorkspaceWikiItem>('/v1/capabilities/workspaces'),
-  });
-  const resources = useQuery({
-    queryKey: ['dx-portal', cacheScope, 'para-resources'],
-    enabled: isHome && Boolean(onOpenDrive),
-    queryFn: () => getItems<ParaFileItem>('/v1/capabilities/files?para=resources'),
-  });
   const registeredApps = useQuery({
     queryKey: ['dx-portal', cacheScope, 'workspace-apps'],
     enabled: isHome,
@@ -219,8 +189,8 @@ export function DxPortalView({
     queryFn: () =>
       api.get<{
         counts?: { all: number; projects: number; areas: number; resources: number; archive: number };
-        items?: Array<{ kind: string; id: string; title: string; para: string; immutable?: boolean }>;
-      }>('/v1/capabilities/para/hub'),
+        items?: Array<{ kind: string; id: string; title: string; paraNodeId: string }>;
+      }>('/v1/capabilities/para/tree?limit=4'),
     retry: false,
   });
 
@@ -297,8 +267,6 @@ export function DxPortalView({
 
   const inboxItems = (inbox.data ?? []).slice(0, 5);
   const approvalItems = (approvals.data ?? []).slice(0, 5);
-  const wikiItems = (workspaces.data ?? []).slice(0, 6);
-  const resourceItems = (resources.data ?? []).slice(0, 6);
   const customApps = (registeredApps.data ?? []).filter(app => !app.builtin);
   const paraTopItems = (paraHub.data?.items ?? []).slice(0, 5);
 
@@ -401,111 +369,28 @@ export function DxPortalView({
               </div>
             </Card>}
 
-            {(onOpenDrive || canReadWiki) && <Card className="p-5">
-              <div className="flex items-center justify-between">
+            {(onOpenDrive || onOpenWiki) && <Card className="space-y-3 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <BookOpen size={16} className="text-emerald-500" /> Tài liệu và Wiki
+                  <BookOpen size={16} className="text-dx-accent" /> Tài liệu và Wiki
                 </h2>
-                {onOpenDrive && <button
-                  type="button"
-                  onClick={onOpenDrive}
-                  className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-                >
-                  Mở kho tài liệu
-                </button>}
-              </div>
-              {paraHub.data?.counts ? (
-                <div className="mt-3 grid grid-cols-4 gap-2 text-center">
-                  {(
-                    [
-                      { k: 'projects', lbl: '[P] Projects' },
-                      { k: 'areas', lbl: '[A] Areas' },
-                      { k: 'resources', lbl: '[R] Resources' },
-                      { k: 'archive', lbl: '[A] Archive' },
-                    ] as const
-                  ).map((b) => (
-                    <button
-                      key={b.k}
-                      type="button"
-                      onClick={onOpenDrive}
-                      className="rounded-xl border border-dx-line bg-dx-subtle/50 p-2 hover:border-indigo-400"
-                    >
-                      <p className="font-mono text-sm font-bold text-indigo-600 dark:text-indigo-300">
-                        {paraHub.data?.counts?.[b.k] ?? '—'}
-                      </p>
-                      <p className="text-[10px] text-dx-muted">{b.lbl}</p>
-                    </button>
-                  ))}
+                <div className="flex flex-wrap gap-2">
+                  {onOpenWiki && <button type="button" onClick={onOpenWiki} className="min-h-10 rounded-md px-2 text-sm font-semibold text-dx-accent hover:bg-dx-subtle">Mở Wiki</button>}
+                  {onOpenDrive && <button type="button" onClick={() => onOpenDrive()}
+                    className="min-h-10 rounded-md px-2 text-sm font-semibold text-dx-accent hover:bg-dx-subtle">
+                    Mở kho P.A.R.A
+                  </button>}
                 </div>
-              ) : null}
-              <div className="mt-4 space-y-2.5">
-                {canReadWiki && <SourceStatus label="Wiki" query={workspaces} />}
-                {onOpenDrive && <SourceStatus label="Tài nguyên" query={resources} />}
-                {onOpenDrive && <SourceStatus label="P.A.R.A" query={paraHub} />}
-                {(!canReadWiki || workspaces.isSuccess) && (!onOpenDrive || (resources.isSuccess && paraHub.isSuccess)) && wikiItems.length === 0 && resourceItems.length === 0 && paraTopItems.length === 0 ? (
-                  <EmptyState
-                    title="Chưa có tài liệu P.A.R.A"
-                    message="Tạo không gian Wiki hoặc tải tài liệu SOP vào thư mục Resources trong P.A.R.A Drive."
-                  />
-                ) : (
-                  <>
-                    {wikiItems.map((ws) => (
-                      <div
-                        key={ws.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-dx-line px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-dx-fg">{ws.name}</p>
-                          {ws.description ? (
-                            <p className="truncate text-[11px] text-dx-muted">{ws.description}</p>
-                          ) : null}
-                        </div>
-                        <Pill tone="ok">{ws.para?.toUpperCase() || '—'}</Pill>
-                      </div>
-                    ))}
-                    {resourceItems.map((file) => (
-                      <div
-                        key={file.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <FolderOpen size={14} className="shrink-0 text-amber-500" />
-                          <span className="truncate font-medium text-dx-fg">
-                            {file.filename || file.id}
-                          </span>
-                        </div>
-                        {file.immutable ? (
-                          <Pill tone="ok">
-                            <ShieldCheck size={11} /> WORM
-                          </Pill>
-                        ) : (
-                          <Pill tone="neutral">{file.folderPath || file.para}</Pill>
-                        )}
-                      </div>
-                    ))}
-                    {wikiItems.length === 0 && resourceItems.length === 0
-                      ? paraTopItems.map((item) => (
-                          <button
-                            key={`${item.kind}:${item.id}`}
-                            type="button"
-                            onClick={onOpenDrive}
-                            className="flex w-full items-center justify-between gap-3 rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-left text-xs transition hover:border-indigo-400"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-dx-fg">{item.title}</p>
-                              <p className="truncate text-[10px] uppercase text-dx-muted">
-                                {item.kind} · {item.id}
-                              </p>
-                            </div>
-                            <Pill tone={item.immutable ? 'ok' : 'neutral'}>
-                              {item.para.toUpperCase()}
-                            </Pill>
-                          </button>
-                        ))
-                      : null}
-                  </>
-                )}
               </div>
+              {onOpenDrive && <SourceStatus label="P.A.R.A" query={paraHub} />}
+              {onOpenDrive && paraHub.isSuccess && (paraTopItems.length ? <ul className="divide-y divide-dx-line">
+                {paraTopItems.map(item => <li key={item.kind + ':' + item.id}>
+                  <button type="button" onClick={() => onOpenDrive(item.paraNodeId, item.kind + ':' + item.id)}
+                    className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm font-medium text-dx-fg hover:text-dx-accent">
+                    <span className="min-w-0 break-words">{item.title}</span><ArrowRight size={14} className="shrink-0" />
+                  </button>
+                </li>)}
+              </ul> : <EmptyState title="Chưa có tài liệu" />)}
             </Card>}
           </div>
 

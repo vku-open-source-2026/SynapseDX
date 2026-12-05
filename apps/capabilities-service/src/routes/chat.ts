@@ -710,6 +710,15 @@ async function resolveUnfurl(
       const page = parsed.searchParams.get('page') || '';
       const product = parsed.searchParams.get('product') || '';
       const section = parsed.searchParams.get('section') || '';
+      if (parsed.pathname === '/workspace' && section === 'drive') {
+        const asset = parsed.searchParams.get('asset') || '';
+        const kind = asset.split(':')[0];
+        const titles: Record<string, string> = { wiki: 'Trang Wiki', dataset: 'Bảng dữ liệu', file: 'Tệp', snapshot: 'Bản lưu' };
+        const href = parsed.pathname + parsed.search;
+        // Store a pointer in chat. Each reader opens the source with their own permissions.
+        return { kind: 'synapse_link' as const, title: asset ? (titles[kind] || 'Tài liệu') + ' · P.A.R.A' : 'Thư mục P.A.R.A',
+          subtitle: 'Mở trong kho tài liệu', url: href, href, refreshedAt: nowIso() };
+      }
       const mapped = PAGE_TO_DATASET[page] || (product === 'city' && !page && !section ? PAGE_TO_DATASET['city-operations-overview'] : null);
       if (mapped) {
         return resolveDatasetTable(client, principal, mapped.datasetSlug, mapped.title, parsed.pathname + parsed.search);

@@ -696,18 +696,17 @@ export function ChatWorkspace({
 
   // Auto-detect SynapseDX link pasted in message input for live preview
   useEffect(() => {
+    setLinkPreview(null);
     const match = draftBody.match(/(?:https?:\/\/[^\s]+|\/workspace\?[^\s]+|\/admin\/[^\s]+)/i);
-    if (!match) {
-      setLinkPreview(null);
-      return;
-    }
+    if (!match) return;
     const url = match[0];
+    let active = true;
     const timer = window.setTimeout(() => {
       void unfurlChatResource({ url })
-        .then((res) => setLinkPreview(res))
-        .catch(() => setLinkPreview(null));
+        .then((res) => { if (active) setLinkPreview(res); })
+        .catch(() => { if (active) setLinkPreview(null); });
     }, 350);
-    return () => window.clearTimeout(timer);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [draftBody]);
 
   const sendMut = useMutation({

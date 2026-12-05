@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { COLLECTIONS } from './platform';
+import { api, apiBinary, createDataset, startHarness } from './testing/harness';
+
+test('P.A.R.A browses nested folders and moves files without losing placement', async () => {
+  const h = await startHarness();
+  try {
+    const request = (path: string, method = 'GET', body?: unknown, token = 'user-token') =>
+      api(h, '/v1/capabilities/' + path, { token, method, body });
+    const makeFolder = async (name: string, parentId: string) => {
+      const result = await request('para/nodes', 'POST', { name, parentId });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      return result.body.node.id as string;
+    };
+    const top = await makeFolder('Bảo trì', 'root:resources');
+    const mid = await makeFolder('Khu vực A', top);
+    const end = await makeFolder('Phiếu kiểm tra', mid);
+    const wrongRoot = await request('para/nodes', 'POST', { name: 'Sai nhánh', parentId: top, para: 'archive' });
+    assert.equal(wrongRoot.status, 400);
+    assert.equal((await request('para/nodes/' + top, 'PATCH', { parentId: end })).status, 409);
+    assert.equal((await request('para/nodes/' + top, 'DELETE')).status, 409);
+    assert.equal((await request('para/tree?nodeId=' + top, 'GET', undefined, 'other-token')).status, 404);
+
+    const filenames = ['check-1.csv', 'check-2.csv'];
+    const ids = [];
+    for (const filename of filenames) {
+      const f = await request('files', 'POST', { filename, contentType: 'text/csv', size: 8, para: 'resources', paraNodeId: end });
+      assert.equal(f.status, 201, JSON.stringify(f.body));
+      ids.push(f.body.id);
+    }
+    const bytes = Buffer.from('val\n123\n');
+    const uploaded = await api(h, '/v1/capabilities/files/' + ids[0] + '/content', {
+      method: 'PUT', token: 'user-token', buffer: bytes, headers: { 'content-type': 'text/csv' },
+    });
+    assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
+    const direct = await request('para/tree?scope=direct&nodeId=' + top);
+    assert.equal(direct.body.total, 0);
+    assert.equal(direct.body.nodes.find((node: any) => node.id === top).count, 2);
+    assert.equal((await request('para/tree?nodeId=' + top)).body.total, 2);
+    const page = await request('para/tree?scope=direct&limit=1&offset=1&kind=file&nodeId=' + end);
+    assert.equal(page.body.total, 2);
+    assert.equal(page.body.items.length, 1);
+    const onlyTree = await request('para/tree?treeOnly=true');
+    assert.equal(onlyTree.body.items.length, 0);
+    assert.equal((await request('para/nodes/' + end, 'DELETE')).status, 409);
+    const moved = await request('para/items/file/' + ids[0], 'PATCH', { paraNodeId: 'root:archive' });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const found = await request('para/tree?assetKind=file&assetId=' + ids[0]);
+    assert.equal(found.body.items[0].paraNodeId, 'root:archive');
+    assert.equal(found.body.items[0].downloadable, true);
+    const downloaded = await apiBinary(h, '/v1/capabilities/files/' + ids[0] + '/content', { token: 'user-token' });
+    assert.equal(downloaded.status, 200);
+    assert.deepEqual(downloaded.body, bytes);
+    assert.equal((await request('para/nodes/' + end, 'PATCH', { parentId: 'root:archive' })).status, 409);
+    assert.equal((await request('para/nodes/' + end, 'PATCH', { parentId: top })).status, 200);
+    assert.equal((await request('para/tree?scope=direct&nodeId=' + end)).body.total, 1);
+
+    const old = await request('files', 'POST', {
+      filename: 'inventory.csv', contentType: 'text/csv', size: 8, para: 'resources', folderPath: 'Nhà máy/Thiết bị',
+    });
+    assert.equal(old.status, 201);
+    const legacy = await request('para/tree?assetKind=file&assetId=' + old.body.id);
+    const oldFolder = legacy.body.nodes.find((node: any) => node.id === legacy.body.items[0].paraNodeId);
+    assert.equal(oldFolder.name, 'Thiết bị');
+    assert.equal(legacy.body.nodes.find((node: any) => node.id === oldFolder.parentId).name, 'Nhà máy');
+  } finally { await h.close(); }
+});
+
+test('P.A.R.A mirrors Wiki membership and legacy page visibility without exposing other workspaces', async () => {
+  const h = await startHarness();
+  try {
+    const request = (path: string, method = 'GET', body?: unknown, token = 'user-token') =>
+      api(h, '/v1/capabilities/' + path, { token, method, body });
+    const allowed = await request('workspaces', 'POST', {
+      name: 'Sổ tay vận hành', para: 'resources', visibility: 'private', members: [{ subject: 'reader', role: 'viewer' }],
+    });
+    const hidden = await request('workspaces', 'POST', { name: 'Nội dung hạn chế', visibility: 'team' });
+    const allowedId = allowed.body.workspace.id;
+    const hiddenId = hidden.body.workspace.id;
+    const page = await request('workspaces/' + allowedId + '/pages', 'POST', { title: 'SOP thiết bị', markdown: 'Nội dung' });
+    const hiddenPage = await request('workspaces/' + hiddenId + '/pages', 'POST', { title: 'SOP giới hạn', markdown: 'Nội dung giới hạn' });
+    assert.equal(page.status, 201);
+    assert.equal(hiddenPage.status, 201);
+    const id = page.body.page.id;
+    const documents = h.fake.collections.get(COLLECTIONS.pages)!;
+    delete documents.get(id)!.data.tenant;
+
+    const tree = await request('para/tree?kind=wiki', 'GET', undefined, 'read-token');
+    assert.equal(tree.status, 200, JSON.stringify(tree.body));
+    assert.equal(tree.body.items.length, 1);
+    assert.equal(tree.body.items[0].id, id);
+    assert.equal(tree.body.items[0].workspaceId, allowedId);
+    assert.equal(tree.body.items[0].canMove, false);
+    assert.equal(tree.body.nodes.find((node: any) => node.id === tree.body.items[0].paraNodeId).name, 'Sổ tay vận hành');
+    assert.equal((await request('pages/' + id, 'GET', undefined, 'read-token')).status, 200);
+    assert.equal((await request('pages/' + hiddenPage.body.page.id, 'GET', undefined, 'read-token')).status, 404);
+    assert.ok(!(await request('para/sovereign-manifest', 'GET', undefined, 'read-token')).body.items.some((item: any) => item.id === hiddenPage.body.page.id));
+  } finally { await h.close(); }
+});
+
+
+test('P.A.R.A scopes Wiki folders to the selected application and reads beyond the first page', async () => {
+  const h = await startHarness();
+  try {
+    const request = (path: string, method = 'GET', body?: unknown, product?: 'city' | 'sos') =>
+      api(h, '/v1/capabilities/' + path, { token: 'admin-token', method, body, headers: product ? { 'x-workspace-app': product } : undefined });
+    const city = await request('workspaces', 'POST', { name: 'City Guide', para: 'resources' }, 'city');
+    const sos = await request('workspaces', 'POST', { name: 'SOS Guide', para: 'resources' }, 'sos');
+    assert.equal(city.status, 201);
+    assert.equal(sos.status, 201);
+    const cityId = city.body.workspace.id;
+    const sosId = sos.body.workspace.id;
+    const cityPage = await request('workspaces/' + cityId + '/pages', 'POST', { title: 'City SOP', markdown: 'City only' }, 'city');
+    const sosPage = await request('workspaces/' + sosId + '/pages', 'POST', { title: 'SOS SOP', markdown: 'SOS only' }, 'sos');
+    assert.equal(cityPage.status, 201);
+    assert.equal(sosPage.status, 201);
+    const documents = h.fake.collections.get(COLLECTIONS.pages)!;
+    const sample = documents.get(cityPage.body.page.id)!;
+    for (let n = 0; n < 1001; n++) {
+      const id = 'city-sop-' + String(n).padStart(4, '0');
+      documents.set(id, { ...sample, id, data: { ...sample.data, id, title: 'Guide ' + n } });
+    }
+    const listing = await request('para/tree?kind=wiki&limit=1&offset=1000', 'GET', undefined, 'city');
+    assert.equal(listing.status, 200, JSON.stringify(listing.body));
+    assert.equal(listing.body.total, 1002);
+    assert.equal(listing.body.items.length, 1);
+    assert.equal(listing.body.items[0].workspaceId, cityId);
+    assert.ok(!listing.body.nodes.some((node: any) => node.name === 'SOS Guide'));
+    const exact = await request('para/tree?assetKind=wiki&assetId=' + sosPage.body.page.id, 'GET', undefined, 'city');
+    assert.equal(exact.body.total, 0);
+  } finally { await h.close(); }
+});
+
+
+test('published product datasets appear only for organization readers with the native app grant', async () => {
+  const h = await startHarness();
+  try {
+    const created = await createDataset(h, { slug: 'city-para-inventory' }, { token: 'admin-token' });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.id as string;
+    const stored = h.fake.collections.get(COLLECTIONS.datasets)!.get(id)!;
+    stored.data.status = 'published';
+    const native = '/v1/capabilities/datasets/' + id + '/records?limit=1';
+    const catalog = '/v1/capabilities/para/tree?assetKind=dataset&assetId=' + encodeURIComponent(id);
+    assert.equal((await api(h, native, { token: 'read-token' })).status, 404);
+    const before = await api(h, catalog, { token: 'read-token' });
+    assert.equal(before.status, 200);
+    assert.equal(before.body.total, 0);
+
+    const grant = await api(h, '/v1/capabilities/workspaces/members/reader', {
+      token: 'admin-token', method: 'PUT', body: { productRoles: { city: ['volunteer'] } },
+    });
+    assert.ok([200, 201].includes(grant.status), JSON.stringify(grant.body));
+    assert.equal((await api(h, native, { token: 'read-token' })).status, 200);
+    for (const headers of [undefined, { 'x-workspace-app': 'city' }]) {
+      const after = await api(h, catalog, { token: 'read-token', headers });
+      assert.equal(after.status, 200, JSON.stringify(after.body));
+      assert.equal(after.body.total, 1);
+    }
+  } finally { await h.close(); }
+});
