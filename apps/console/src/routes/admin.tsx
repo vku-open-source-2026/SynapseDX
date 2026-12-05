@@ -41,7 +41,7 @@ function AdminError({ error }: { error?: unknown }) {
           </Button>
           <Link
             to="/workspace"
-            search={{ product: 'dx', page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
+            search={{ product: undefined, page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
             className="inline-flex items-center rounded-xl border border-dx-line px-4 py-2 text-sm font-semibold text-dx-fg hover:bg-dx-subtle"
           >
             {t('Mở workspace thành viên', 'Open member workspace')}
@@ -94,7 +94,7 @@ export const Route = createFileRoute('/admin')({
     if (!hasManagementAccess(context)) {
       throw redirect({
         to: '/workspace',
-        search: { product: 'dx', page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined },
+        search: { product: undefined, page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined },
         replace: true,
       });
     }

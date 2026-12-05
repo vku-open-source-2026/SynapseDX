@@ -14,7 +14,7 @@ export const MODULE_TABS = MODULE_CATALOG;
 export type ModuleTabId = (typeof MODULE_CATALOG)[number]['id'];
 
 type LaneKey = 'H' | 'P' | 'D' | 'I';
-type TargetApp = 'dx' | 'city' | 'sos' | 'org';
+type TargetApp = 'org' | 'city' | 'sos';
 
 const LANE_ORDER: LaneKey[] = ['H', 'P', 'D', 'I'];
 
@@ -131,11 +131,11 @@ export function ModulesPage() {
   const active = hashId || routeSearch.module || '';
   const [search, setSearch] = useState('');
   const [laneFilter, setLaneFilter] = useState<LaneKey | null>(null);
-  const [targetApp, setTargetApp] = useState<TargetApp>('dx');
+  const [targetApp, setTargetApp] = useState<TargetApp>('org');
 
   // Apply X-Workspace-App synchronously before child QueryClient fires its initial queries.
   useMemo(() => {
-    setWorkspaceAppHeaderOverride(targetApp === 'org' || targetApp === 'dx' ? null : targetApp);
+    setWorkspaceAppHeaderOverride(targetApp === 'org' ? null : targetApp);
   }, [targetApp]);
 
   useEffect(() => {
@@ -162,10 +162,10 @@ export function ModulesPage() {
         </div>
         <Link
           to="/workspace"
-          search={{ product: builderProduct, page: builderProduct === 'dx' ? undefined : `${builderProduct}-common-workspace` } as never}
+          search={{ product: targetApp === 'org' ? undefined : targetApp, page: targetApp === 'org' ? undefined : `${targetApp}-common-workspace` } as never}
           className="flex items-center gap-2 text-sm font-semibold text-indigo-600 dark:text-indigo-400"
         >
-          {builderProduct === 'dx' ? 'DX-Portal & Multitask App' : 'Common workspace'} <ArrowUpRight size={16} aria-hidden="true" />
+          {targetApp === 'org' ? 'Cổng DX-Portal (Tổ chức)' : 'Common workspace'} <ArrowUpRight size={16} aria-hidden="true" />
         </Link>
       </div>
 
@@ -213,10 +213,9 @@ export function ModulesPage() {
             value={targetApp}
             onChange={(event) => setTargetApp(event.target.value as TargetApp)}
           >
-            <option value="dx">DX-Portal (Không gian chuẩn hóa H-P-D-I)</option>
-            <option value="city">SynapseCity (Dữ liệu không gian chung City)</option>
-            <option value="sos">SynapseCity SOS (Dữ liệu không gian chung SOS)</option>
-            <option value="org">Toàn tổ chức (Admin cross-app)</option>
+            <option value="org">Toàn tổ chức (DX-OS Open-Core)</option>
+            <option value="city">SynapseCity (Tầng 3 · Đô thị)</option>
+            <option value="sos">SynapseCity SOS (Tầng 3 · Khẩn cấp)</option>
           </select>
         </label>
         <span className="text-xs">

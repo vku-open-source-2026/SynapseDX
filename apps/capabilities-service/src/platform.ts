@@ -23,6 +23,7 @@ export const COLLECTIONS = {
   notificationRefs: 'synapsedx_capability_notification_refs',
   notificationPreferences: 'synapsedx_capability_notification_preferences',
   audit: 'synapsedx_capability_audit',
+  paraNodes: 'synapsedx_capability_para_nodes',
   settings: 'synapsedx_capability_settings',
   approvals: 'synapsedx_capability_approvals',
   plans: 'synapsedx_capability_plans',
@@ -120,6 +121,7 @@ export interface DatasetRecord {
   description?: string;
   public: boolean;
   para?: ParaBucket;
+  paraNodeId?: string;
   paraOwner?: string;
   owner?: string;
   tenant?: string;

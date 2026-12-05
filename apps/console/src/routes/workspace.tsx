@@ -3,7 +3,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { loadSession } from '../lib/httpClient';
 import { WorkspacePage } from '../pages/WorkspacePage';
-import { CAPABILITY_MODULES, isWorkspaceProduct } from '../lib/workspaces';
+import { CAPABILITY_MODULES } from '../lib/workspaces';
 export const Route = createFileRoute('/workspace')({
   beforeLoad: ({ location }) => {
     if (!loadSession()) {
@@ -11,7 +11,7 @@ export const Route = createFileRoute('/workspace')({
     }
   },
   validateSearch: (search: Record<string, unknown>): {
-    product: 'city' | 'sos' | 'dx';
+    product: 'city' | 'sos' | undefined;
     page: string | undefined;
     section: string | undefined;
     module: string | undefined;
@@ -20,7 +20,7 @@ export const Route = createFileRoute('/workspace')({
     widget: string | undefined;
     room?: string;
   } => ({
-    product: isWorkspaceProduct(search.product) ? search.product : 'dx' as const,
+    product: search.product === 'city' || search.product === 'sos' ? search.product : undefined,
     page: typeof search.page === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(search.page) ? search.page : undefined,
     section:typeof search.section==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(search.section)?search.section:undefined,
     module: typeof search.module === 'string' && (CAPABILITY_MODULES as readonly string[]).includes(search.module) ? search.module : undefined,

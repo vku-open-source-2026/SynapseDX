@@ -90,7 +90,7 @@ function SectionTabButton({
     <Link
       to="/workspace"
       search={{
-        product: product as "city" | "sos" | "dx",
+        product: (product === "city" || product === "sos" ? product : undefined) as "city" | "sos" | undefined,
         page,
         section: sectionId,
         module: undefined,
@@ -414,7 +414,9 @@ export function OperationalPage({
         void navigate({
           to: "/workspace",
           search: {
-            product: plugin.product,
+            product: (plugin.product === "city" || plugin.product === "sos"
+              ? plugin.product
+              : undefined) as "city" | "sos" | undefined,
             page: plugin.slug,
             section: active,
             module: undefined,
@@ -442,8 +444,11 @@ export function OperationalPage({
           section?: string;
           module?: string;
         };
+        const rawProduct = p.product ?? plugin.product;
         return {
-          product: (p.product ?? plugin.product) as "city" | "sos" | "dx",
+          product: (rawProduct === "city" || rawProduct === "sos"
+            ? rawProduct
+            : undefined) as "city" | "sos" | undefined,
           page: p.page,
           section: p.section,
           module: p.module,

@@ -199,11 +199,11 @@ export function DxPortalView({
   onOpenDrive,
   onOpenSection,
 }: {
-  grantedApps: Array<'dx' | 'city' | 'sos'>;
+  grantedApps: Array<'city' | 'sos'>;
   isAdmin?: boolean;
   initialTab?: 'portal' | 'multitask';
   initialDatasetId?: string;
-  onSelectApp: (app: 'dx' | 'city' | 'sos') => void;
+  onSelectApp: (app: 'city' | 'sos') => void;
   onOpenChat: () => void;
   onOpenDrive: () => void;
   onOpenSection: (section: string) => void;
@@ -601,18 +601,18 @@ export function DxPortalView({
                   Các ứng dụng nghiệp vụ chuyên biệt (Tier 3) tiêu thụ lõi H-P-D-I của SynapseDX.
                 </p>
               </div>
-              <Link
-                to="/admin/workspaces"
-                search={{ product: 'dx', plugin: undefined, tab: undefined }}
-                className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                Đăng ký ứng dụng mới →
-              </Link>
+              {isAdmin ? (
+                <Link
+                  to="/admin/workspaces"
+                  search={{ product: 'dx', plugin: undefined, tab: undefined }}
+                  className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  Đăng ký ứng dụng mới →
+                </Link>
+              ) : null}
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {grantedApps
-                .filter((id) => id !== 'dx')
-                .map((id) => (
+              {grantedApps.map((id) => (
                   <button
                     key={id}
                     type="button"

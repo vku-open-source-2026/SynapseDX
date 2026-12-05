@@ -168,6 +168,8 @@ interface ProjectRecord {
   startDate: string;
   endDate: string;
   budget?: number;
+  status?: "active" | "completed" | "archived";
+  archivedAt?: string;
   stage: number;
   gates: Array<{
     id: string;
@@ -1673,6 +1675,90 @@ function validatePokaYokeValues(
         } as any,
       );
       res.json({ project: updated });
+    }),
+  );
+
+  app.post(
+    "/v1/capabilities/projects/:id/archive",
+    handler(async (req, res) => {
+      const { principal, client } = await writeContext(req, config);
+      const { record: project } = await getScoped<ProjectRecord>(
+        client,
+        COLLECTIONS.projects,
+        String(req.params.id),
+        principal,
+        "project_not_found",
+      );
+      const b = (req.body || {}) as Record<string, unknown>;
+      const lockFiles = b.lockFiles === true;
+      const now = nowIso();
+      const updated = await updateScoped(
+        client,
+        COLLECTIONS.projects,
+        project.id,
+        principal,
+        { status: "archived", archivedAt: now } as any,
+      );
+
+      const projNodeId = `proj:${project.id}`;
+      const [filesRes, dsRes, formsRes, reportsRes] = await Promise.all([
+        queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+        queryDocuments<any>(client, COLLECTIONS.datasets, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+        listScoped<any>(client, COLLECTIONS.forms, principal, { limit: 500 }),
+        listScoped<any>(client, COLLECTIONS.reports, principal, { limit: 500 }),
+      ]);
+
+      let archivedAssets = 0;
+      for (const doc of filesRes.items) {
+        const f = doc.data;
+        if (f.deletedAt) continue;
+        if (f.paraNodeId === projNodeId || f.projectId === project.id) {
+          const patch: Record<string, unknown> = {
+            ...f,
+            para: "archive",
+            paraNodeId: "arch:projects",
+            updatedAt: now,
+          };
+          if (lockFiles && !f.immutable) {
+            patch.immutable = true;
+            patch.legalHoldReason = `Project archived: ${project.name}`;
+            patch.lockedAt = now;
+            patch.lockedBy = principal.subject;
+          }
+          await client.base.updateDocument(COLLECTIONS.files, f.id, { data: patch });
+          archivedAssets++;
+        }
+      }
+      for (const doc of dsRes.items) {
+        const d = doc.data;
+        if (d.paraNodeId === projNodeId || d.projectId === project.id) {
+          await client.base.updateDocument(COLLECTIONS.datasets, d.id, {
+            data: { ...d, para: "archive", paraNodeId: "arch:projects", updatedAt: now },
+          });
+          archivedAssets++;
+        }
+      }
+      for (const form of formsRes.items) {
+        if ((form as any).paraNodeId === projNodeId || (form as any).projectId === project.id) {
+          await updateScoped(client, COLLECTIONS.forms, form.id, principal, { para: "archive", paraNodeId: "arch:projects" } as any);
+          archivedAssets++;
+        }
+      }
+      for (const rep of reportsRes.items) {
+        if ((rep as any).paraNodeId === projNodeId || (rep as any).projectId === project.id) {
+          await updateScoped(client, COLLECTIONS.reports, rep.id, principal, { para: "archive", paraNodeId: "arch:projects" } as any);
+          archivedAssets++;
+        }
+      }
+
+      await recordAudit(client, config, {
+        actor: principal.subject,
+        tenant: principal.tenantKey,
+        action: "project.archive",
+        correlationId: correlationIdOf(req),
+        details: { projectId: project.id, lockFiles, archivedAssets },
+      });
+      res.json({ project: updated, archivedAssets });
     }),
   );
 

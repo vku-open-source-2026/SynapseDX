@@ -81,14 +81,27 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     });
     const visible = all.filter(item => {
       if (!canAccessDataset(item.data, caller)) return false;
-      if (paraFilter && (item.data.para || 'areas') !== paraFilter) return false;
+      const effectivePara =
+        item.data.para ||
+        (item.data.status === 'revoked'
+          ? 'archive'
+          : item.data.public && item.data.status === 'published'
+            ? 'resources'
+            : 'areas');
+      if (paraFilter && effectivePara !== paraFilter) return false;
       return true;
     });
     const offset = pagination.cursor ? Number(pagination.cursor) : pagination.offset;
     if (!Number.isSafeInteger(offset) || offset < 0) throw apiError(400, 'invalid_cursor', 'invalid dataset cursor');
     const items = visible.slice(offset, offset + pagination.limit).map(item => ({
       ...item.data,
-      para: item.data.para || 'areas',
+      para:
+        item.data.para ||
+        (item.data.status === 'revoked'
+          ? 'archive'
+          : item.data.public && item.data.status === 'published'
+            ? 'resources'
+            : 'areas'),
     }));
     setPageHeaders(res, { total: visible.length, limit: pagination.limit, offset, ...(offset + pagination.limit < visible.length ? { nextCursor: String(offset + pagination.limit) } : {}) });
     res.json(items);
@@ -105,10 +118,13 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     if (!requested.name) throw apiError(400, 'field_required', 'name is required', { field: 'name' });
     if (!requested.entityType) throw apiError(400, 'field_required', 'entityType is required', { field: 'entityType' });
     if (!requested.license) throw apiError(400, 'field_required', 'license is required', { field: 'license' });
-    const requestedPara = body.para !== undefined ? normalizeParaBucket(body.para) : 'areas';
+    const requestedPara = body.para !== undefined ? normalizeParaBucket(body.para) : (publicFlag ? 'resources' : 'areas');
     if (!requestedPara) {
       throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
     }
+    const paraNodeId = body.paraNodeId
+      ? String(body.paraNodeId).trim().slice(0, 128) || undefined
+      : (requestedPara === 'resources' && publicFlag ? 'res:open-data' : undefined);
     const paraOwner = body.paraOwner !== undefined ? String(body.paraOwner).trim().slice(0, 120) : undefined;
     const license = await validateLicense(client, config, requested.license, {
       public: publicFlag,
@@ -136,6 +152,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
         ...(body.description ? { description: String(body.description) } : {}),
         public: publicFlag,
         para: requestedPara,
+        ...(paraNodeId ? { paraNodeId } : {}),
         ...(paraOwner ? { paraOwner } : {}),
         owner: principal.subject,
         tenant: principal.tenantKey,
@@ -208,6 +225,9 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
       const nextPara = normalizeParaBucket(body.para);
       if (!nextPara) throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
       patch.para = nextPara;
+    }
+    if (body.paraNodeId !== undefined) {
+      patch.paraNodeId = body.paraNodeId ? String(body.paraNodeId).trim().slice(0, 128) || undefined : undefined;
     }
     if (body.paraOwner !== undefined) {
       patch.paraOwner = String(body.paraOwner).trim().slice(0, 120);

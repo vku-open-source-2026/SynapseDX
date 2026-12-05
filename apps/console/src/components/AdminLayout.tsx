@@ -71,7 +71,7 @@ export function AdminLayout() {
       <Navigate
         to="/workspace"
         search={{
-          product: "dx",
+          product: undefined,
           page: undefined,
           section: undefined,
           module: undefined,

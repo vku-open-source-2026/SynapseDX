@@ -6,8 +6,10 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Layers,
   LogOut,
   Menu,
   RefreshCw,
@@ -53,7 +55,7 @@ import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
 
 const APPS: Record<
-  "dx" | "city" | "sos",
+  "city" | "sos",
   {
     name: string;
     label: string;
@@ -64,16 +66,6 @@ const APPS: Record<
     description: string;
   }
 > = {
-  dx: {
-    name: "DX-Portal",
-    label: "DX-OS Open-Core · H-P-D-I",
-    icon: APP_WORKSPACE_ICONS.dx,
-    color: "bg-indigo-600",
-    ink: "text-indigo-600",
-    intro: "Một cổng sự thật duy nhất (Single Source of Truth).",
-    description:
-      "Cổng điều hành DX-Portal, Wiki P.A.R.A và ứng dụng đa nhiệm biên dịch từ dữ liệu lõi.",
-  },
   city: {
     name: "SynapseCity",
     label: "Infrastructure operations",
@@ -94,6 +86,14 @@ const APPS: Record<
     description:
       "A shared operational picture for your emergency response team.",
   },
+};
+
+const DX_PORTAL_THEME = {
+  name: "DX-Portal",
+  label: "Cổng Tổ chức · H → P → D → I",
+  icon: "layers" as WorkspaceIconName,
+  color: "bg-indigo-600",
+  ink: "text-indigo-600",
 };
 export function WorkspacePage() {
   const navigate = useNavigate(),
@@ -131,15 +131,16 @@ export function WorkspacePage() {
   useEffect(() => {
     if (session && !context) void fetchContext();
   }, [session?.obtainedAt]);
-  const productApps = (access.data?.products || []).filter(
+  const apps = (access.data?.products || []).filter(
     (item): item is "city" | "sos" => item === "city" || item === "sos",
   );
-  const apps: Array<"dx" | "city" | "sos"> = ["dx", ...productApps];
-  const app: "dx" | "city" | "sos" =
-    search.product === "city" || search.product === "sos" || search.product === "dx"
+  const activeApp: "city" | "sos" | undefined =
+    search.product === "city" || search.product === "sos"
       ? search.product
-      : "dx";
-  const granted = app === "dx" || apps.includes(app);
+      : undefined;
+  const app: "dx" | "city" | "sos" = activeApp ?? "dx";
+  const isPortalMode = !activeApp;
+  const granted = isPortalMode || (!!activeApp && apps.includes(activeApp));
   const chatSummary = useQuery({
     queryKey: ["chat-rooms", scope],
     queryFn: fetchChatRooms,
@@ -156,8 +157,10 @@ export function WorkspacePage() {
         /operations-overview|command-overview/.test(page.slug),
       );
   const isCommon = page?.id === common?.id;
-  const isChatView = (search.section || search.module) === "chat";
-  const isDriveView = (search.section || search.module) === "drive";
+  const currentSection = search.section || search.module;
+  const isChatView = currentSection === "chat";
+  const isDriveView = currentSection === "drive";
+  const isMultitaskView = currentSection === "multitask";
   const [multitaskState, setMultitaskState] = useState<{ tab?: "portal" | "multitask"; datasetId?: string }>({});
   const modules = MODULE_CATALOG.filter(
     (module) =>
@@ -175,19 +178,19 @@ export function WorkspacePage() {
       ),
   );
   const directModule =
-    app === "dx" && !search.page
+    isPortalMode && !search.page
       ? MODULE_CATALOG.find(
           (m) =>
-            m.id === (search.section || search.module) &&
+            m.id === currentSection &&
             m.id !== "chat" &&
             m.id !== "drive",
         )
       : undefined;
   const selectedModule = isCommon
-    ? modules.find((module) => module.id === (search.section || search.module))
+    ? modules.find((module) => module.id === currentSection)
     : directModule;
-  const theme = app ? APPS[app] : APPS.dx;
-  const go = (product: "dx" | "city" | "sos", slug?: string, module?: string, replace = false) => {
+  const theme = activeApp ? APPS[activeApp] : DX_PORTAL_THEME;
+  const go = (product?: "city" | "sos", slug?: string, module?: string, replace = false) => {
     setMobile(false);
     setSwitcher(false);
     void navigate({
@@ -208,9 +211,9 @@ export function WorkspacePage() {
     });
   };
   useEffect(() => {
-    if (search.product !== app && app && granted)
-      go(app, search.page, search.section || search.module, true);
-  }, [search.product, app, granted]);
+    if (search.product !== activeApp && granted)
+      go(activeApp, search.page, search.section || search.module, true);
+  }, [search.product, activeApp, granted]);
 
   useEffect(() => {
     if (!session && !access.isLoading) {
@@ -319,178 +322,303 @@ export function WorkspacePage() {
             <X size={18} />
           </button>
         </div>
-        <div className="relative px-3">
-          <button
-            onClick={() => setSwitcher(!switcher)}
-            aria-expanded={switcher}
-            className="flex w-full items-center gap-3 rounded-xl border border-dx-line bg-dx-subtle/60 p-2.5 text-left"
-          >
-            <span
-              className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-xl text-white",
-                theme.color,
-              )}
+        <div className="relative px-3 space-y-2">
+          {activeApp ? (
+            <button
+              type="button"
+              onClick={() => go(undefined)}
+              className="flex w-full items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
             >
-              <WorkspaceIcon name={theme.icon} size={18} strokeWidth={2.2} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold">{theme.name}</span>
-              <span className="mt-1 block text-[10px] text-dx-muted">
-                {theme.label}
-              </span>
-            </span>
-            {apps.length > 1 ? <ChevronDown size={14} /> : null}
-          </button>
-          {switcher && apps.length > 1 ? (
-            <div className="absolute left-3 right-3 top-full z-10 mt-1 rounded-xl border border-dx-line bg-dx-surface p-2 shadow-lg">
-              {apps.map((item) => (
-                <button
-                  key={item}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-dx-subtle"
-                  onClick={() => go(item)}
-                >
-                  <WorkspaceIcon
-                    name={APPS[item].icon}
-                    size={14}
-                    className="text-dx-muted"
-                  />
-                  {APPS[item].name}
-                </button>
-              ))}
-            </div>
+              <ChevronLeft size={13} /> Về Cổng DX-Portal (Tổ chức)
+            </button>
           ) : null}
+          {activeApp ? (
+            <>
+              <button
+                onClick={() => setSwitcher(!switcher)}
+                aria-expanded={switcher}
+                className="flex w-full items-center gap-3 rounded-xl border border-dx-line bg-dx-subtle/60 p-2.5 text-left"
+              >
+                <span
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-xl text-white",
+                    theme.color,
+                  )}
+                >
+                  <WorkspaceIcon name={theme.icon} size={18} strokeWidth={2.2} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold">{theme.name}</span>
+                  <span className="mt-1 block text-[10px] text-dx-muted">
+                    {theme.label}
+                  </span>
+                </span>
+                {apps.length > 1 ? <ChevronDown size={14} /> : null}
+              </button>
+              {switcher && apps.length > 1 ? (
+                <div className="absolute left-3 right-3 top-full z-10 mt-1 rounded-xl border border-dx-line bg-dx-surface p-2 shadow-lg">
+                  {apps.map((item) => (
+                    <button
+                      key={item}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-dx-subtle"
+                      onClick={() => go(item)}
+                    >
+                      <WorkspaceIcon
+                        name={APPS[item].icon}
+                        size={14}
+                        className="text-dx-muted"
+                      />
+                      {APPS[item].name}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="flex items-center gap-3 rounded-xl border border-indigo-200/70 bg-indigo-50/50 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/30">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
+                <Layers size={18} strokeWidth={2.2} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-semibold text-dx-fg">{DX_PORTAL_THEME.name}</span>
+                <span className="mt-0.5 block text-[10px] text-dx-muted">{DX_PORTAL_THEME.label}</span>
+              </span>
+            </div>
+          )}
         </div>
         <nav
           aria-label="App navigation"
           className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-2.5"
         >
-          <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-            Operations
-          </p>
-          <WorkspaceSidebarItem
-            active={!search.page}
-            href={`/workspace?product=${encodeURIComponent(app)}`}
-            icon={defaultWorkspaceIcon("view:overview", app)}
-            itemKey="view:overview"
-            label="Overview"
-            onEditIcon={(target) => setIconEditor(target)}
-            onSelect={() => go(app)}
-            product={app}
-            userKey={iconUserKey}
-          />
-          {(() => {
-            const operationalPages = pages.filter(
-              (item) =>
-                item.id !== common?.id &&
-                !/operations-overview|command-overview/.test(item.slug),
-            );
-            const primarySlugs =
-              app === "sos"
-                ? new Set([
-                    "sos-hazard-watch",
-                    "sos-event-command",
-                    "sos-phase-boards",
-                    "sos-eop-console",
-                    "sos-dispatch-board",
-                    "sos-rescue-operations",
-                    "sos-sitrep-desk",
-                    "sos-after-action",
-                  ])
-                : new Set([
-                    "city-incident-desk",
-                    "city-maintenance-workshop",
-                    "city-alert-center",
-                    "city-technician-work",
-                    "city-manager-review",
-                  ]);
-            const primaryPages = operationalPages.filter((p) => primarySlugs.has(p.slug));
-            const secondaryPages = operationalPages.filter((p) => !primarySlugs.has(p.slug));
-            const renderPageItem = (item: (typeof pages)[number]) => (
-              <WorkspaceSidebarItem
-                key={item.id}
-                active={page?.id === item.id}
-                href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(item.slug)}`}
-                icon={defaultWorkspaceIcon(`page:${item.slug}`, app)}
-                itemKey={`page:${item.slug}`}
-                label={formatWorkspaceNavLabel(item.name)}
-                onEditIcon={(target) => setIconEditor(target)}
-                onSelect={() => go(app, item.slug)}
-                product={app}
-                userKey={iconUserKey}
-              />
-            );
-            return (
-              <>
-                {primaryPages.map(renderPageItem)}
-                {secondaryPages.length > 0 ? (
-                  <>
-                    <div className="mx-2.5 my-1.5 border-t border-dx-line" />
-                    <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                      {app === "sos" ? "Hậu cần & Tương trợ" : "Tài sản & Dữ liệu"}
-                    </p>
-                    {secondaryPages.map(renderPageItem)}
-                  </>
-                ) : null}
-              </>
-            );
-          })()}
-          <div className="mx-2.5 my-1.5 border-t border-dx-line" />
-          <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-            Không gian chung (H-P-D-I)
-          </p>
-          <WorkspaceSidebarItem
-            active={isChatView}
-            badge={chatUnread > 0 ? String(chatUnread) : undefined}
-            href={`/workspace?product=${encodeURIComponent(app)}&section=chat`}
-            icon={defaultWorkspaceIcon("section:chat", app)}
-            itemKey="section:chat"
-            label="Chat & Hộp thư"
-            onEditIcon={(target) => setIconEditor(target)}
-            onSelect={() => go(app, undefined, "chat")}
-            product={app}
-            userKey={iconUserKey}
-          />
-          <WorkspaceSidebarItem
-            active={isDriveView}
-            href={`/workspace?product=${encodeURIComponent(app)}&section=drive`}
-            icon={defaultWorkspaceIcon("section:drive", app)}
-            itemKey="section:drive"
-            label="P.A.R.A Data Hub"
-            onEditIcon={(target) => setIconEditor(target)}
-            onSelect={() => go(app, undefined, "drive")}
-            product={app}
-            userKey={iconUserKey}
-          />
-          {common ? (
+          {isPortalMode ? (
             <>
+              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                Cổng Tổ chức (H-P-D-I)
+              </p>
               <WorkspaceSidebarItem
-                active={isCommon && !selectedModule && !isChatView && !isDriveView}
-                href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(common.slug)}`}
-                icon={defaultWorkspaceIcon(`page:${common.slug}`, app)}
-                itemKey={`page:${common.slug}`}
-                label="Common workspace"
+                active={!currentSection && !search.page}
+                href="/workspace"
+                icon="layout-dashboard"
+                itemKey="view:overview"
+                label="Trang chủ DX-Portal"
                 onEditIcon={(target) => setIconEditor(target)}
-                onSelect={() => go(app, common.slug)}
-                product={app}
+                onSelect={() => {
+                  setMultitaskState({ tab: "portal" });
+                  go(undefined);
+                }}
+                product="dx"
                 userKey={iconUserKey}
               />
-              {modules.map((module) => (
-                <WorkspaceSidebarItem
-                  key={module.id}
-                  active={selectedModule?.id === module.id}
-                  href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(common.slug)}&section=${encodeURIComponent(module.id)}`}
-                  icon={defaultWorkspaceIcon(`section:${module.id}`, app)}
-                  indent
-                  itemKey={`section:${module.id}`}
-                  label={module.label}
-                  onEditIcon={(target) => setIconEditor(target)}
-                  onSelect={() => go(app, common.slug, module.id)}
-                  product={app}
-                  userKey={iconUserKey}
-                />
-              ))}
+              <WorkspaceSidebarItem
+                active={isDriveView}
+                href="/workspace?section=drive"
+                icon={defaultWorkspaceIcon("section:drive", "dx")}
+                itemKey="section:drive"
+                label="P.A.R.A Data Tree"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(undefined, undefined, "drive")}
+                product="dx"
+                userKey={iconUserKey}
+              />
+              <WorkspaceSidebarItem
+                active={isMultitaskView}
+                href="/workspace?section=multitask"
+                icon={defaultWorkspaceIcon("section:tasks", "dx")}
+                itemKey="section:tasks"
+                label="Multitask App"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(undefined, undefined, "multitask")}
+                product="dx"
+                userKey={iconUserKey}
+              />
+              <WorkspaceSidebarItem
+                active={isChatView}
+                badge={chatUnread > 0 ? String(chatUnread) : undefined}
+                href="/workspace?section=chat"
+                icon={defaultWorkspaceIcon("section:chat", "dx")}
+                itemKey="section:chat"
+                label="Chat & Hộp thư"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(undefined, undefined, "chat")}
+                product="dx"
+                userKey={iconUserKey}
+              />
+              <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                Năng lực Lõi H-P-D-I
+              </p>
+              {["tasks", "forms", "projects", "workspace", "reports", "assistant"].map((modId) => {
+                const mod = MODULE_CATALOG.find((m) => m.id === modId);
+                if (!mod) return null;
+                return (
+                  <WorkspaceSidebarItem
+                    key={mod.id}
+                    active={selectedModule?.id === mod.id}
+                    href={`/workspace?section=${encodeURIComponent(mod.id)}`}
+                    icon={defaultWorkspaceIcon(`section:${mod.id}`, "dx")}
+                    itemKey={`section:${mod.id}`}
+                    label={mod.label}
+                    onEditIcon={(target) => setIconEditor(target)}
+                    onSelect={() => go(undefined, undefined, mod.id)}
+                    product="dx"
+                    userKey={iconUserKey}
+                  />
+                );
+              })}
+              {apps.length > 0 ? (
+                <>
+                  <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+                  <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                    Ứng dụng Tầng 3
+                  </p>
+                  {apps.map((tier3) => (
+                    <WorkspaceSidebarItem
+                      key={tier3}
+                      active={false}
+                      href={`/workspace?product=${encodeURIComponent(tier3)}`}
+                      icon={APPS[tier3].icon}
+                      itemKey={`app:${tier3}`}
+                      label={APPS[tier3].name}
+                      onEditIcon={(target) => setIconEditor(target)}
+                      onSelect={() => go(tier3)}
+                      product={tier3}
+                      userKey={iconUserKey}
+                    />
+                  ))}
+                </>
+              ) : null}
             </>
-          ) : null}
+          ) : (
+            <>
+              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                Operations
+              </p>
+              <WorkspaceSidebarItem
+                active={!search.page && !currentSection}
+                href={`/workspace?product=${encodeURIComponent(activeApp!)}`}
+                icon={defaultWorkspaceIcon("view:overview", activeApp!)}
+                itemKey="view:overview"
+                label="Overview"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(activeApp)}
+                product={activeApp!}
+                userKey={iconUserKey}
+              />
+              {(() => {
+                const operationalPages = pages.filter(
+                  (item) =>
+                    item.id !== common?.id &&
+                    !/operations-overview|command-overview/.test(item.slug),
+                );
+                const primarySlugs =
+                  activeApp === "sos"
+                    ? new Set([
+                        "sos-hazard-watch",
+                        "sos-event-command",
+                        "sos-phase-boards",
+                        "sos-eop-console",
+                        "sos-dispatch-board",
+                        "sos-rescue-operations",
+                        "sos-sitrep-desk",
+                        "sos-after-action",
+                      ])
+                    : new Set([
+                        "city-incident-desk",
+                        "city-maintenance-workshop",
+                        "city-alert-center",
+                        "city-technician-work",
+                        "city-manager-review",
+                      ]);
+                const primaryPages = operationalPages.filter((p) => primarySlugs.has(p.slug));
+                const secondaryPages = operationalPages.filter((p) => !primarySlugs.has(p.slug));
+                const renderPageItem = (item: (typeof pages)[number]) => (
+                  <WorkspaceSidebarItem
+                    key={item.id}
+                    active={page?.id === item.id}
+                    href={`/workspace?product=${encodeURIComponent(activeApp!)}&page=${encodeURIComponent(item.slug)}`}
+                    icon={defaultWorkspaceIcon(`page:${item.slug}`, activeApp!)}
+                    itemKey={`page:${item.slug}`}
+                    label={formatWorkspaceNavLabel(item.name)}
+                    onEditIcon={(target) => setIconEditor(target)}
+                    onSelect={() => go(activeApp, item.slug)}
+                    product={activeApp!}
+                    userKey={iconUserKey}
+                  />
+                );
+                return (
+                  <>
+                    {primaryPages.map(renderPageItem)}
+                    {secondaryPages.length > 0 ? (
+                      <>
+                        <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+                        <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                          {activeApp === "sos" ? "Hậu cần & Tương trợ" : "Tài sản & Dữ liệu"}
+                        </p>
+                        {secondaryPages.map(renderPageItem)}
+                      </>
+                    ) : null}
+                  </>
+                );
+              })()}
+              <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                Không gian chung (H-P-D-I)
+              </p>
+              <WorkspaceSidebarItem
+                active={isChatView}
+                badge={chatUnread > 0 ? String(chatUnread) : undefined}
+                href={`/workspace?product=${encodeURIComponent(activeApp!)}&section=chat`}
+                icon={defaultWorkspaceIcon("section:chat", activeApp!)}
+                itemKey="section:chat"
+                label="Chat & Hộp thư"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(activeApp, undefined, "chat")}
+                product={activeApp!}
+                userKey={iconUserKey}
+              />
+              <WorkspaceSidebarItem
+                active={isDriveView}
+                href={`/workspace?product=${encodeURIComponent(activeApp!)}&section=drive`}
+                icon={defaultWorkspaceIcon("section:drive", activeApp!)}
+                itemKey="section:drive"
+                label="P.A.R.A Data Tree"
+                onEditIcon={(target) => setIconEditor(target)}
+                onSelect={() => go(activeApp, undefined, "drive")}
+                product={activeApp!}
+                userKey={iconUserKey}
+              />
+              {common ? (
+                <>
+                  <WorkspaceSidebarItem
+                    active={isCommon && !selectedModule && !isChatView && !isDriveView}
+                    href={`/workspace?product=${encodeURIComponent(activeApp!)}&page=${encodeURIComponent(common.slug)}`}
+                    icon={defaultWorkspaceIcon(`page:${common.slug}`, activeApp!)}
+                    itemKey={`page:${common.slug}`}
+                    label="Common workspace"
+                    onEditIcon={(target) => setIconEditor(target)}
+                    onSelect={() => go(activeApp, common.slug)}
+                    product={activeApp!}
+                    userKey={iconUserKey}
+                  />
+                  {modules.map((module) => (
+                    <WorkspaceSidebarItem
+                      key={module.id}
+                      active={selectedModule?.id === module.id}
+                      href={`/workspace?product=${encodeURIComponent(activeApp!)}&page=${encodeURIComponent(common.slug)}&section=${encodeURIComponent(module.id)}`}
+                      icon={defaultWorkspaceIcon(`section:${module.id}`, activeApp!)}
+                      indent
+                      itemKey={`section:${module.id}`}
+                      label={module.label}
+                      onEditIcon={(target) => setIconEditor(target)}
+                      onSelect={() => go(activeApp, common.slug, module.id)}
+                      product={activeApp!}
+                      userKey={iconUserKey}
+                    />
+                  ))}
+                </>
+              ) : null}
+            </>
+          )}
         </nav>
         <div className="border-t border-dx-line p-2.5">
           {access.data?.isOrganizationAdmin ? (
@@ -565,7 +693,13 @@ export function WorkspacePage() {
           <span className="text-xs text-dx-muted">{theme.name}</span>
           <ChevronRight size={12} className="text-dx-muted" />
           <span className="truncate text-xs font-medium">
-            {isChatView ? "Chat & Hộp thư" : isDriveView ? "P.A.R.A Data Hub" : selectedModule?.label || page?.name || "Overview"}
+            {isChatView
+              ? "Chat & Hộp thư"
+              : isDriveView
+                ? "P.A.R.A Data Tree"
+                : isMultitaskView
+                  ? "Multitask App"
+                  : selectedModule?.label || page?.name || (isPortalMode ? "Trang chủ Tổ chức" : "Overview")}
           </span>
           <div className="ml-auto flex items-center gap-3">
             <span className="hidden items-center gap-1.5 text-[10px] text-dx-muted sm:flex">
@@ -625,23 +759,20 @@ export function WorkspacePage() {
               mode="member"
               onOpenDataset={(datasetId) => {
                 setMultitaskState({ tab: "multitask", datasetId });
-                go("dx");
+                go(undefined, undefined, "multitask");
               }}
             />
-          ) : app === "dx" &&
-            !search.page &&
-            !selectedModule &&
-            !(search.module || search.section) ? (
+          ) : (isPortalMode && !selectedModule && !search.page) || isMultitaskView ? (
             <DxPortalView
-              key={`${multitaskState.tab || "portal"}:${multitaskState.datasetId || ""}`}
+              key={`${isMultitaskView ? "multitask" : multitaskState.tab || "portal"}:${multitaskState.datasetId || ""}`}
               grantedApps={apps}
               isAdmin={Boolean(access.data?.isOrganizationAdmin)}
-              initialTab={multitaskState.tab}
+              initialTab={isMultitaskView ? "multitask" : multitaskState.tab}
               initialDatasetId={multitaskState.datasetId}
               onSelectApp={(nextApp) => go(nextApp)}
-              onOpenChat={() => go(app, undefined, "chat")}
-              onOpenDrive={() => go(app, undefined, "drive")}
-              onOpenSection={(sectionId) => go("dx", undefined, sectionId)}
+              onOpenChat={() => go(activeApp, undefined, "chat")}
+              onOpenDrive={() => go(activeApp, undefined, "drive")}
+              onOpenSection={(sectionId) => go(undefined, undefined, sectionId)}
             />
           ) : search.page && !page ? (
             <EmptyState
@@ -696,7 +827,7 @@ export function WorkspacePage() {
                   modules={modules.map((module) => module.id)}
                   section={search.section || search.module}
                   onSelectSection={(nextSection) =>
-                    go(app, page.slug, nextSection)
+                    go(activeApp, page.slug, nextSection)
                   }
                 />
                 <AiAssistantDock
@@ -718,10 +849,10 @@ export function WorkspacePage() {
                   {theme.label}
                 </span>
                 <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-                  {theme.intro}
+                  {activeApp ? APPS[activeApp].intro : theme.name}
                 </h1>
                 <p className="mt-3 max-w-xl text-sm leading-6 text-slate-300">
-                  {theme.description}
+                  {activeApp ? APPS[activeApp].description : theme.label}
                 </p>
                 <div className="mt-6 flex items-center gap-2 text-xs text-slate-300">
                   <span className="h-2 w-2 rounded-full bg-teal-400" />
@@ -732,7 +863,7 @@ export function WorkspacePage() {
                 {pages.map((item) => (
                   <a
                     key={item.id}
-                    href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(item.slug)}`}
+                    href={`/workspace?product=${encodeURIComponent(activeApp || "dx")}&page=${encodeURIComponent(item.slug)}`}
                     onClick={(e) => {
                       if (
                         e.ctrlKey ||
@@ -744,7 +875,7 @@ export function WorkspacePage() {
                         return;
                       }
                       e.preventDefault();
-                      go(app, item.slug);
+                      go(activeApp, item.slug);
                     }}
                     title={`Open ${item.name} — copy link or open in new tab`}
                     className="group rounded-xl border border-dx-line bg-dx-surface p-5 text-left shadow-sm transition hover:border-teal-400"

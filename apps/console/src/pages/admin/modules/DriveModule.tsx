@@ -12,6 +12,7 @@ import {
   Archive,
   BookMarked,
   Brain,
+  ChevronRight,
   Database,
   Download,
   ExternalLink,
@@ -20,10 +21,13 @@ import {
   FileText,
   FolderGit2,
   FolderKanban,
+  FolderPlus,
+  FolderTree,
   Layers,
   Lock,
   ScanText,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -49,13 +53,37 @@ import { useToastStore } from '../../../stores/toastStore';
 import { useAuthStore } from '../../../stores/authStore';
 
 export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
-export type ParaAssetKind = 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'snapshot';
+export type ParaAssetKind =
+  | 'project'
+  | 'file'
+  | 'dataset'
+  | 'wiki'
+  | 'form'
+  | 'report'
+  | 'dashboard'
+  | 'warehouse'
+  | 'rag'
+  | 'snapshot';
+
+export interface ParaTreeNode {
+  id: string;
+  parentId?: string;
+  para: ParaBucket;
+  name: string;
+  description?: string;
+  source: 'system' | 'project' | 'org_unit' | 'app' | 'custom';
+  count: number;
+  projectId?: string;
+  aclRoles?: string[];
+}
 
 interface ParaHubItem {
   kind: ParaAssetKind;
   id: string;
   title: string;
   para: ParaBucket;
+  paraNodeId: string;
+  inferred?: boolean;
   owner?: string;
   immutable: boolean;
   subtitle?: string;
@@ -66,18 +94,24 @@ interface ParaHubItem {
 
 interface ParaHubResponse {
   para: ParaBucket | 'all';
+  nodeId?: string;
   counts: { all: number; projects: number; areas: number; resources: number; archive: number };
   byKind: Record<ParaAssetKind, number>;
+  unclassifiedLegacyCount: number;
+  nodes: ParaTreeNode[];
   items: ParaHubItem[];
 }
 
 const KIND_META: Record<ParaAssetKind, { label: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' }> = {
+  project: { label: 'Dự án [P]', tone: 'warn' },
   dataset: { label: 'Dataset [D]', tone: 'ok' },
   file: { label: 'Tệp tin', tone: 'neutral' },
   wiki: { label: 'Wiki SOP', tone: 'neutral' },
   form: { label: 'Biểu mẫu [P]', tone: 'warn' },
   report: { label: 'Báo cáo [D]', tone: 'ok' },
   dashboard: { label: 'Dashboard DSS', tone: 'ok' },
+  warehouse: { label: 'Data Warehouse', tone: 'ok' },
+  rag: { label: 'Tri thức RAG [I]', tone: 'neutral' },
   snapshot: { label: 'Snapshot WORM', tone: 'bad' },
 };
 
@@ -140,13 +174,19 @@ export function DriveModule({
   const [viewMode, setViewMode] = useState<'hub' | 'files'>('hub');
   const [kindFilter, setKindFilter] = useState<ParaAssetKind | 'all'>('all');
   const [bucket, setBucket] = useState<ParaBucket | 'all'>('all');
+  const [selectedNodeId, setSelectedNodeId] = useState<string>('');
+  const [smartView, setSmartView] = useState<'all' | 'worm' | 'unclassified'>('all');
   const [folderFilter, setFolderFilter] = useState('');
   const [search, setSearch] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadPara, setUploadPara] = useState<ParaBucket>('projects');
+  const [uploadNodeId, setUploadNodeId] = useState('');
   const [uploadFolder, setUploadFolder] = useState('2026/van-ban');
   const [uploadTags, setUploadTags] = useState('dx-os, internal');
   const [uploadLock, setUploadLock] = useState(false);
+  const [newNodeBucket, setNewNodeBucket] = useState<ParaBucket | null>(null);
+  const [newNodeName, setNewNodeName] = useState('');
+  const [newNodeDesc, setNewNodeDesc] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [vdrFile, setVdrFile] = useState<DriveFile | null>(null);
@@ -175,6 +215,26 @@ export function DriveModule({
 
   const allFiles = filesQuery.data?.items || [];
   const hubItems = hubQuery.data?.items || [];
+  const treeNodes = hubQuery.data?.nodes || [];
+  const unclassifiedCount = hubQuery.data?.unclassifiedLegacyCount ?? 0;
+
+  const nodesByBucket = useMemo(() => {
+    const map: Record<ParaBucket, ParaTreeNode[]> = {
+      projects: [],
+      areas: [],
+      resources: [],
+      archive: [],
+    };
+    for (const node of treeNodes) {
+      map[node.para].push(node);
+    }
+    return map;
+  }, [treeNodes]);
+
+  const selectedNode = useMemo(
+    () => treeNodes.find((n) => n.id === selectedNodeId) || null,
+    [treeNodes, selectedNodeId],
+  );
 
   const fileCounts = useMemo(() => {
     const c: Record<string, number> = { all: allFiles.length, projects: 0, areas: 0, resources: 0, archive: 0 };
@@ -191,14 +251,17 @@ export function DriveModule({
   const filteredHubItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return hubItems.filter((item) => {
+      if (smartView === 'worm' && !item.immutable) return false;
+      if (smartView === 'unclassified' && !item.inferred) return false;
       if (bucket !== 'all' && item.para !== bucket) return false;
+      if (selectedNodeId && item.paraNodeId !== selectedNodeId) return false;
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (!q) return true;
-      return `${item.title} ${item.subtitle || ''} ${item.kind} ${item.id} ${item.folderPath || ''}`
+      return `${item.title} ${item.subtitle || ''} ${item.kind} ${item.id} ${item.folderPath || ''} ${item.paraNodeId}`
         .toLowerCase()
         .includes(q);
     });
-  }, [hubItems, bucket, kindFilter, search]);
+  }, [hubItems, smartView, bucket, selectedNodeId, kindFilter, search]);
 
   const folders = useMemo(() => {
     const set = new Set<string>();
@@ -227,19 +290,103 @@ export function DriveModule({
       client.invalidateQueries({ queryKey: ['drive-files'] }),
       client.invalidateQueries({ queryKey: ['drive-quota'] }),
       client.invalidateQueries({ queryKey: ['datasets'] }),
+      client.invalidateQueries({ queryKey: ['projects'] }),
     ]);
   };
 
-  const reclassifyItem = async (item: ParaHubItem, nextPara: ParaBucket) => {
+  const openContextualUpload = () => {
+    const targetPara: ParaBucket = selectedNode
+      ? selectedNode.para
+      : bucket !== 'all'
+        ? bucket
+        : 'projects';
+    setUploadPara(targetPara);
+    setUploadNodeId(selectedNode ? selectedNode.id : '');
+    setUploadOpen(true);
+  };
+
+  const reclassifyItem = async (item: ParaHubItem, nextPara: ParaBucket, nextNodeId?: string) => {
     try {
       await api.patch(
         `/v1/capabilities/para/items/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`,
-        { para: nextPara },
+        {
+          para: nextPara,
+          ...(nextNodeId ? { paraNodeId: nextNodeId } : {}),
+        },
       );
       await refresh();
       pushToast(`Đã chuyển "${item.title}" sang [${nextPara.toUpperCase()}]`, 'ok');
     } catch (err) {
       pushToast(formatApiError(err, 'Không thể đổi phân mục P.A.R.A'), 'bad');
+    }
+  };
+
+  const createCustomNode = async () => {
+    if (!newNodeBucket || !newNodeName.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.post<{ node: ParaTreeNode }>('/v1/capabilities/para/nodes', {
+        para: newNodeBucket,
+        name: newNodeName.trim(),
+        description: newNodeDesc.trim() || undefined,
+      });
+      await refresh();
+      setBucket(newNodeBucket);
+      setSelectedNodeId(res.node.id);
+      setSmartView('all');
+      setNewNodeBucket(null);
+      setNewNodeName('');
+      setNewNodeDesc('');
+      pushToast(`Đã tạo nhánh P.A.R.A "${res.node.name}"`, 'ok');
+    } catch (err) {
+      pushToast(formatApiError(err, 'Không thể tạo nhánh thư mục P.A.R.A'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteCustomNode = async (node: ParaTreeNode) => {
+    try {
+      await api.del(`/v1/capabilities/para/nodes/${encodeURIComponent(node.id)}`);
+      if (selectedNodeId === node.id) {
+        setSelectedNodeId('');
+      }
+      await refresh();
+      pushToast(`Đã xóa nhánh "${node.name}"`, 'ok');
+    } catch (err) {
+      pushToast(formatApiError(err, 'Không thể xóa nhánh P.A.R.A'), 'bad');
+    }
+  };
+
+  const runLegacyBackfill = async () => {
+    setBusy(true);
+    try {
+      const res = await api.post<{ updated: { total: number } }>('/v1/capabilities/para/backfill', {});
+      await refresh();
+      if (smartView === 'unclassified') {
+        setSmartView('all');
+      }
+      pushToast(`Đã chuẩn hóa ${res.updated.total} tài sản dữ liệu cũ vào cây P.A.R.A`, 'ok');
+    } catch (err) {
+      pushToast(formatApiError(err, 'Không thể chạy chuẩn hóa dữ liệu cũ'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const archiveProjectNode = async (projectId: string, projectName: string) => {
+    setBusy(true);
+    try {
+      await api.post(`/v1/capabilities/projects/${encodeURIComponent(projectId)}/archive`, { lockFiles: true });
+      await refresh();
+      setBucket('archive');
+      setSelectedNodeId('arch:projects');
+      setSmartView('all');
+      pushToast(`Đã đóng & Archive WORM toàn bộ dữ liệu dự án "${projectName}"`, 'ok');
+    } catch (err) {
+      pushToast(formatApiError(err, 'Không thể Archive dự án'), 'bad');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -255,6 +402,7 @@ export function DriveModule({
         contentType: file.type || 'application/octet-stream',
         size: file.size,
         para: uploadLock ? 'archive' : uploadPara,
+        paraNodeId: uploadLock ? 'arch:worm' : uploadNodeId || undefined,
         folderPath: uploadFolder.trim() || undefined,
         tags,
         immutable: uploadLock,
@@ -424,7 +572,7 @@ export function DriveModule({
               {quotaQuery.data.files} tệp · {formatBytes(quotaQuery.data.usedBytes)} / {formatBytes(quotaQuery.data.quotaBytes)}
             </span>
           ) : null}
-          <Button variant="primary" onClick={() => setUploadOpen(true)}>
+          <Button variant="primary" onClick={() => openContextualUpload()}>
             <Upload size={14} /> {t('Tải tài liệu lên P.A.R.A', 'Upload to P.A.R.A')}
           </Button>
         </div>
@@ -434,13 +582,15 @@ export function DriveModule({
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {PARA_META.map((item) => {
           const Icon = item.icon;
-          const active = bucket === item.id;
+          const active = bucket === item.id && !selectedNodeId && smartView === 'all';
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => {
                 setBucket(item.id);
+                setSelectedNodeId('');
+                setSmartView('all');
                 setFolderFilter('');
               }}
               className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
@@ -467,200 +617,479 @@ export function DriveModule({
         })}
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={viewMode === 'hub' ? 'Tìm kiếm tệp, dataset, wiki, biểu mẫu, báo cáo…' : 'Tìm theo tên tệp, thư mục hoặc thẻ…'}
-          className={`${inputClassName} min-w-[220px] flex-1`}
-        />
-        {viewMode === 'hub' ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'all', label: 'Tất cả loại' },
-                { id: 'dataset', label: 'Datasets' },
-                { id: 'file', label: 'Tệp tin' },
-                { id: 'wiki', label: 'Wiki SOP' },
-                { id: 'form', label: 'Biểu mẫu' },
-                { id: 'report', label: 'Báo cáo' },
-                { id: 'snapshot', label: 'Snapshots' },
-              ] as const
-            ).map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setKindFilter(chip.id)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                  kindFilter === chip.id
-                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
-                    : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg'
-                }`}
-              >
-                {chip.label}
-              </button>
-            ))}
+      {viewMode === 'hub' && mode === 'admin' && unclassifiedCount > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+          <div className="flex items-center gap-2">
+            <Sparkles size={15} className="shrink-0 text-amber-600" />
+            <span>
+              Phát hiện <strong>{unclassifiedCount}</strong> tài sản dữ liệu cũ đang dùng phân loại suy luận động (inferred). Nhấn chuẩn hóa để gán cố định <code className="font-mono">para</code> &amp; <code className="font-mono">paraNodeId</code> vào cơ sở dữ liệu.
+            </span>
           </div>
-        ) : (
-          <select
-            aria-label="Lọc theo thư mục"
-            value={folderFilter}
-            onChange={(e) => setFolderFilter(e.target.value)}
-            className={`${selectClassName} w-56`}
-          >
-            <option value="">Tất cả thư mục</option>
-            {folders.map((folder) => (
-              <option key={folder} value={folder}>
-                /{folder}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setBucket('all');
+                setSelectedNodeId('');
+                setSmartView('unclassified');
+              }}
+              className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-100"
+            >
+              Xem danh sách ({unclassifiedCount})
+            </button>
+            <Button variant="primary" disabled={busy} onClick={() => void runLegacyBackfill()}>
+              <Sparkles size={13} /> Chuẩn hóa {unclassifiedCount} dữ liệu cũ
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {viewMode === 'hub' ? (
-        <Card className="overflow-hidden">
-          {hubQuery.isLoading ? (
-            <div className="space-y-3 p-5">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+        <div className="grid gap-4 lg:grid-cols-[270px_1fr]">
+          {/* Left Dynamic P.A.R.A Tree Sidebar */}
+          <Card className="h-fit space-y-3 p-3">
+            <div className="flex items-center justify-between px-1">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-dx-muted">
+                <FolderTree size={13} /> Cây dữ liệu P.A.R.A
+              </span>
+              <span className="font-mono text-[10px] text-dx-muted">{treeNodes.length} nhánh</span>
             </div>
-          ) : filteredHubItems.length === 0 ? (
-            <div className="p-6">
-              <EmptyState
-                title="Chưa có tài sản dữ liệu nào trong phân mục P.A.R.A này"
-                message="Mọi Dataset, Tệp tin, Wiki SOP, Biểu mẫu, Báo cáo và Snapshot đều sẽ hội tụ tại đây theo chuẩn P.A.R.A."
-                action={
-                  <Button variant="primary" onClick={() => setUploadOpen(true)}>
-                    <Upload size={14} /> Tải tệp lên P.A.R.A
-                  </Button>
-                }
-              />
+
+            {/* Smart Views */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSmartView('all');
+                  setBucket('all');
+                  setSelectedNodeId('');
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  smartView === 'all' && bucket === 'all' && !selectedNodeId
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-dx-fg hover:bg-dx-subtle'
+                }`}
+              >
+                <span>Tất cả tài sản</span>
+                <span className="font-mono text-[11px] opacity-80">{hubItems.length}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSmartView('worm');
+                  setBucket('all');
+                  setSelectedNodeId('');
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  smartView === 'worm'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-dx-fg hover:bg-dx-subtle'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock size={12} /> WORM Bất biến
+                </span>
+                <span className="font-mono text-[11px] opacity-80">
+                  {hubItems.filter((i) => i.immutable).length}
+                </span>
+              </button>
+              {unclassifiedCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSmartView('unclassified');
+                    setBucket('all');
+                    setSelectedNodeId('');
+                  }}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    smartView === 'unclassified'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Sparkles size={12} /> Chưa chuẩn hóa
+                  </span>
+                  <span className="font-mono text-[11px] opacity-80">{unclassifiedCount}</span>
+                </button>
+              ) : null}
             </div>
-          ) : (
-            <TableShell>
-              <Thead>
-                <Th>Tài sản dữ liệu</Th>
-                <Th>Loại</Th>
-                <Th>Phân mục P.A.R.A</Th>
-                <Th>Bảo toàn</Th>
-                <Th>Thao tác</Th>
-              </Thead>
-              <tbody>
-                {filteredHubItems.map((item) => {
-                  const meta = KIND_META[item.kind] ?? { label: item.kind, tone: 'neutral' as const };
-                  const linkedFile = item.kind === 'file' ? allFiles.find((f) => f.id === item.id) : undefined;
-                  const canReclassify = !item.immutable && RECLASSIFIABLE_KINDS.has(item.kind);
-                  return (
-                    <Tr key={`${item.kind}:${item.id}`}>
-                      <Td>
-                        <div className="flex items-center gap-2">
-                          {item.kind === 'dataset' ? (
-                            <Database size={14} className="shrink-0 text-indigo-500" />
-                          ) : item.kind === 'form' ? (
-                            <FileCheck2 size={14} className="shrink-0 text-amber-500" />
-                          ) : (
-                            <FileText size={14} className="shrink-0 text-dx-muted" />
-                          )}
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold text-dx-fg">{item.title}</p>
-                            <p className="truncate text-[11px] text-dx-muted">
-                              {item.subtitle || item.id}
-                              {item.folderPath ? ` · /${item.folderPath}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                      </Td>
-                      <Td>
-                        <Pill tone={meta.tone}>{meta.label}</Pill>
-                      </Td>
-                      <Td>
-                        {canReclassify ? (
-                          <select
-                            aria-label={`Đổi phân mục P.A.R.A cho ${item.title}`}
-                            value={item.para}
-                            onChange={(e) => void reclassifyItem(item, e.target.value as ParaBucket)}
-                            className="rounded-lg border border-dx-line bg-dx-surface px-2 py-1 text-xs font-semibold text-dx-fg"
-                          >
-                            <option value="projects">[P] Projects</option>
-                            <option value="areas">[A] Areas</option>
-                            <option value="resources">[R] Resources</option>
-                            <option value="archive">[A] Archive</option>
-                          </select>
-                        ) : (
-                          <Pill tone="neutral">{item.para.toUpperCase()}</Pill>
-                        )}
-                      </Td>
-                      <Td>
-                        {item.immutable ? (
-                          <Pill tone="ok">
-                            <Lock size={11} className="mr-1 inline" /> WORM Bất biến
-                          </Pill>
-                        ) : (
-                          <Pill tone="neutral">Có thể cập nhật</Pill>
-                        )}
-                      </Td>
-                      <Td>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {item.kind === 'file' && linkedFile ? (
+
+            {/* 4 P.A.R.A Roots + Dynamic Sub-Nodes */}
+            <div className="space-y-3 border-t border-dx-line pt-3">
+              {PARA_META.filter((r) => r.id !== 'all').map((root) => {
+                const rootId = root.id as ParaBucket;
+                const branchNodes = nodesByBucket[rootId] || [];
+                const rootSelected = bucket === rootId && !selectedNodeId && smartView === 'all';
+                return (
+                  <div key={root.id} className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBucket(rootId);
+                          setSelectedNodeId('');
+                          setSmartView('all');
+                        }}
+                        className={`flex flex-1 items-center justify-between rounded-lg px-2 py-1 text-left text-xs font-semibold transition ${
+                          rootSelected
+                            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-200'
+                            : 'text-dx-fg hover:bg-dx-subtle'
+                        }`}
+                      >
+                        <span className="truncate">{root.label}</span>
+                        <span className="ml-1 font-mono text-[10px] text-dx-muted">
+                          {counts[rootId] ?? 0}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        title={`Tạo nhánh con trong ${root.label}`}
+                        onClick={() => {
+                          setNewNodeBucket(rootId);
+                          setNewNodeName('');
+                          setNewNodeDesc('');
+                        }}
+                        className="rounded-md p-1 text-dx-muted hover:bg-dx-subtle hover:text-indigo-600"
+                      >
+                        <FolderPlus size={13} />
+                      </button>
+                    </div>
+                    <div className="space-y-0.5 pl-2">
+                      {branchNodes.map((node) => {
+                        const isSelected = selectedNodeId === node.id;
+                        return (
+                          <div key={node.id} className="group flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => void openVirtualDataRoom(linkedFile)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                              onClick={() => {
+                                setBucket(node.para);
+                                setSelectedNodeId(node.id);
+                                setSmartView('all');
+                              }}
+                              className={`flex min-w-0 flex-1 items-center justify-between rounded-lg px-2 py-1 text-left text-[11px] transition ${
+                                isSelected
+                                  ? 'bg-indigo-600 font-semibold text-white'
+                                  : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg'
+                              }`}
                             >
-                              <Eye size={12} /> Phòng đọc ảo
+                              <span className="truncate">{node.name}</span>
+                              <span className="ml-1.5 shrink-0 font-mono text-[10px] opacity-80">
+                                {node.count}
+                              </span>
                             </button>
-                          ) : item.kind === 'dataset' ? (
-                            mode === 'member' && onOpenDataset ? (
+                            {node.source === 'custom' && node.count === 0 ? (
                               <button
                                 type="button"
-                                onClick={() => onOpenDataset(item.id)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
+                                title="Xóa nhánh rỗng"
+                                onClick={() => void deleteCustomNode(node)}
+                                className="rounded p-1 text-rose-500 opacity-70 hover:bg-rose-50 hover:opacity-100"
                               >
-                                <ExternalLink size={11} /> Mở Multitask
+                                <Trash2 size={11} />
                               </button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          {/* Right Explorer Panel */}
+          <div className="min-w-0 space-y-3">
+            {/* Breadcrumb & Contextual Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dx-line bg-dx-surface px-4 py-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1 text-xs font-semibold text-dx-fg">
+                  <span>P.A.R.A</span>
+                  {bucket !== 'all' ? (
+                    <>
+                      <ChevronRight size={13} className="text-dx-muted" />
+                      <span>{PARA_META.find((m) => m.id === bucket)?.label || bucket}</span>
+                    </>
+                  ) : null}
+                  {selectedNode ? (
+                    <>
+                      <ChevronRight size={13} className="text-dx-muted" />
+                      <span className="text-indigo-600 dark:text-indigo-300">{selectedNode.name}</span>
+                    </>
+                  ) : smartView !== 'all' ? (
+                    <>
+                      <ChevronRight size={13} className="text-dx-muted" />
+                      <span className="text-amber-600">
+                        {smartView === 'worm' ? 'WORM Bất biến' : 'Chưa chuẩn hóa'}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+                {selectedNode?.description ? (
+                  <p className="mt-0.5 text-[11px] text-dx-muted">{selectedNode.description}</p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedNode?.projectId && selectedNode.para === 'projects' ? (
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void archiveProjectNode(selectedNode.projectId!, selectedNode.name)}
+                  >
+                    <Archive size={13} /> Đóng &amp; Archive dự án
+                  </Button>
+                ) : null}
+                <Button variant="ghost" onClick={() => openContextualUpload()}>
+                  <Upload size={13} /> Tải tệp vào nhánh này
+                </Button>
+              </div>
+            </div>
+
+            {/* Search & Kind Chips */}
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm kiếm dự án, tệp, dataset, wiki, biểu mẫu, báo cáo, RAG…"
+                className={`${inputClassName} min-w-[220px] flex-1`}
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Tất cả loại' },
+                    { id: 'project', label: 'Dự án' },
+                    { id: 'dataset', label: 'Datasets' },
+                    { id: 'file', label: 'Tệp tin' },
+                    { id: 'wiki', label: 'Wiki' },
+                    { id: 'form', label: 'Biểu mẫu' },
+                    { id: 'report', label: 'Báo cáo' },
+                    { id: 'warehouse', label: 'Warehouse' },
+                    { id: 'rag', label: 'RAG' },
+                    { id: 'snapshot', label: 'Snapshots' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setKindFilter(chip.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      kindFilter === chip.id
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                        : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <Card className="overflow-hidden">
+              {hubQuery.isLoading ? (
+                <div className="space-y-3 p-5">
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ) : filteredHubItems.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    title="Chưa có tài sản dữ liệu nào trong nhánh P.A.R.A này"
+                    message="Mọi Dự án, Dataset, Tệp tin, Wiki SOP, Biểu mẫu, Báo cáo, Warehouse, RAG & Snapshot đều hội tụ theo cây P.A.R.A động."
+                    action={
+                      <Button variant="primary" onClick={() => openContextualUpload()}>
+                        <Upload size={14} /> Tải tệp vào nhánh này
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : (
+                <TableShell>
+                  <Thead>
+                    <Th>Tài sản dữ liệu</Th>
+                    <Th>Loại</Th>
+                    <Th>Nhánh P.A.R.A</Th>
+                    <Th>Bảo toàn</Th>
+                    <Th>Thao tác</Th>
+                  </Thead>
+                  <tbody>
+                    {filteredHubItems.map((item) => {
+                      const meta = KIND_META[item.kind] ?? { label: item.kind, tone: 'neutral' as const };
+                      const linkedFile = item.kind === 'file' ? allFiles.find((f) => f.id === item.id) : undefined;
+                      const canReclassify = !item.immutable && RECLASSIFIABLE_KINDS.has(item.kind);
+                      const bucketNodes = nodesByBucket[item.para] || [];
+                      return (
+                        <Tr key={`${item.kind}:${item.id}`}>
+                          <Td>
+                            <div className="flex items-center gap-2">
+                              {item.kind === 'dataset' || item.kind === 'warehouse' ? (
+                                <Database size={14} className="shrink-0 text-indigo-500" />
+                              ) : item.kind === 'form' ? (
+                                <FileCheck2 size={14} className="shrink-0 text-amber-500" />
+                              ) : item.kind === 'project' ? (
+                                <FolderKanban size={14} className="shrink-0 text-blue-500" />
+                              ) : (
+                                <FileText size={14} className="shrink-0 text-dx-muted" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="truncate font-semibold text-dx-fg">{item.title}</p>
+                                  {item.inferred ? (
+                                    <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                                      Inferred
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <p className="truncate text-[11px] text-dx-muted">
+                                  {item.subtitle || item.id}
+                                  {item.folderPath ? ` · /${item.folderPath}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                          </Td>
+                          <Td>
+                            <Pill tone={meta.tone}>{meta.label}</Pill>
+                          </Td>
+                          <Td>
+                            {canReclassify ? (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <select
+                                  aria-label={`Đổi phân mục P.A.R.A cho ${item.title}`}
+                                  value={item.para}
+                                  onChange={(e) => void reclassifyItem(item, e.target.value as ParaBucket)}
+                                  className="rounded-lg border border-dx-line bg-dx-surface px-2 py-1 text-xs font-semibold text-dx-fg"
+                                >
+                                  <option value="projects">[P] Projects</option>
+                                  <option value="areas">[A] Areas</option>
+                                  <option value="resources">[R] Resources</option>
+                                  <option value="archive">[A] Archive</option>
+                                </select>
+                                {bucketNodes.length > 0 ? (
+                                  <select
+                                    aria-label={`Đổi nhánh P.A.R.A cho ${item.title}`}
+                                    value={item.paraNodeId}
+                                    onChange={(e) => void reclassifyItem(item, item.para, e.target.value)}
+                                    className="max-w-[160px] rounded-lg border border-dx-line bg-dx-surface px-2 py-1 text-[11px] text-dx-muted"
+                                  >
+                                    {bucketNodes.map((bn) => (
+                                      <option key={bn.id} value={bn.id}>
+                                        {bn.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : null}
+                              </div>
                             ) : (
-                              <Link
-                                to="/admin/records"
-                                search={{ dataset: item.id } as never}
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
-                              >
-                                <ExternalLink size={11} /> Bản ghi
-                              </Link>
-                            )
-                          ) : item.kind === 'form' ? (
-                            <Link
-                              to="/forms/$formId"
-                              params={{ formId: item.id }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
-                            >
-                              <ExternalLink size={11} /> Mở biểu mẫu
-                            </Link>
-                          ) : mode === 'admin' ? (
-                            <Link
-                              to={item.kind === 'snapshot' ? '/admin/audit' : '/admin/modules'}
-                              search={{} as never}
-                              hash={item.kind === 'wiki' ? 'workspace' : item.kind === 'snapshot' ? undefined : 'reports'}
-                              className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
-                            >
-                              <ExternalLink size={11} /> Mở trong Console
-                            </Link>
-                          ) : (
-                            <span className="text-[11px] text-dx-muted">Thuộc [{item.para.toUpperCase()}]</span>
-                          )}
-                        </div>
-                      </Td>
-                    </Tr>
-                  );
-                })}
-              </tbody>
-            </TableShell>
-          )}
-        </Card>
+                              <div className="flex flex-col gap-0.5">
+                                <Pill tone="neutral">{item.para.toUpperCase()}</Pill>
+                                <span className="text-[10px] text-dx-muted">
+                                  {treeNodes.find((n) => n.id === item.paraNodeId)?.name || item.paraNodeId}
+                                </span>
+                              </div>
+                            )}
+                          </Td>
+                          <Td>
+                            {item.immutable ? (
+                              <Pill tone="ok">
+                                <Lock size={11} className="mr-1 inline" /> WORM Bất biến
+                              </Pill>
+                            ) : (
+                              <Pill tone="neutral">Có thể cập nhật</Pill>
+                            )}
+                          </Td>
+                          <Td>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.kind === 'project' && item.para === 'projects' ? (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void archiveProjectNode(item.id, item.title)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                                >
+                                  <Archive size={11} /> Archive WORM
+                                </button>
+                              ) : null}
+                              {item.kind === 'file' && linkedFile ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void openVirtualDataRoom(linkedFile)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                                >
+                                  <Eye size={12} /> Phòng đọc ảo
+                                </button>
+                              ) : item.kind === 'dataset' ? (
+                                mode === 'member' && onOpenDataset ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenDataset(item.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
+                                  >
+                                    <ExternalLink size={11} /> Mở Multitask
+                                  </button>
+                                ) : (
+                                  <Link
+                                    to="/admin/records"
+                                    search={{ dataset: item.id } as never}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
+                                  >
+                                    <ExternalLink size={11} /> Bản ghi
+                                  </Link>
+                                )
+                              ) : item.kind === 'form' ? (
+                                <Link
+                                  to="/forms/$formId"
+                                  params={{ formId: item.id }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                                >
+                                  <ExternalLink size={11} /> Mở biểu mẫu
+                                </Link>
+                              ) : mode === 'admin' ? (
+                                <Link
+                                  to={item.kind === 'snapshot' ? '/admin/audit' : '/admin/modules'}
+                                  search={{} as never}
+                                  hash={item.kind === 'wiki' || item.kind === 'project' ? 'workspace' : item.kind === 'snapshot' ? undefined : 'reports'}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                                >
+                                  <ExternalLink size={11} /> Mở trong Console
+                                </Link>
+                              ) : (
+                                <span className="text-[11px] text-dx-muted">Thuộc [{item.para.toUpperCase()}]</span>
+                              )}
+                            </div>
+                          </Td>
+                        </Tr>
+                      );
+                    })}
+                  </tbody>
+                </TableShell>
+              )}
+            </Card>
+          </div>
+        </div>
       ) : (
-        /* File Table */
-      <Card className="overflow-hidden">
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Tìm theo tên tệp, thư mục hoặc thẻ…"
+              className={`${inputClassName} min-w-[220px] flex-1`}
+            />
+            <select
+              aria-label="Lọc theo thư mục"
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value)}
+              className={`${selectClassName} w-56`}
+            >
+              <option value="">Tất cả thư mục</option>
+              {folders.map((folder) => (
+                <option key={folder} value={folder}>
+                  /{folder}
+                </option>
+              ))}
+            </select>
+          </div>
+          {/* File Table */}
+          <Card className="overflow-hidden">
         {filesQuery.isLoading ? (
           <div className="space-y-3 p-5">
             <Skeleton className="h-10 w-full" />
@@ -789,7 +1218,48 @@ export function DriveModule({
           </TableShell>
         )}
       </Card>
+        </>
       )}
+
+      {/* Create Custom P.A.R.A Sub-Node Modal */}
+      <Modal
+        open={newNodeBucket !== null}
+        onClose={() => setNewNodeBucket(null)}
+        title={`Tạo nhánh con trong [${(newNodeBucket || 'projects').toUpperCase()}]`}
+      >
+        <div className="space-y-3 text-sm">
+          <label className="block">
+            <span className="text-xs font-semibold text-dx-muted">Tên nhánh thư mục P.A.R.A</span>
+            <input
+              value={newNodeName}
+              onChange={(e) => setNewNodeName(e.target.value)}
+              placeholder="vd: Hồ sơ đấu thầu Q3-2026"
+              className={`${inputClassName} mt-1 w-full`}
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-dx-muted">Mô tả phạm vi (tùy chọn)</span>
+            <input
+              value={newNodeDesc}
+              onChange={(e) => setNewNodeDesc(e.target.value)}
+              placeholder="vd: Tài liệu nội bộ theo nhánh dự án"
+              className={`${inputClassName} mt-1 w-full`}
+            />
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setNewNodeBucket(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="primary"
+              disabled={busy || !newNodeName.trim()}
+              onClick={() => void createCustomNode()}
+            >
+              <FolderPlus size={14} /> Tạo nhánh P.A.R.A
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Upload Modal */}
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Tải tài liệu vào Kho P.A.R.A">
@@ -798,13 +1268,31 @@ export function DriveModule({
             <span className="text-xs font-semibold text-dx-muted">Phân mục P.A.R.A</span>
             <select
               value={uploadPara}
-              onChange={(e) => setUploadPara(e.target.value as ParaBucket)}
+              onChange={(e) => {
+                setUploadPara(e.target.value as ParaBucket);
+                setUploadNodeId('');
+              }}
               className={`${selectClassName} mt-1 w-full`}
             >
               <option value="projects">[P] Dự án (Projects)</option>
               <option value="areas">[A] Vùng trách nhiệm (Areas)</option>
               <option value="resources">[R] Tài nguyên tri thức (Resources)</option>
               <option value="archive">[A] Lưu trữ tĩnh (Archive)</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-dx-muted">Nhánh con P.A.R.A (Node)</span>
+            <select
+              value={uploadNodeId}
+              onChange={(e) => setUploadNodeId(e.target.value)}
+              className={`${selectClassName} mt-1 w-full`}
+            >
+              <option value="">Tự động gán nhánh mặc định theo [{uploadPara.toUpperCase()}]</option>
+              {(nodesByBucket[uploadPara] || []).map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
             </select>
           </label>
           <label className="block">

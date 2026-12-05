@@ -44,6 +44,7 @@ export interface FileRecord {
   recordId?: string;
   /** P.A.R.A taxonomy bucket (DX-Lab Drive discipline). */
   para?: ParaCategory;
+  paraNodeId?: string;
   folderPath?: string;
   tags?: string[];
   /** Cold-vault WORM legal lock prevents overwrite or deletion. */
@@ -67,6 +68,7 @@ export interface FileView {
   datasetId?: string;
   recordId?: string;
   para?: ParaCategory;
+  paraNodeId?: string;
   folderPath?: string;
   tags?: string[];
   immutable?: boolean;
@@ -159,6 +161,7 @@ function view(record: FileRecord): FileView {
     ...(record.datasetId ? { datasetId: record.datasetId } : {}),
     ...(record.recordId ? { recordId: record.recordId } : {}),
     ...(record.para ? { para: record.para } : {}),
+    ...(record.paraNodeId ? { paraNodeId: record.paraNodeId } : {}),
     ...(record.folderPath ? { folderPath: record.folderPath } : {}),
     ...(record.tags?.length ? { tags: record.tags } : {}),
     ...(record.immutable ? { immutable: true, ...(record.legalHoldReason ? { legalHoldReason: record.legalHoldReason } : {}), ...(record.lockedAt ? { lockedAt: record.lockedAt } : {}), ...(record.lockedBy ? { lockedBy: record.lockedBy } : {}) } : {}),
@@ -487,6 +490,7 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
       const id = requestedId || randomUUID();
       const now = new Date().toISOString();
       const para = parseParaCategory(body.para);
+      const paraNodeId = body.paraNodeId ? String(body.paraNodeId).trim().slice(0, 128) || undefined : undefined;
       const folderPath = sanitizeFolderPath(body.folderPath);
       const tags = sanitizeTags(body.tags);
       const immutable = body.immutable === true;
@@ -505,6 +509,7 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
         ...(body.datasetId ? { datasetId: String(body.datasetId) } : {}),
         ...(body.recordId ? { recordId: String(body.recordId) } : {}),
         ...(para ? { para } : {}),
+        ...(paraNodeId ? { paraNodeId } : {}),
         ...(folderPath ? { folderPath } : {}),
         ...(tags?.length ? { tags } : {}),
         ...(immutable ? { immutable: true, legalHoldReason, lockedAt: now, lockedBy: principal.subject } : {}),
@@ -803,11 +808,18 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
     }
     const body = (req.body || {}) as Record<string, unknown>;
     const para = body.para === undefined ? found.data.para : parseParaCategory(body.para);
+    const paraNodeId =
+      body.paraNodeId === undefined
+        ? found.data.paraNodeId
+        : body.paraNodeId
+          ? String(body.paraNodeId).trim().slice(0, 128) || undefined
+          : undefined;
     const folderPath = body.folderPath === undefined ? found.data.folderPath : sanitizeFolderPath(body.folderPath);
     const tags = body.tags === undefined ? found.data.tags : sanitizeTags(body.tags);
     const updated: FileRecord = {
       ...found.data,
       para,
+      paraNodeId,
       folderPath,
       tags,
       updatedAt: new Date().toISOString(),

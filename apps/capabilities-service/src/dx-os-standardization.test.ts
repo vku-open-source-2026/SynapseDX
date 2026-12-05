@@ -239,28 +239,94 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     assert.ok(listApps.body.items.some((a: any) => a.slug === 'dx'));
     assert.ok(listApps.body.items.some((a: any) => a.slug === 'vku-twin'));
 
-    // Unified P.A.R.A Data Hub: datasets + snapshots + forms + reclassify across Space [D] & [H]
+    // Simulate a legacy dataset without persisted `para` / `paraNodeId` to test inference + backfill
+    const dsCol = harness.fake.collections.get(COLLECTIONS.datasets);
+    const empRaw = dsCol?.get('employees') as any;
+    if (empRaw) {
+      const cleanedData = { ...empRaw.data, status: 'published' };
+      delete cleanedData.para;
+      delete cleanedData.paraNodeId;
+      dsCol!.set('employees', { ...empRaw, data: cleanedData });
+    }
+    const deptRaw = dsCol?.get('departments') as any;
+    if (deptRaw) {
+      const cleanedDept = { ...deptRaw.data };
+      delete cleanedDept.para;
+      delete cleanedDept.paraNodeId;
+      dsCol!.set('departments', { ...deptRaw, data: cleanedDept });
+    }
+
+    const customNode = await api(harness, '/v1/capabilities/para/nodes', {
+      method: 'POST',
+      token: 'user-token',
+      body: { para: 'projects', name: 'Ha tang So hoa 2026' },
+    });
+    assert.equal(customNode.status, 201, JSON.stringify(customNode.body));
+    const customNodeId = customNode.body.node.id;
+
+    const projRes = await api(harness, '/v1/capabilities/projects', {
+      method: 'POST',
+      token: 'user-token',
+      body: { name: 'Du an Camera AI', program: 'Smart Campus', startDate: '2026-12-01', endDate: '2026-12-31' },
+    });
+    assert.equal(projRes.status, 201, JSON.stringify(projRes.body));
+    const projId = projRes.body.project.id;
+
+    const projFile = await api(harness, '/v1/capabilities/files', {
+      method: 'POST',
+      token: 'user-token',
+      body: {
+        filename: 'thiet-ke-camera.pdf',
+        contentType: 'application/pdf',
+        size: 128,
+        para: 'projects',
+        paraNodeId: `proj:${projId}`,
+      },
+    });
+    assert.equal(projFile.status, 201);
+
     const hubAll = await api(harness, '/v1/capabilities/para/hub', { token: 'user-token' });
     assert.equal(hubAll.status, 200, JSON.stringify(hubAll.body));
-    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'employees' && it.para === 'areas'));
-    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'snapshot' && it.para === 'archive' && it.immutable === true));
-    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'form' && it.id === formId && it.para === 'resources'));
+    assert.ok(hubAll.body.nodes.some((n: any) => n.id === customNodeId && n.source === 'custom'));
+    assert.ok(hubAll.body.nodes.some((n: any) => n.id === `proj:${projId}` && n.source === 'project'));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'project' && it.id === projId));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'employees' && it.para === 'resources' && it.paraNodeId === 'res:open-data'));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'snapshot' && it.para === 'archive' && it.paraNodeId === 'arch:snapshots' && it.immutable === true));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'form' && it.id === formId && it.para === 'resources' && it.paraNodeId === 'res:forms'));
 
     const reclassify = await api(harness, '/v1/capabilities/para/items/dataset/departments', {
       method: 'PATCH',
       token: 'user-token',
-      body: { para: 'projects' },
+      body: { para: 'projects', paraNodeId: customNodeId },
     });
     assert.equal(reclassify.status, 200);
-    assert.equal(reclassify.body.para, 'projects');
+    assert.equal(reclassify.body.paraNodeId, customNodeId);
 
-    const hubProjects = await api(harness, '/v1/capabilities/para/hub?para=projects', { token: 'user-token' });
-    assert.equal(hubProjects.status, 200);
-    assert.ok(hubProjects.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'departments'));
+    const hubByNode = await api(harness, `/v1/capabilities/para/tree?nodeId=${encodeURIComponent(customNodeId)}`, { token: 'user-token' });
+    assert.equal(hubByNode.status, 200);
+    assert.ok(hubByNode.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'departments'));
 
-    const dsFiltered = await api(harness, '/v1/capabilities/datasets?para=projects', { token: 'user-token' });
-    assert.equal(dsFiltered.status, 200);
-    assert.ok(dsFiltered.body.some((d: any) => d.id === 'departments'));
+    const backfillRes = await api(harness, '/v1/capabilities/para/backfill', {
+      method: 'POST',
+      token: 'admin-token',
+    });
+    assert.equal(backfillRes.status, 200, JSON.stringify(backfillRes.body));
+    const hubAfterBackfill = await api(harness, '/v1/capabilities/para/hub', { token: 'user-token' });
+    assert.equal(hubAfterBackfill.body.unclassifiedLegacyCount, 0);
+
+    const projArch = await api(harness, `/v1/capabilities/projects/${projId}/archive`, {
+      method: 'POST',
+      token: 'user-token',
+      body: { lockFiles: true },
+    });
+    assert.equal(projArch.status, 200, JSON.stringify(projArch.body));
+    assert.equal(projArch.body.project.status, 'archived');
+    assert.ok(projArch.body.archivedAssets >= 1);
+
+    const archivedFileCheck = await api(harness, `/v1/capabilities/files/${projFile.body.id}`, { token: 'user-token' });
+    assert.equal(archivedFileCheck.status, 200);
+    assert.equal(archivedFileCheck.body.para, 'archive');
+    assert.equal(archivedFileCheck.body.immutable, true);
   } finally {
     await harness.close();
   }

@@ -3,7 +3,7 @@
 /** Projects lane: portfolio, stage gates (HITL) and timesheet-derived capacity. */
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, ShieldCheck } from 'lucide-react';
+import { Archive, Plus, ShieldCheck } from 'lucide-react';
 import {
   Button,
   Card,
@@ -33,6 +33,7 @@ interface ProjectItem {
   id: string;
   name: string;
   program?: string;
+  status?: 'active' | 'completed' | 'archived';
   startDate?: string;
   endDate?: string;
   stage?: number;
@@ -66,6 +67,25 @@ export function ProjectsModule() {
   const [endDate, setEndDate] = useState(() => new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10));
   const [createBusy, setCreateBusy] = useState(false);
   const [gateBusyId, setGateBusyId] = useState<string | null>(null);
+  const [archiveBusyId, setArchiveBusyId] = useState<string | null>(null);
+
+  const archiveProject = async (project: ProjectItem) => {
+    if (archiveBusyId) return;
+    setArchiveBusyId(project.id);
+    try {
+      const res = await api.post<{ archivedAssets?: number }>(
+        `/v1/capabilities/projects/${encodeURIComponent(project.id)}/archive`,
+        { lockFiles: true },
+      );
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
+      push(`Đã đóng & lưu trữ "${project.name}" sang [A] Archive (${res.archivedAssets ?? 0} tài sản đi kèm).`);
+    } catch (failure) {
+      push((failure as Error)?.message || 'Không thể lưu trữ dự án.', 'bad');
+    } finally {
+      setArchiveBusyId(null);
+    }
+  };
 
   const rows = (projects.data?.items ?? []).slice(0, 50);
   const capacityRows = (capacity.data?.items ?? []).slice(0, 50);
@@ -201,7 +221,12 @@ export function ProjectsModule() {
                   <Tr key={project.id}>
                     <Td>
                       <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-900 dark:text-dx-fg">{project.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate font-semibold text-slate-900 dark:text-dx-fg">{project.name}</p>
+                          <Pill tone={project.status === 'archived' || project.status === 'completed' ? 'ok' : 'neutral'}>
+                            {project.status === 'archived' ? 'Archive WORM' : project.status || 'active'}
+                          </Pill>
+                        </div>
                         <p className="text-xs text-slate-400">{project.program || 'portfolio'}</p>
                       </div>
                     </Td>
@@ -234,7 +259,22 @@ export function ProjectsModule() {
                         </button>
                       </div>
                     </Td>
-                    <Td className="font-mono text-xs">{project.stage || 1}</Td>
+                    <Td className="font-mono text-xs">
+                      <div className="flex items-center gap-2">
+                        <span>{project.stage || 1}</span>
+                        {project.status !== 'archived' ? (
+                          <button
+                            type="button"
+                            disabled={archiveBusyId === project.id}
+                            onClick={() => void archiveProject(project)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                            title="Đóng dự án & chuyển toàn bộ tài sản sang [A] Archive WORM"
+                          >
+                            <Archive size={11} /> Archive
+                          </button>
+                        ) : null}
+                      </div>
+                    </Td>
                   </Tr>
                 );
               })}

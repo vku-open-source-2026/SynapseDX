@@ -364,7 +364,7 @@ export function Sidebar() {
           <div className="mt-3 border-t border-slate-800 pt-3 dark:border-[#1a2638]">
             <Link
               to="/workspace"
-              search={{ product: 'dx', page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
+              search={{ product: undefined, page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
               className={secondaryClass}
               aria-label={m.shell.workspaceLink}
               title={m.shell.workspaceLink}
