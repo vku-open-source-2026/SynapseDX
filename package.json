@@ -16,6 +16,7 @@
     "build:sdk": "npm run build --workspace=@synapsedx/capabilities",
     "test:sdk": "npm run test --workspace=@synapsedx/capabilities",
     "audit:workspaces": "node scripts/audit-workspaces.cjs",
-    "workflows:validate": "node workflows/validate.mjs"
+    "workflows:validate": "node workflows/validate.mjs",
+    "test:e2e:signing": "node scripts/e2e-signing.mjs"
   }
 }
