@@ -718,7 +718,7 @@ export function WorkspaceModule({
                 autoFocus
               />
             </Field>
-            <div className="space-y-2 sm:col-span-2">
+            {createForWs && <div className="space-y-2 sm:col-span-2">
               <p className="text-sm font-semibold">Vị trí trong P.A.R.A</p>
               <p className="text-sm text-dx-muted">
                 {locationLabel(createForWs.id, createForWs.name, pageFolder, pageNodeId)}
@@ -730,7 +730,7 @@ export function WorkspaceModule({
               }}>Dùng thư mục Wiki tự động</Button>}
               <ParaFolderPicker nodes={treeNodes} selectedId={pageNodeId || `wiki:${pageFolder}:${createForWs.id}`}
                 canSelect={canDeposit} onSelect={(node: ParaTreeNode) => { setPageFolder(node.para); setPageNodeId(node.id); }} />
-            </div>
+            </div>}
           </div>
           <Field label="Nội dung Markdown (hỗ trợ cả ```workflow sơ đồ quy trình)">
             <textarea
