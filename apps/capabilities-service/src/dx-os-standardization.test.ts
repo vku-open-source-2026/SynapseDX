@@ -294,6 +294,48 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     assert.ok(hubAll.body.items.some((it: any) => it.kind === 'snapshot' && it.para === 'archive' && it.paraNodeId === 'arch:snapshots' && it.immutable === true));
     assert.ok(hubAll.body.items.some((it: any) => it.kind === 'form' && it.id === formId && it.para === 'resources' && it.paraNodeId === 'res:forms'));
 
+    // Wiki, RAG & Warehouse full P.A.R.A integration + legacy wiki backfill
+    const wikiWs = await api(harness, '/v1/capabilities/workspaces', {
+      method: 'POST',
+      token: 'user-token',
+      body: { name: 'Camera AI Knowledge', para: 'projects', visibility: 'team' },
+    });
+    assert.equal(wikiWs.status, 201);
+    const wikiPageProj = await api(harness, `/v1/capabilities/workspaces/${wikiWs.body.workspace.id}/pages`, {
+      method: 'POST',
+      token: 'user-token',
+      body: {
+        title: 'Spec trien khai Camera',
+        markdown: '# Camera Spec\n- Node P.A.R.A',
+        folder: 'projects',
+        paraNodeId: `proj:${projId}`,
+        projectId: projId,
+      },
+    });
+    assert.equal(wikiPageProj.status, 201);
+    const wikiPageLegacy = await api(harness, `/v1/capabilities/workspaces/${wikiWs.body.workspace.id}/pages`, {
+      method: 'POST',
+      token: 'user-token',
+      body: { title: 'Legacy Root SOP', markdown: 'Legacy root wiki page' },
+    });
+    assert.equal(wikiPageLegacy.status, 201);
+    // Simulate legacy `"root"` folder
+    const pageCol = harness.fake.collections.get(COLLECTIONS.pages);
+    const legacyPageRaw = pageCol?.get(wikiPageLegacy.body.page.id) as any;
+    if (legacyPageRaw) {
+      pageCol!.set(wikiPageLegacy.body.page.id, {
+        ...legacyPageRaw,
+        data: { ...legacyPageRaw.data, folder: 'root' },
+      });
+    }
+
+    const ragDoc = await api(harness, '/v1/capabilities/rag/documents', {
+      method: 'POST',
+      token: 'user-token',
+      body: { title: 'RAG Spec Doc', sourceType: 'wiki', text: 'Camera AI guideline for Smart Campus' },
+    });
+    assert.equal(ragDoc.status, 201);
+
     const reclassify = await api(harness, '/v1/capabilities/para/items/dataset/departments', {
       method: 'PATCH',
       token: 'user-token',
@@ -302,9 +344,26 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     assert.equal(reclassify.status, 200);
     assert.equal(reclassify.body.paraNodeId, customNodeId);
 
+    const reclassifyWiki = await api(harness, `/v1/capabilities/para/items/wiki/${wikiPageLegacy.body.page.id}`, {
+      method: 'PATCH',
+      token: 'user-token',
+      body: { para: 'areas', paraNodeId: 'area:app:core' },
+    });
+    assert.equal(reclassifyWiki.status, 200, JSON.stringify(reclassifyWiki.body));
+    assert.equal(reclassifyWiki.body.para, 'areas');
+
+    const reclassifyRag = await api(harness, `/v1/capabilities/para/items/rag/${ragDoc.body.document.id}`, {
+      method: 'PATCH',
+      token: 'user-token',
+      body: { para: 'projects', paraNodeId: customNodeId },
+    });
+    assert.equal(reclassifyRag.status, 200, JSON.stringify(reclassifyRag.body));
+    assert.equal(reclassifyRag.body.paraNodeId, customNodeId);
+
     const hubByNode = await api(harness, `/v1/capabilities/para/tree?nodeId=${encodeURIComponent(customNodeId)}`, { token: 'user-token' });
     assert.equal(hubByNode.status, 200);
     assert.ok(hubByNode.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'departments'));
+    assert.ok(hubByNode.body.items.some((it: any) => it.kind === 'rag' && it.id === ragDoc.body.document.id));
 
     const backfillRes = await api(harness, '/v1/capabilities/para/backfill', {
       method: 'POST',
@@ -321,7 +380,18 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     });
     assert.equal(projArch.status, 200, JSON.stringify(projArch.body));
     assert.equal(projArch.body.project.status, 'archived');
-    assert.ok(projArch.body.archivedAssets >= 1);
+    assert.ok(projArch.body.archivedAssets >= 2);
+
+    const archivedWikiCheck = await api(harness, `/v1/capabilities/pages/${wikiPageProj.body.page.id}`, { token: 'user-token' });
+    assert.equal(archivedWikiCheck.status, 200);
+    assert.equal(archivedWikiCheck.body.page.folder, 'archive');
+    assert.equal(archivedWikiCheck.body.page.paraNodeId, 'arch:projects');
+
+    const overviewRes = await api(harness, '/v1/capabilities/workspace-overview', { token: 'user-token' });
+    assert.equal(overviewRes.status, 200, JSON.stringify(overviewRes.body));
+    assert.ok(overviewRes.body.knowledge);
+    assert.ok(overviewRes.body.knowledge.wikiPages >= 2);
+    assert.ok(overviewRes.body.knowledge.wormLocked >= 1);
 
     const archivedFileCheck = await api(harness, `/v1/capabilities/files/${projFile.body.id}`, { token: 'user-token' });
     assert.equal(archivedFileCheck.status, 200);

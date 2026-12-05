@@ -1022,14 +1022,17 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       const p = doc.data;
       const ws = visibleWsById.get(p.workspaceId);
       if (!ws) continue;
-      const para = normalizeParaBucket(p.folder, normalizeParaBucket(ws.para, 'resources')!)!;
-      const paraNodeId = para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para);
+      const explicitPara = normalizeParaBucket(p.folder);
+      const para = explicitPara || normalizeParaBucket(ws.para, 'resources')!;
+      const explicitNode = String(p.paraNodeId || '').trim();
+      const paraNodeId = explicitNode || (para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para));
       allItems.push({
         kind: 'wiki',
         id: p.id,
         title: p.title || p.id,
         para,
         paraNodeId,
+        inferred: !explicitPara || !explicitNode,
         owner: ws.owner,
         immutable: false,
         subtitle: ws.name,
@@ -1039,14 +1042,17 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
 
     for (const doc of ragRes.items) {
-      const para = normalizeParaBucket(doc.para, 'resources')!;
-      const paraNodeId = String(doc.paraNodeId || '') || (para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para));
+      const explicitPara = normalizeParaBucket(doc.para);
+      const para = explicitPara || 'resources';
+      const explicitNode = String(doc.paraNodeId || '').trim();
+      const paraNodeId = explicitNode || (para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para));
       allItems.push({
         kind: 'rag',
         id: doc.id,
         title: doc.title || doc.id,
         para,
         paraNodeId,
+        inferred: !explicitPara || !explicitNode,
         owner: doc.createdBy,
         immutable: false,
         subtitle: `${doc.sourceType || 'knowledge'} · ${doc.chunkCount ?? 1} đoạn RAG`,
@@ -1114,14 +1120,17 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
 
     for (const whRep of whReportsRes.items) {
-      const para = normalizeParaBucket(whRep.para, 'areas')!;
-      const paraNodeId = String(whRep.paraNodeId || '') || defaultNodeForPara(para, String(whRep.datasetId || ''));
+      const explicitPara = normalizeParaBucket(whRep.para);
+      const para = explicitPara || 'areas';
+      const explicitNode = String(whRep.paraNodeId || '').trim();
+      const paraNodeId = explicitNode || defaultNodeForPara(para, String(whRep.datasetId || ''));
       allItems.push({
         kind: 'warehouse',
         id: whRep.id,
         title: whRep.name || whRep.id,
         para,
         paraNodeId,
+        inferred: !explicitPara || !explicitNode,
         owner: whRep.createdBy,
         immutable: false,
         subtitle: `SQL Report · ${whRep.visibility || 'private'}`,
@@ -1130,14 +1139,17 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
 
     for (const whDash of whDashRes.items) {
-      const para = normalizeParaBucket(whDash.para, 'areas')!;
-      const paraNodeId = String(whDash.paraNodeId || '') || defaultNodeForPara(para);
+      const explicitPara = normalizeParaBucket(whDash.para);
+      const para = explicitPara || 'areas';
+      const explicitNode = String(whDash.paraNodeId || '').trim();
+      const paraNodeId = explicitNode || defaultNodeForPara(para);
       allItems.push({
         kind: 'warehouse',
         id: whDash.id,
         title: whDash.name || whDash.id,
         para,
         paraNodeId,
+        inferred: !explicitPara || !explicitNode,
         owner: whDash.createdBy,
         immutable: false,
         subtitle: `Warehouse Dashboard · ${(whDash.widgets || []).length} widget(s)`,
@@ -1352,20 +1364,29 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       throw apiError(403, 'admin_required', 'P.A.R.A backfill requires an organization administrator');
     }
     const now = nowIso();
-    const [dsRes, filesRes, formsRes, reportsRes, dashRes] = await Promise.all([
+    const [dsRes, filesRes, formsRes, reportsRes, dashRes, wsRes, pagesRes, ragRes, whRepRes, whDashRes] = await Promise.all([
       queryDocuments<any>(client, COLLECTIONS.datasets, { where: { tenant: principal.tenantKey }, limit: 1000 }),
       queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
       listScoped<any>(client, COLLECTIONS.forms, principal, { limit: 500 }),
       listScoped<ReportRecord>(client, COLLECTIONS.reports, principal, { limit: 500 }),
       listScoped<DashboardRecord>(client, COLLECTIONS.dashboards, principal, { limit: 200 }),
+      queryDocuments<any>(client, COLLECTIONS.workspaces, { where: { tenant: principal.tenantKey }, limit: 500 }),
+      queryDocuments<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      listScoped<any>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 }),
+      listScoped<any>(client, COLLECTIONS.warehouseReports, principal, { limit: 300 }),
+      listScoped<any>(client, COLLECTIONS.warehouseDashboards, principal, { limit: 200 }),
     ]);
 
     const datasetIndex = new Map<string, { para: ParaBucket; nodeId: string }>();
+    const wsById = new Map<string, any>(wsRes.items.map((doc) => [doc.data.id, doc.data]));
     let dsUpdated = 0;
     let fileUpdated = 0;
     let formUpdated = 0;
     let reportUpdated = 0;
     let dashUpdated = 0;
+    let wikiUpdated = 0;
+    let ragUpdated = 0;
+    let warehouseUpdated = 0;
 
     for (const doc of dsRes.items) {
       const d = doc.data;
@@ -1419,16 +1440,70 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       }
     }
 
-    const total = dsUpdated + fileUpdated + formUpdated + reportUpdated + dashUpdated;
+    for (const doc of pagesRes.items) {
+      const p = doc.data;
+      const validFolder = normalizeParaBucket(p.folder);
+      if (!validFolder || !String(p.paraNodeId || '').trim()) {
+        const ws = wsById.get(p.workspaceId);
+        const para: ParaBucket = validFolder || normalizeParaBucket(ws?.para, 'resources')!;
+        const paraNodeId = String(p.paraNodeId || '').trim() || (para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para));
+        await client.base.updateDocument(COLLECTIONS.pages, p.id, {
+          data: { ...p, folder: para, paraNodeId, updatedAt: now },
+        });
+        wikiUpdated++;
+      }
+    }
+
+    for (const ragDoc of ragRes.items) {
+      const validPara = normalizeParaBucket((ragDoc as any).para);
+      if (!validPara || !String((ragDoc as any).paraNodeId || '').trim()) {
+        const para: ParaBucket = validPara || 'resources';
+        const paraNodeId = String((ragDoc as any).paraNodeId || '').trim() || (para === 'resources' ? 'res:knowledge' : defaultNodeForPara(para));
+        await updateScoped(client, COLLECTIONS.ragDocuments, ragDoc.id, principal, { para, paraNodeId } as any);
+        ragUpdated++;
+      }
+    }
+
+    for (const whRep of whRepRes.items) {
+      const validPara = normalizeParaBucket((whRep as any).para);
+      if (!validPara || !String((whRep as any).paraNodeId || '').trim()) {
+        const para: ParaBucket = validPara || 'areas';
+        const paraNodeId = String((whRep as any).paraNodeId || '').trim() || defaultNodeForPara(para, String((whRep as any).datasetId || ''));
+        await updateScoped(client, COLLECTIONS.warehouseReports, whRep.id, principal, { para, paraNodeId } as any);
+        warehouseUpdated++;
+      }
+    }
+
+    for (const whDash of whDashRes.items) {
+      const validPara = normalizeParaBucket((whDash as any).para);
+      if (!validPara || !String((whDash as any).paraNodeId || '').trim()) {
+        const para: ParaBucket = validPara || 'areas';
+        const paraNodeId = String((whDash as any).paraNodeId || '').trim() || defaultNodeForPara(para);
+        await updateScoped(client, COLLECTIONS.warehouseDashboards, whDash.id, principal, { para, paraNodeId } as any);
+        warehouseUpdated++;
+      }
+    }
+
+    const total = dsUpdated + fileUpdated + formUpdated + reportUpdated + dashUpdated + wikiUpdated + ragUpdated + warehouseUpdated;
     await recordAudit(client, config, {
       actor: principal.subject,
       tenant: principal.tenantKey,
       action: 'para.backfill',
       correlationId: correlationIdOf(req),
-      details: { dsUpdated, fileUpdated, formUpdated, reportUpdated, dashUpdated, total },
+      details: { dsUpdated, fileUpdated, formUpdated, reportUpdated, dashUpdated, wikiUpdated, ragUpdated, warehouseUpdated, total },
     });
     res.json({
-      updated: { datasets: dsUpdated, files: fileUpdated, forms: formUpdated, reports: reportUpdated, dashboards: dashUpdated, total },
+      updated: {
+        datasets: dsUpdated,
+        files: fileUpdated,
+        forms: formUpdated,
+        reports: reportUpdated,
+        dashboards: dashUpdated,
+        wikis: wikiUpdated,
+        rags: ragUpdated,
+        warehouses: warehouseUpdated,
+        total,
+      },
     });
   }));
 
@@ -1476,6 +1551,43 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     } else if (kind === 'dashboard') {
       await getScoped(client, COLLECTIONS.dashboards, id, principal, 'dashboard_not_found');
       await updateScoped(client, COLLECTIONS.dashboards, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
+    } else if (kind === 'wiki') {
+      const pageDoc = await getDocumentOrNull<any>(client, COLLECTIONS.pages, id);
+      if (!pageDoc || pageDoc.data.tenant !== principal.tenantKey) {
+        throw apiError(404, 'page_not_found', 'page not found');
+      }
+      const wsDoc = await getDocumentOrNull<any>(client, COLLECTIONS.workspaces, pageDoc.data.workspaceId);
+      const ws = wsDoc?.data;
+      const canEdit =
+        isAdmin(principal) ||
+        isTenantAdmin(principal) ||
+        ws?.owner === principal.subject ||
+        (Array.isArray(ws?.members) &&
+          ws.members.some((m: any) => m?.subject === principal.subject && (m?.role === 'owner' || m?.role === 'editor')));
+      if (!ws || !canEdit) {
+        throw apiError(403, 'forbidden', 'workspace editor permission required');
+      }
+      await client.base.updateDocument(COLLECTIONS.pages, id, {
+        data: { ...pageDoc.data, folder: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+      });
+    } else if (kind === 'rag') {
+      await getScoped(client, COLLECTIONS.ragDocuments, id, principal, 'rag_document_not_found');
+      await updateScoped(client, COLLECTIONS.ragDocuments, id, principal, { para: nextPara, paraNodeId: nextNodeId } as any);
+    } else if (kind === 'warehouse') {
+      const whRep = await getDocumentOrNull<any>(client, COLLECTIONS.warehouseReports, id);
+      if (whRep && whRep.data.tenant === principal.tenantKey) {
+        await client.base.updateDocument(COLLECTIONS.warehouseReports, id, {
+          data: { ...whRep.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+        });
+      } else {
+        const whDash = await getDocumentOrNull<any>(client, COLLECTIONS.warehouseDashboards, id);
+        if (!whDash || whDash.data.tenant !== principal.tenantKey) {
+          throw apiError(404, 'report_not_found', 'warehouse report or dashboard not found');
+        }
+        await client.base.updateDocument(COLLECTIONS.warehouseDashboards, id, {
+          data: { ...whDash.data, para: nextPara, paraNodeId: nextNodeId, updatedAt: now },
+        });
+      }
     } else {
       throw apiError(400, 'invalid_request', `unsupported P.A.R.A item kind "${kind}"`);
     }

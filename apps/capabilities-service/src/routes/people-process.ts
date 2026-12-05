@@ -1701,11 +1701,13 @@ function validatePokaYokeValues(
       );
 
       const projNodeId = `proj:${project.id}`;
-      const [filesRes, dsRes, formsRes, reportsRes] = await Promise.all([
+      const [filesRes, dsRes, formsRes, reportsRes, pagesRes, ragRes] = await Promise.all([
         queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
         queryDocuments<any>(client, COLLECTIONS.datasets, { where: { tenant: principal.tenantKey }, limit: 1000 }),
         listScoped<any>(client, COLLECTIONS.forms, principal, { limit: 500 }),
         listScoped<any>(client, COLLECTIONS.reports, principal, { limit: 500 }),
+        queryDocuments<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+        listScoped<any>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 }),
       ]);
 
       let archivedAssets = 0;
@@ -1747,6 +1749,24 @@ function validatePokaYokeValues(
       for (const rep of reportsRes.items) {
         if ((rep as any).paraNodeId === projNodeId || (rep as any).projectId === project.id) {
           await updateScoped(client, COLLECTIONS.reports, rep.id, principal, { para: "archive", paraNodeId: "arch:projects" } as any);
+          archivedAssets++;
+        }
+      }
+      for (const doc of pagesRes.items) {
+        const p = doc.data;
+        if (p.paraNodeId === projNodeId || p.projectId === project.id) {
+          await client.base.updateDocument(COLLECTIONS.pages, p.id, {
+            data: { ...p, folder: "archive", paraNodeId: "arch:projects", updatedAt: now },
+          });
+          archivedAssets++;
+        }
+      }
+      for (const ragDoc of ragRes.items) {
+        if ((ragDoc as any).paraNodeId === projNodeId) {
+          await updateScoped(client, COLLECTIONS.ragDocuments, ragDoc.id, principal, {
+            para: "archive",
+            paraNodeId: "arch:projects",
+          } as any);
           archivedAssets++;
         }
       }
@@ -2632,6 +2652,14 @@ function validatePokaYokeValues(
         { where: { tenant, recipient: principal.subject }, limit: 500 },
       ).catch(() => ({ items: [] as Array<{ data: { status: string } }> }));
       const inboxRows = (inbox as any).items.map((item: any) => item.data);
+      const [pagesOverview, filesOverview] = await Promise.all([
+        queryDocuments<{ id: string }>(client, COLLECTIONS.pages, { where: { tenant }, limit: 1000 })
+          .catch(() => ({ items: [] as Array<{ data: { id: string } }> })),
+        queryDocuments<{ id: string; deletedAt?: string; immutable?: boolean }>(client, COLLECTIONS.files, { where: { tenant }, limit: 1000 })
+          .catch(() => ({ items: [] as Array<{ data: { id: string; deletedAt?: string; immutable?: boolean } }> })),
+      ]);
+      const activeFiles = filesOverview.items.map((item) => item.data).filter((f) => !f.deletedAt);
+      const wormLocked = activeFiles.filter((f) => Boolean(f.immutable)).length;
       const taskCompletion = pct(doneTasks, taskRows.length);
       const processCompletion = pct(completedInstances, instanceRows.length);
       const approvalThroughput = pct(decidedApprovals, approvalRows.length);
@@ -2675,6 +2703,11 @@ function validatePokaYokeValues(
           total: inboxRows.length,
           unread: inboxRows.filter((item: any) => item.status === "unread")
             .length,
+        },
+        knowledge: {
+          wikiPages: pagesOverview.items.length,
+          files: activeFiles.length,
+          wormLocked,
         },
         automation: {
           taskCompletionPct: taskCompletion,
@@ -2809,11 +2842,13 @@ function validatePokaYokeValues(
       ];
       let createdPages = 0;
       for (const seed of pageSeeds) {
+        const isAreaSpace = seed.space === 0;
         await createScoped(client, COLLECTIONS.pages, principal, {
           workspaceId: spaceIds[seed.space],
           title: seed.title,
           markdown: seed.markdown,
-          folder: "root",
+          folder: isAreaSpace ? "areas" : "projects",
+          paraNodeId: isAreaSpace ? "area:app:core" : `proj:${projects[0].id}`,
           tags: seed.tags,
           versions: [],
           attachments: [],

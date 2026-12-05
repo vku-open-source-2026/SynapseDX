@@ -39,6 +39,8 @@ interface WarehouseReport {
   shareId?: string;
   publishedAt?: string;
   snapshot?: WarehouseSnapshot;
+  para?: 'projects' | 'areas' | 'resources' | 'archive';
+  paraNodeId?: string;
 }
 
 interface WarehouseSnapshot {
@@ -72,6 +74,8 @@ interface WarehouseDashboard {
   shareId?: string;
   publishedAt?: string;
   snapshots?: Record<string, WarehouseSnapshot>;
+  para?: 'projects' | 'areas' | 'resources' | 'archive';
+  paraNodeId?: string;
 }
 
 const DATASET_ID_RE = /^[a-z][a-z0-9_]{1,40}$/;
@@ -146,12 +150,21 @@ function datasetId(value: unknown): string {
   return id;
 }
 
+function warehouseParaBucket(raw: unknown): 'projects' | 'areas' | 'resources' | 'archive' {
+  const s = String(raw || '');
+  return s === 'projects' || s === 'areas' || s === 'resources' || s === 'archive' ? s : 'areas';
+}
+
 function reportBody(body: Record<string, unknown>) {
+  const para = warehouseParaBucket(body.para);
+  const paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128);
   return {
     name: requiredString(body.name, 'name', 1, 160),
     description: optionalString(body.description, 'description', 500),
     sql: sqlText(body.sql),
     limit: limitValue(body.limit),
+    para,
+    ...(paraNodeId ? { paraNodeId } : {}),
     ...(body.datasetId !== undefined ? { datasetId: datasetId(body.datasetId) } : {}),
   };
 }
@@ -163,8 +176,10 @@ function reportPatch(body: Record<string, unknown>): Partial<WarehouseReport> {
   if (body.sql !== undefined) patch.sql = sqlText(body.sql);
   if (body.limit !== undefined) patch.limit = limitValue(body.limit);
   if (body.datasetId !== undefined) patch.datasetId = datasetId(body.datasetId);
+  if (body.para !== undefined) patch.para = warehouseParaBucket(body.para);
+  if (body.paraNodeId !== undefined) patch.paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128) || undefined;
   if (!Object.keys(patch).length) {
-    throw apiError(400, 'invalid_request', 'provide at least one of name, description, sql, limit or datasetId');
+    throw apiError(400, 'invalid_request', 'provide at least one of name, description, sql, limit, datasetId, para or paraNodeId');
   }
   return patch;
 }
@@ -174,8 +189,10 @@ function dashboardPatch(body: Record<string, unknown>): Partial<WarehouseDashboa
   if (body.name !== undefined) patch.name = requiredString(body.name, 'name', 1, 160);
   if (body.description !== undefined) patch.description = optionalString(body.description, 'description', 500);
   if (body.widgets !== undefined) patch.widgets = widgetList(body.widgets);
+  if (body.para !== undefined) patch.para = warehouseParaBucket(body.para);
+  if (body.paraNodeId !== undefined) patch.paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128) || undefined;
   if (!Object.keys(patch).length) {
-    throw apiError(400, 'invalid_request', 'provide at least one of name, description or widgets');
+    throw apiError(400, 'invalid_request', 'provide at least one of name, description, widgets, para or paraNodeId');
   }
   return patch;
 }
@@ -584,10 +601,14 @@ export function registerWarehouseRoutes(app: Express, config: ServiceConfig): vo
     const { principal, client } = await writeContext(req, config);
     const body = (req.body || {}) as Record<string, unknown>;
     const widgetsList = widgetList(body.widgets);
+    const para = warehouseParaBucket(body.para);
+    const paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128);
     const dashboard = await createScoped<WarehouseDashboard>(client, COLLECTIONS.warehouseDashboards, principal, {
       name: requiredString(body.name, 'name', 1, 160),
       description: optionalString(body.description, 'description', 500),
       widgets: widgetsList,
+      para,
+      ...(paraNodeId ? { paraNodeId } : {}),
       visibility: 'private',
     } as any);
     for (const widget of widgetsList) {

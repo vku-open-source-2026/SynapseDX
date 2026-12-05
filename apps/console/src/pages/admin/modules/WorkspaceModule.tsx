@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Workspace lane: PARA folders, pages, new page creation and RAG knowledge sync. */
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Database, Edit3, Eye, FileText, FolderOpen, Plus, Trash2 } from 'lucide-react';
@@ -12,6 +12,7 @@ import { Button, Card, Chip, EmptyState, Field, Pill, Skeleton, inputClassName, 
 import { Modal } from '../../../components/Modal';
 import { MarkdownView } from '../../../components/workspaces/CollectionViews';
 import { useToastStore } from '../../../stores/toastStore';
+import type { ParaBucket, ParaTreeNode } from './DriveModule';
 
 interface WorkspaceItem {
   id: string;
@@ -31,6 +32,8 @@ interface PageItem {
   id: string;
   title: string;
   folder?: string;
+  paraNodeId?: string;
+  projectId?: string;
   markdown?: string;
   tags?: string[];
   updatedAt?: string;
@@ -38,44 +41,81 @@ interface PageItem {
   attachments?: AttachmentItem[];
 }
 
-export function WorkspaceModule() {
+export function WorkspaceModule({
+  product: _product,
+  embedded = false,
+}: {
+  product?: string;
+  embedded?: boolean;
+} = {}) {
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
   const [selectedPage, setSelectedPage] = useState<{ page: PageItem; workspaceName: string } | null>(null);
   const [editingPage, setEditingPage] = useState(false);
   const [editPageTitle, setEditPageTitle] = useState('');
-  const [editPageFolder, setEditPageFolder] = useState<'projects' | 'areas' | 'resources' | 'archive'>('resources');
+  const [editPageFolder, setEditPageFolder] = useState<ParaBucket>('resources');
+  const [editPageNodeId, setEditPageNodeId] = useState('');
   const [editPageMarkdown, setEditPageMarkdown] = useState('');
   const [pageMutateBusy, setPageMutateBusy] = useState(false);
   const [ragBusy, setRagBusy] = useState(false);
 
+  const [paraFilter, setParaFilter] = useState<ParaBucket | 'all'>('all');
+  const [search, setSearch] = useState('');
+
   const [createWsOpen, setCreateWsOpen] = useState(false);
   const [wsName, setWsName] = useState('');
-  const [wsPara, setWsPara] = useState<'projects' | 'areas' | 'resources' | 'archive'>('projects');
+  const [wsPara, setWsPara] = useState<ParaBucket>('projects');
   const [wsVisibility, setWsVisibility] = useState<'team' | 'private'>('team');
   const [createWsBusy, setCreateWsBusy] = useState(false);
 
+  const [editWs, setEditWs] = useState<WorkspaceItem | null>(null);
+  const [editWsName, setEditWsName] = useState('');
+  const [editWsPara, setEditWsPara] = useState<ParaBucket>('projects');
+  const [editWsVisibility, setEditWsVisibility] = useState<'team' | 'private'>('team');
+  const [wsMutateBusy, setWsMutateBusy] = useState(false);
+
   const [createForWs, setCreateForWs] = useState<WorkspaceItem | null>(null);
   const [pageTitle, setPageTitle] = useState('');
-  const [pageFolder, setPageFolder] = useState<'projects' | 'areas' | 'resources' | 'archive'>('resources');
+  const [pageFolder, setPageFolder] = useState<ParaBucket>('resources');
+  const [pageNodeId, setPageNodeId] = useState('');
   const [pageMarkdown, setPageMarkdown] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
+
+  const paraHub = useQuery({
+    queryKey: ['para-hub'],
+    queryFn: () => api.get<{ nodes?: ParaTreeNode[] }>('/v1/capabilities/para/hub'),
+    retry: false,
+  });
+
+  const treeNodes = paraHub.data?.nodes ?? [];
+  const nodesByBucket = useMemo(() => {
+    const map: Record<ParaBucket, ParaTreeNode[]> = {
+      projects: [],
+      areas: [],
+      resources: [],
+      archive: [],
+    };
+    for (const node of treeNodes) {
+      map[node.para].push(node);
+    }
+    return map;
+  }, [treeNodes]);
+  const nodeNameMap = useMemo(() => new Map(treeNodes.map((n) => [n.id, n.name])), [treeNodes]);
 
   const workspaces = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get<{ items?: WorkspaceItem[] }>('/v1/capabilities/workspaces'),
     retry: false,
   });
-  const totalWorkspaces = workspaces.data?.items?.length ?? 0;
-  const items = (workspaces.data?.items ?? []).slice(0, 8);
+  const allWorkspaces = workspaces.data?.items ?? [];
 
   const pages = useQuery({
-    queryKey: ['workspaces', 'pages', items.map((item) => item.id).join(',')],
-    enabled: items.length > 0,
+    queryKey: ['workspaces', 'pages', allWorkspaces.map((item) => item.id).join(',')],
+    enabled: allWorkspaces.length > 0,
     queryFn: () =>
       Promise.all(
-        items.map((item) =>
+        allWorkspaces.map((item) =>
           api.get<{ items?: PageItem[] }>(`/v1/capabilities/workspaces/${encodeURIComponent(item.id)}/pages`),
         ),
       ),
@@ -83,17 +123,46 @@ export function WorkspaceModule() {
   });
   const pageSets = pages.data ?? [];
 
+  const visibleEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allWorkspaces
+      .map((ws, index) => {
+        const wsPages = pageSets[index]?.items ?? [];
+        const matchedPages = wsPages.filter((page) => {
+          const pFolder = (['projects', 'areas', 'resources', 'archive'].includes(page.folder || '')
+            ? page.folder
+            : ws.para || 'resources') as ParaBucket;
+          if (paraFilter !== 'all' && pFolder !== paraFilter) return false;
+          if (!q) return true;
+          return `${page.title} ${page.markdown || ''} ${(page.tags || []).join(' ')}`
+            .toLowerCase()
+            .includes(q);
+        });
+        const wsMatchesBucket = paraFilter === 'all' || ws.para === paraFilter;
+        const wsMatchesQuery = !q || ws.name.toLowerCase().includes(q);
+        const include = (wsMatchesBucket && wsMatchesQuery && (wsPages.length === 0 || !q)) || matchedPages.length > 0;
+        return { ws, wsPages: q || paraFilter !== 'all' ? matchedPages : wsPages, include };
+      })
+      .filter((entry) => entry.include);
+  }, [allWorkspaces, pageSets, paraFilter, search]);
+
   const indexWikiToRag = async (page: PageItem) => {
     if (!page.markdown?.trim() || ragBusy) return;
     setRagBusy(true);
     try {
+      const paraBucket: ParaBucket = ['projects', 'areas', 'resources', 'archive'].includes(page.folder || '')
+        ? (page.folder as ParaBucket)
+        : 'resources';
       const res = await api.post<{ chunks?: number }>('/v1/capabilities/rag/documents', {
         title: `[Wiki SOP] ${page.title}`.slice(0, 230),
         sourceType: 'wiki',
         sourceId: page.id,
+        para: paraBucket,
+        ...(page.paraNodeId ? { paraNodeId: page.paraNodeId } : {}),
         text: page.markdown,
       });
       void queryClient.invalidateQueries({ queryKey: ['rag-documents'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
       push(`Đã đồng bộ trang Wiki vào Kho tri thức AI RAG (${res.chunks ?? 1} đoạn).`);
     } catch (failure) {
       push(formatApiError(failure, t('Không thể nạp trang Wiki vào RAG.', 'The wiki page could not be indexed.')), 'bad');
@@ -113,6 +182,7 @@ export function WorkspaceModule() {
         visibility: wsVisibility,
       });
       void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
       push(`Đã tạo không gian "${wsName.trim()}" (${wsPara}).`);
       setWsName('');
       setCreateWsOpen(false);
@@ -120,6 +190,43 @@ export function WorkspaceModule() {
       push(formatApiError(failure, t('Không thể tạo workspace.', 'Workspace creation failed.')), 'bad');
     } finally {
       setCreateWsBusy(false);
+    }
+  };
+
+  const handleUpdateWorkspace = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editWs || !editWsName.trim() || wsMutateBusy) return;
+    setWsMutateBusy(true);
+    try {
+      await api.patch(`/v1/capabilities/workspaces/${encodeURIComponent(editWs.id)}`, {
+        name: editWsName.trim(),
+        para: editWsPara,
+        visibility: editWsVisibility,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
+      setEditWs(null);
+      push('Đã cập nhật không gian Wiki.');
+    } catch (failure) {
+      push(formatApiError(failure, 'Không thể cập nhật workspace.'), 'bad');
+    } finally {
+      setWsMutateBusy(false);
+    }
+  };
+
+  const handleDeleteWorkspace = async (ws: WorkspaceItem) => {
+    if (wsMutateBusy) return;
+    setWsMutateBusy(true);
+    try {
+      await api.del(`/v1/capabilities/workspaces/${encodeURIComponent(ws.id)}`);
+      void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
+      if (editWs?.id === ws.id) setEditWs(null);
+      push(`Đã xóa không gian "${ws.name}".`);
+    } catch (failure) {
+      push(formatApiError(failure, 'Không thể xóa workspace.'), 'bad');
+    } finally {
+      setWsMutateBusy(false);
     }
   };
 
@@ -133,11 +240,22 @@ export function WorkspaceModule() {
         {
           title: editPageTitle.trim(),
           folder: editPageFolder,
+          paraNodeId: editPageNodeId || '',
           markdown: editPageMarkdown,
         },
       );
       void queryClient.invalidateQueries({ queryKey: ['workspaces', 'pages'] });
-      setSelectedPage({ page: res.page ?? { ...selectedPage.page, title: editPageTitle.trim(), folder: editPageFolder, markdown: editPageMarkdown }, workspaceName: selectedPage.workspaceName });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
+      setSelectedPage({
+        page: res.page ?? {
+          ...selectedPage.page,
+          title: editPageTitle.trim(),
+          folder: editPageFolder,
+          paraNodeId: editPageNodeId || undefined,
+          markdown: editPageMarkdown,
+        },
+        workspaceName: selectedPage.workspaceName,
+      });
       setEditingPage(false);
       push('Đã cập nhật trang Wiki.');
     } catch (failure) {
@@ -153,6 +271,7 @@ export function WorkspaceModule() {
     try {
       await api.del(`/v1/capabilities/pages/${encodeURIComponent(pageId)}`);
       void queryClient.invalidateQueries({ queryKey: ['workspaces', 'pages'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
       setSelectedPage(null);
       setEditingPage(false);
       push('Đã xóa trang Wiki.');
@@ -171,13 +290,16 @@ export function WorkspaceModule() {
       await api.post(`/v1/capabilities/workspaces/${encodeURIComponent(createForWs.id)}/pages`, {
         title: pageTitle.trim(),
         folder: pageFolder,
+        ...(pageNodeId ? { paraNodeId: pageNodeId } : {}),
         tags: ['sop', pageFolder],
         markdown: pageMarkdown,
       });
       void queryClient.invalidateQueries({ queryKey: ['workspaces', 'pages'] });
+      void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
       push(t(`Đã tạo trang Wiki "${pageTitle.trim()}".`, `Created wiki page "${pageTitle.trim()}".`));
       setCreateForWs(null);
       setPageTitle('');
+      setPageNodeId('');
       setPageMarkdown('');
     } catch (failure) {
       push(formatApiError(failure, t('Không thể tạo trang Wiki.', 'The wiki page could not be created.')), 'bad');
@@ -200,22 +322,53 @@ export function WorkspaceModule() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {totalWorkspaces > 8 ? (
-            <p className="text-xs text-dx-muted">
-              {t(`Đang hiển thị 8 / ${totalWorkspaces} workspace`, `Showing 8 of ${totalWorkspaces} workspaces`)}
-            </p>
+          {!embedded ? (
+            <Link
+              to="/admin/modules"
+              search={{ module: undefined } as never}
+              hash="drive"
+              className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+            >
+              P.A.R.A Drive ↗
+            </Link>
           ) : null}
-          <Link
-            to="/admin/modules"
-            search={{ module: undefined } as never}
-            hash="drive"
-            className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
-          >
-            P.A.R.A Drive ↗
-          </Link>
           <Button variant="primary" onClick={() => setCreateWsOpen(true)}>
             <Plus size={14} aria-hidden="true" /> Tạo Workspace P.A.R.A
           </Button>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Tìm theo tên Workspace, tiêu đề Wiki, nội dung hoặc thẻ…"
+          className={`${inputClassName} min-w-[220px] flex-1`}
+        />
+        <div className="flex flex-wrap items-center gap-1">
+          {(
+            [
+              { id: 'all', label: 'Tất cả' },
+              { id: 'projects', label: '[P] Projects' },
+              { id: 'areas', label: '[A] Areas' },
+              { id: 'resources', label: '[R] Resources' },
+              { id: 'archive', label: '[A] Archive' },
+            ] as const
+          ).map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setParaFilter(chip.id)}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                paraFilter === chip.id
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                  : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg'
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -235,11 +388,11 @@ export function WorkspaceModule() {
             </Button>
           }
         />
-      ) : items.length === 0 ? (
+      ) : visibleEntries.length === 0 ? (
         <EmptyState
           icon={<FolderOpen size={26} aria-hidden="true" />}
           title="No workspace yet"
-          message={t('Chưa có không gian làm việc nào được tạo cho ứng dụng này.', 'Create a workspace to organize PARA folders and wiki pages.')}
+          message={t('Chưa có không gian làm việc nào phù hợp bộ lọc.', 'Create a workspace to organize PARA folders and wiki pages.')}
         />
       ) : (
         <div className="space-y-4">
@@ -252,9 +405,7 @@ export function WorkspaceModule() {
             </p>
           ) : null}
           <div className="grid gap-4 lg:grid-cols-2">
-            {items.map((ws, index) => {
-              const allWsPages = pageSets[index]?.items ?? [];
-              const wsPages = allWsPages;
+            {visibleEntries.map(({ ws, wsPages }) => {
               return (
                 <Card key={ws.id} className="p-5">
                   <div className="flex items-start justify-between gap-3">
@@ -265,19 +416,50 @@ export function WorkspaceModule() {
                       <div>
                         <p className="font-semibold text-dx-fg">{ws.name}</p>
                         <p className="text-xs text-dx-muted">
-                          {ws.para || 'para'} · {ws.visibility || 'private'} · {allWsPages.length} page
-                          {allWsPages.length === 1 ? '' : 's'}
+                          {ws.para || 'para'} · {ws.visibility || 'private'} · {wsPages.length} page
+                          {wsPages.length === 1 ? '' : 's'}
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {ws.owner ? <Chip>{ws.owner}</Chip> : null}
+                      <button
+                        type="button"
+                        title="Sửa Workspace"
+                        onClick={() => {
+                          setEditWs(ws);
+                          setEditWsName(ws.name);
+                          setEditWsPara(
+                            (['projects', 'areas', 'resources', 'archive'].includes(ws.para || '')
+                              ? ws.para
+                              : 'projects') as ParaBucket,
+                          );
+                          setEditWsVisibility(ws.visibility === 'private' ? 'private' : 'team');
+                        }}
+                        className="rounded-lg p-1.5 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                      >
+                        <Edit3 size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Xóa Workspace"
+                        disabled={wsMutateBusy}
+                        onClick={() => void handleDeleteWorkspace(ws)}
+                        className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 size={13} />
+                      </button>
                       <Button
                         type="button"
                         variant="ghost"
                         onClick={() => {
                           setCreateForWs(ws);
-                          setPageFolder((['projects', 'areas', 'resources', 'archive'].includes(ws.para || '') ? ws.para : 'resources') as 'resources');
+                          setPageFolder(
+                            (['projects', 'areas', 'resources', 'archive'].includes(ws.para || '')
+                              ? ws.para
+                              : 'resources') as ParaBucket,
+                          );
+                          setPageNodeId('');
                         }}
                       >
                         <Plus size={13} aria-hidden="true" /> {t('Tạo trang', 'New page')}
@@ -300,7 +482,8 @@ export function WorkspaceModule() {
                             <span className="min-w-0">
                               <span className="block truncate font-medium">{page.title}</span>
                               <span className="block truncate text-[11px] text-slate-400">
-                                {page.folder || 'root'} · v{page.versions?.length || 0} history
+                                {page.folder || 'root'}
+                                {page.paraNodeId ? ` · ${nodeNameMap.get(page.paraNodeId) || page.paraNodeId}` : ''} · v{page.versions?.length || 0} history
                               </span>
                             </span>
                           </button>
@@ -311,7 +494,7 @@ export function WorkspaceModule() {
                             <button
                               type="button"
                               onClick={() => setSelectedPage({ page, workspaceName: ws.name })}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-dx-line dark:bg-dx-surface dark:text-dx-fg"
                             >
                               <Eye size={12} /> Xem
                             </button>
@@ -337,16 +520,33 @@ export function WorkspaceModule() {
         {selectedPage ? (
           editingPage ? (
             <form onSubmit={handleUpdatePage} className="grid gap-3">
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-3">
                 <Field label="Tiêu đề trang" required>
                   <input className={inputClassName} value={editPageTitle} onChange={(e) => setEditPageTitle(e.target.value)} required />
                 </Field>
                 <Field label="Thư mục P.A.R.A">
-                  <select className={selectClassName} value={editPageFolder} onChange={(e) => setEditPageFolder(e.target.value as 'projects' | 'areas' | 'resources' | 'archive')}>
+                  <select
+                    className={selectClassName}
+                    value={editPageFolder}
+                    onChange={(e) => {
+                      setEditPageFolder(e.target.value as ParaBucket);
+                      setEditPageNodeId('');
+                    }}
+                  >
                     <option value="projects">projects</option>
                     <option value="areas">areas</option>
                     <option value="resources">resources</option>
                     <option value="archive">archive</option>
+                  </select>
+                </Field>
+                <Field label="Nhánh con P.A.R.A">
+                  <select className={selectClassName} value={editPageNodeId} onChange={(e) => setEditPageNodeId(e.target.value)}>
+                    <option value="">Mặc định theo [{editPageFolder.toUpperCase()}]</option>
+                    {(nodesByBucket[editPageFolder] || []).map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.name}
+                      </option>
+                    ))}
                   </select>
                 </Field>
               </div>
@@ -363,6 +563,9 @@ export function WorkspaceModule() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill tone="ok">{selectedPage.page.folder || 'root'}</Pill>
+                  {selectedPage.page.paraNodeId ? (
+                    <Chip>{nodeNameMap.get(selectedPage.page.paraNodeId) || selectedPage.page.paraNodeId}</Chip>
+                  ) : null}
                   {(selectedPage.page.tags || []).map((tag) => (
                     <span
                       key={tag}
@@ -377,7 +580,12 @@ export function WorkspaceModule() {
                     variant="ghost"
                     onClick={() => {
                       setEditPageTitle(selectedPage.page.title);
-                      setEditPageFolder((['projects', 'areas', 'resources', 'archive'].includes(selectedPage.page.folder || '') ? selectedPage.page.folder : 'resources') as 'resources');
+                      setEditPageFolder(
+                        (['projects', 'areas', 'resources', 'archive'].includes(selectedPage.page.folder || '')
+                          ? selectedPage.page.folder
+                          : 'resources') as ParaBucket,
+                      );
+                      setEditPageNodeId(selectedPage.page.paraNodeId || '');
                       setEditPageMarkdown(selectedPage.page.markdown || '');
                       setEditingPage(true);
                     }}
@@ -425,7 +633,7 @@ export function WorkspaceModule() {
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Phân loại P.A.R.A">
-              <select className={selectClassName} value={wsPara} onChange={(e) => setWsPara(e.target.value as 'projects' | 'areas' | 'resources' | 'archive')}>
+              <select className={selectClassName} value={wsPara} onChange={(e) => setWsPara(e.target.value as ParaBucket)}>
                 <option value="projects">Projects (Dự án có thời hạn)</option>
                 <option value="areas">Areas (Vùng trách nhiệm liên tục)</option>
                 <option value="resources">Resources (Tài nguyên / SOP)</option>
@@ -446,6 +654,34 @@ export function WorkspaceModule() {
         </form>
       </Modal>
 
+      <Modal open={Boolean(editWs)} onClose={() => setEditWs(null)} dismissible={!wsMutateBusy} title="Cập nhật không gian Wiki" eyebrow="EDIT WORKSPACE">
+        <form onSubmit={handleUpdateWorkspace} className="grid gap-3">
+          <Field label="Tên Workspace" required>
+            <input className={inputClassName} value={editWsName} onChange={(e) => setEditWsName(e.target.value)} required autoFocus />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Phân loại P.A.R.A">
+              <select className={selectClassName} value={editWsPara} onChange={(e) => setEditWsPara(e.target.value as ParaBucket)}>
+                <option value="projects">Projects</option>
+                <option value="areas">Areas</option>
+                <option value="resources">Resources</option>
+                <option value="archive">Archive</option>
+              </select>
+            </Field>
+            <Field label="Phạm vi truy cập">
+              <select className={selectClassName} value={editWsVisibility} onChange={(e) => setEditWsVisibility(e.target.value as 'team' | 'private')}>
+                <option value="team">Team</option>
+                <option value="private">Private</option>
+              </select>
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={wsMutateBusy} onClick={() => setEditWs(null)}>Hủy</Button>
+            <Button type="submit" variant="primary" disabled={wsMutateBusy || !editWsName.trim()}>Lưu Workspace</Button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal
         open={Boolean(createForWs)}
         onClose={() => setCreateForWs(null)}
@@ -454,7 +690,7 @@ export function WorkspaceModule() {
         wide
       >
         <form onSubmit={handleCreatePage} className="grid gap-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Tiêu đề trang" required>
               <input
                 className={inputClassName}
@@ -469,12 +705,25 @@ export function WorkspaceModule() {
               <select
                 className={selectClassName}
                 value={pageFolder}
-                onChange={(e) => setPageFolder(e.target.value as 'projects' | 'areas' | 'resources' | 'archive')}
+                onChange={(e) => {
+                  setPageFolder(e.target.value as ParaBucket);
+                  setPageNodeId('');
+                }}
               >
                 <option value="projects">projects</option>
                 <option value="areas">areas</option>
                 <option value="resources">resources</option>
                 <option value="archive">archive</option>
+              </select>
+            </Field>
+            <Field label="Nhánh con P.A.R.A">
+              <select className={selectClassName} value={pageNodeId} onChange={(e) => setPageNodeId(e.target.value)}>
+                <option value="">Mặc định theo [{pageFolder.toUpperCase()}]</option>
+                {(nodesByBucket[pageFolder] || []).map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
               </select>
             </Field>
           </div>

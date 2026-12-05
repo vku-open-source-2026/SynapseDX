@@ -49,6 +49,8 @@ interface AgentRunRecord {
 interface RagDocumentRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
   title: string; sourceType: string; sourceId: string; acl: string[]; text: string;
+  para?: 'projects' | 'areas' | 'resources' | 'archive';
+  paraNodeId?: string;
 }
 interface RagChunkRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
@@ -483,9 +485,18 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     const b = (req.body || {}) as Record<string, unknown>;
     const text = requiredString(b.text, 'text', 1, 500_000);
     const acl = stringArray(b.acl, 'acl', 100);
+    const rawPara = String(b.para || '');
+    const para: 'projects' | 'areas' | 'resources' | 'archive' =
+      rawPara === 'projects' || rawPara === 'areas' || rawPara === 'resources' || rawPara === 'archive'
+        ? rawPara
+        : 'resources';
+    const paraNodeId =
+      optionalString(b.paraNodeId, 'paraNodeId', 128) || (para === 'resources' ? 'res:knowledge' : undefined);
     const docRecord = await createScoped(client, COLLECTIONS.ragDocuments, principal, {
       title: requiredString(b.title, 'title', 1, 240), sourceType: optionalString(b.sourceType, 'sourceType', 64) || 'manual',
       sourceId: optionalString(b.sourceId, 'sourceId', 256) || newId(), acl, text,
+      para,
+      ...(paraNodeId ? { paraNodeId } : {}),
     } as any) as unknown as RagDocumentRecord;
     const pieces: Array<{ index: number; text: string }> = [];
     for (let offset = 0, index = 0; offset < text.length; offset += 350, index++) {

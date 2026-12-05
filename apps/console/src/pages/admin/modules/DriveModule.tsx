@@ -115,7 +115,16 @@ const KIND_META: Record<ParaAssetKind, { label: string; tone: 'ok' | 'warn' | 'b
   snapshot: { label: 'Snapshot WORM', tone: 'bad' },
 };
 
-const RECLASSIFIABLE_KINDS = new Set<ParaAssetKind>(['file', 'dataset', 'form', 'report', 'dashboard']);
+const RECLASSIFIABLE_KINDS = new Set<ParaAssetKind>([
+  'file',
+  'dataset',
+  'wiki',
+  'form',
+  'report',
+  'dashboard',
+  'warehouse',
+  'rag',
+]);
 
 interface DriveFile {
   id: string;

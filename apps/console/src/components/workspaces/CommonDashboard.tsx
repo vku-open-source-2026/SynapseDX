@@ -46,6 +46,7 @@ interface OverviewResponse {
   };
   ocr: { jobs: number; fields: number; autoFields: number; autoPct: number };
   inbox: { total: number; unread: number };
+  knowledge?: { wikiPages: number; files: number; wormLocked: number };
   automation: {
     taskCompletionPct: number;
     processCompletionPct: number;
@@ -126,12 +127,13 @@ export function CommonDashboard({ product }: { product?: string }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const openSection = (sectionId: string) => {
-    const app = product === "sos" ? "sos" : "city";
+    const app: "city" | "sos" | undefined =
+      product === "sos" ? "sos" : product === "city" ? "city" : undefined;
     void navigate({
       to: "/workspace",
       search: {
         product: app,
-        page: `${app}-common-workspace`,
+        page: app ? `${app}-common-workspace` : undefined,
         section: sectionId,
         module: undefined,
         record: undefined,
@@ -220,6 +222,12 @@ export function CommonDashboard({ product }: { product?: string }) {
       ...overview.data?.ocr,
     },
     inbox: { total: 0, unread: 0, ...overview.data?.inbox },
+    knowledge: {
+      wikiPages: 0,
+      files: 0,
+      wormLocked: 0,
+      ...overview.data?.knowledge,
+    },
     automation: {
       taskCompletionPct: 0,
       processCompletionPct: 0,
@@ -523,9 +531,9 @@ export function CommonDashboard({ product }: { product?: string }) {
                     { id: "forms", title: `◆ Biểu mẫu & Quy trình`, sub: `${data.processes.instances} phiên chạy (${data.processes.running} đang chạy)`, x: 250, y: 48, w: 188, h: 56, section: "forms", tone: "border-amber-300 bg-amber-50/90 dark:border-amber-800 dark:bg-amber-950/40" },
                     { id: "hitl", title: `◆ Phê duyệt HITL (${data.approvals.pending} chờ)`, sub: "Quy tắc 4 mắt · ↺ Sửa lại", x: 250, y: 138, w: 188, h: 56, section: "forms", tone: "border-emerald-300 bg-emerald-50/90 dark:border-emerald-800 dark:bg-emerald-950/40" },
                     // Col 3: [D]
-                    { id: "wiki", title: "Wiki & SOP Tri thức", sub: "Chuẩn hoá · Vòng đời tài liệu", x: 490, y: 46, w: 188, h: 52, section: "workspace", tone: "border-teal-300 bg-teal-50/90 dark:border-teal-800 dark:bg-teal-950/40" },
+                    { id: "wiki", title: `Wiki & SOP (${data.knowledge?.wikiPages ?? 0} trang)`, sub: "Chuẩn P.A.R.A · Đồng bộ RAG", x: 490, y: 46, w: 188, h: 52, section: "workspace", tone: "border-teal-300 bg-teal-50/90 dark:border-teal-800 dark:bg-teal-950/40" },
                     { id: "reports", title: "Báo cáo & Thống kê", sub: "BI định kỳ & đánh giá hiệu quả", x: 490, y: 112, w: 188, h: 46, section: "reports", tone: "border-teal-300 bg-teal-50/90 dark:border-teal-800 dark:bg-teal-950/40" },
-                    { id: "files", title: "Hồ sơ & Tệp đính kèm", sub: "Tài liệu nguồn cho OCR / RAG", x: 490, y: 168, w: 188, h: 42, section: "files", tone: "border-cyan-300 bg-cyan-50/90 dark:border-cyan-800 dark:bg-cyan-950/40" },
+                    { id: "files", title: `P.A.R.A Drive (${data.knowledge?.files ?? 0} tệp)`, sub: `${data.knowledge?.wormLocked ?? 0} niêm phong WORM`, x: 490, y: 168, w: 188, h: 42, section: "files", tone: "border-cyan-300 bg-cyan-50/90 dark:border-cyan-800 dark:bg-cyan-950/40" },
                     // Col 4: [I]
                     { id: "ocr", title: `OCR Tự động (${data.ocr.jobs} jobs)`, sub: `${data.automation.ocrAutoPct}% trường tự động`, x: 730, y: 48, w: 196, h: 56, section: "ocr", tone: "border-sky-300 bg-sky-50/90 dark:border-sky-800 dark:bg-sky-950/40" },
                     { id: "assistant", title: "Trợ lý AI / RAG", sub: "Hỏi đáp Wiki · Gợi ý quy trình", x: 730, y: 138, w: 196, h: 56, section: "assistant", tone: "border-violet-300 bg-violet-50/90 dark:border-violet-800 dark:bg-violet-950/40" },

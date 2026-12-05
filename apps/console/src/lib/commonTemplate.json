@@ -37,7 +37,7 @@
         "target": "section:reports"
       },
       {
-        "label": "Files & attachments",
+        "label": "P.A.R.A Drive & Files",
         "target": "section:files"
       },
       {
@@ -531,6 +531,23 @@
         "required": true
       },
       {
+        "name": "folder",
+        "label": "P.A.R.A folder",
+        "type": "select",
+        "options": [
+          "projects",
+          "areas",
+          "resources",
+          "archive"
+        ],
+        "defaultValue": "resources"
+      },
+      {
+        "name": "paraNodeId",
+        "label": "P.A.R.A branch ID (optional)",
+        "type": "text"
+      },
+      {
         "name": "markdown",
         "label": "Page content",
         "type": "markdown",
@@ -564,6 +581,23 @@
         "label": "Page title",
         "type": "text",
         "required": true
+      },
+      {
+        "name": "folder",
+        "label": "P.A.R.A folder",
+        "type": "select",
+        "options": [
+          "projects",
+          "areas",
+          "resources",
+          "archive"
+        ],
+        "defaultValue": "resources"
+      },
+      {
+        "name": "paraNodeId",
+        "label": "P.A.R.A branch ID (optional)",
+        "type": "text"
       },
       {
         "name": "markdown",

@@ -40,6 +40,9 @@ import { Button } from "../ui";
 import { RuntimeWidgetCard } from "./RuntimeWidgetCard";
 import { CommonDashboard } from "./CommonDashboard";
 import { OcrModule } from "../../pages/admin/modules/OcrModule";
+import { WorkspaceModule } from "../../pages/admin/modules/WorkspaceModule";
+import { DriveModule } from "../../pages/admin/modules/DriveModule";
+import { ProjectsModule } from "../../pages/admin/modules/ProjectsModule";
 import {
   WorkspaceIcon,
   useWorkspaceIconPreference,
@@ -791,31 +794,35 @@ export function OperationalPage({
               ) : null}
             </div>
             <div className="flex gap-2">
-              {forms.some((widget) => widget.action === "create") ? (
-                <RegisteredOpenButton
-                  widgets={plugin.widgets}
-                  widget={forms.find((w) => w.action === "create")!}
-                  onBefore={() => setSelected(null)}
-                  variant="primary"
-                >
-                  <Plus size={15} />
-                  {m.workspace.newRecord}
-                </RegisteredOpenButton>
-              ) : null}
-              {forms.length ? (
-                <button
-                  type="button"
-                  aria-label={m.workspace.actions}
-                  title={m.workspace.availableActions}
-                  onClick={() => setActionsOpen(true)}
-                  className="flex items-center gap-2 rounded-lg border border-dx-line bg-dx-surface px-3.5 py-2 text-xs font-medium hover:bg-dx-subtle"
-                >
-                  <SlidersHorizontal size={14} />
-                  {m.workspace.actions}
-                  <span className="rounded-full bg-dx-subtle px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-dx-muted">
-                    {forms.length}
-                  </span>
-                </button>
+              {!(plugin.slug.endsWith("-common-workspace") && (active === "ocr" || active === "workspace" || active === "files" || active === "drive" || active === "projects")) ? (
+                <>
+                  {forms.some((widget) => widget.action === "create") ? (
+                    <RegisteredOpenButton
+                      widgets={plugin.widgets}
+                      widget={forms.find((w) => w.action === "create")!}
+                      onBefore={() => setSelected(null)}
+                      variant="primary"
+                    >
+                      <Plus size={15} />
+                      {m.workspace.newRecord}
+                    </RegisteredOpenButton>
+                  ) : null}
+                  {forms.length ? (
+                    <button
+                      type="button"
+                      aria-label={m.workspace.actions}
+                      title={m.workspace.availableActions}
+                      onClick={() => setActionsOpen(true)}
+                      className="flex items-center gap-2 rounded-lg border border-dx-line bg-dx-surface px-3.5 py-2 text-xs font-medium hover:bg-dx-subtle"
+                    >
+                      <SlidersHorizontal size={14} />
+                      {m.workspace.actions}
+                      <span className="rounded-full bg-dx-subtle px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-dx-muted">
+                        {forms.length}
+                      </span>
+                    </button>
+                  ) : null}
+                </>
               ) : null}
             </div>
           </div>
@@ -838,7 +845,7 @@ export function OperationalPage({
               ))}
             </div>
           ) : null}
-          {active === "tasks" ? (
+          {plugin.slug.endsWith("-common-workspace") && active === "tasks" ? (
             <CommonDashboard product={plugin.product} />
           ) : null}
           {action ? (
@@ -1138,7 +1145,8 @@ export function OperationalPage({
                 />
               )}
             </div>
-          ) : plugin.slug.endsWith("-common-workspace") && active === "ocr" ? (
+          ) : plugin.slug.endsWith("-common-workspace") &&
+            (active === "ocr" || active === "workspace" || active === "files" || active === "drive" || active === "projects") ? (
             <div className="space-y-5">
               <div className="grid grid-cols-12 gap-4">
                 {content
@@ -1149,15 +1157,23 @@ export function OperationalPage({
                     </div>
                   ))}
               </div>
-              <OcrModule product={plugin.product} embedded />
-              {content.some((widget) => widget.section === "ocr") ? (
+              {active === "ocr" ? (
+                <OcrModule product={plugin.product} embedded />
+              ) : active === "workspace" ? (
+                <WorkspaceModule product={plugin.product} embedded />
+              ) : active === "files" || active === "drive" ? (
+                <DriveModule product={plugin.product} mode="member" />
+              ) : (
+                <ProjectsModule />
+              )}
+              {content.some((widget) => widget.section === active) ? (
                 <details className="rounded-xl border border-dx-line bg-dx-surface px-4 py-3">
                   <summary className="cursor-pointer text-xs font-semibold text-dx-muted hover:text-dx-fg">
-                    Xem bảng dữ liệu LCDP thô (ocr-list / knowledge-list)
+                    Xem dữ liệu LCDP gốc ({active})
                   </summary>
                   <div className="mt-4 grid grid-cols-12 gap-4">
                     {content
-                      .filter((widget) => widget.section === "ocr")
+                      .filter((widget) => widget.section === active)
                       .map((widget) => (
                         <div key={widget.id} className="col-span-12">
                           {render(widget)}

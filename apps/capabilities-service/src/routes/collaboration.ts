@@ -103,6 +103,8 @@ interface PageRecord {
   title: string;
   markdown: string;
   folder: string;
+  paraNodeId?: string;
+  projectId?: string;
   tags: string[];
   versions: Array<{
     version: number;
@@ -698,15 +700,20 @@ export function registerCollaborationRoutes(
           "workspace editor permission required",
         );
       const body = (req.body || {}) as Record<string, unknown>;
+      const folder = ["projects", "areas", "resources", "archive"].includes(
+        String(body.folder),
+      )
+        ? String(body.folder)
+        : ws.para;
+      const paraNodeId = optionalString(body.paraNodeId, "paraNodeId", 128);
+      const projectId = optionalString(body.projectId, "projectId", 128);
       const page = (await createScoped(client, COLLECTIONS.pages, principal, {
         workspaceId: ws.id,
         title: requiredString(body.title, "title", 1, 240),
         markdown: String(body.markdown || "").slice(0, 200_000),
-        folder: ["projects", "areas", "resources", "archive"].includes(
-          String(body.folder),
-        )
-          ? String(body.folder)
-          : ws.para,
+        folder,
+        ...(paraNodeId ? { paraNodeId } : {}),
+        ...(projectId ? { projectId } : {}),
         tags: stringArray(body.tags, "tags", 30),
         versions: [],
         attachments: [],
@@ -847,6 +854,12 @@ export function registerCollaborationRoutes(
             String(body.folder),
           )
             ? { folder: String(body.folder) }
+            : {}),
+          ...(body.paraNodeId !== undefined
+            ? { paraNodeId: optionalString(body.paraNodeId, "paraNodeId", 128) || undefined }
+            : {}),
+          ...(body.projectId !== undefined
+            ? { projectId: optionalString(body.projectId, "projectId", 128) || undefined }
             : {}),
           ...(body.tags !== undefined
             ? { tags: stringArray(body.tags, "tags", 30) }
