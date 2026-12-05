@@ -622,8 +622,14 @@ signature cannot be produced.
 | POST | `/v1/capabilities/signatures` | write | `{kind: "file"\|"dataset-snapshot"\|"report"\|"approval"\|"payload", resourceId?, payload?, purpose?, keyId?, keyName?}` → `201` signature record. For a file the server re-reads the bytes and checks the stored SHA-256 before signing. Supports `Idempotency-Key`. |
 | GET | `/v1/capabilities/signatures` | verified | Tenant list (`kind`, `status`, `resourceId`, pagination). |
 | GET | `/v1/capabilities/signatures/:id` | verified | Signature record plus the signed JSON snapshot (non-file kinds). |
-| POST | `/v1/capabilities/signatures/:id/verify` | verified | `{valid, trusted, reason?, payloadHash, currentHash?, resourceMatch, signature}`. `trusted:false` when the key was revoked, the signature was revoked, or the current artifact no longer matches. |
+| POST | `/v1/capabilities/signatures/:id/verify` | verified | `{valid, trusted, reason?, payloadHash, currentHash?, resourceMatch, timestampStatus, timestampGenTime?, signature}`. `trusted:false` when the signature was revoked, the current artifact no longer matches, or a revoked key lacks a valid RFC 3161 timestamp before revocation. |
 | POST | `/v1/capabilities/signatures/:id/revoke` | write | `{reason}` → marks the record `revoked`; requires the signer or an organization administrator. |
+
+The envelope carries an optional `timestamp` object (`type: RFC3161`,
+`status`, `genTime`, `tsa`, `token`). Tier-1 obtains and verifies it after
+signing; Tier-2 stores it verbatim and exposes `timestampStatus` in list/detail.
+With a valid token before `revokedAt`, a signature from a revoked key remains
+historically trusted; without one it is untrusted.
 
 DSS period close (`POST /v1/capabilities/dss/period-close`) signs both the CSV
 and PDF artifacts after `verifiedDssBytes` succeeds and returns

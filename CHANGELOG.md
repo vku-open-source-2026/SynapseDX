@@ -6,6 +6,11 @@ Keep a Changelog format and version tags use Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **RFC 3161 timestamp display for evidence.** Signature records expose
+  `timestampStatus`/`timestampGenTime`; the Drive signature panel shows TSA
+  time and verification explains whether trusted time is present. A valid
+  timestamp before revocation keeps historical evidence trusted; a late or
+  missing token remains untrusted.
 - **Evidence signatures on Tier-1 keys.** Files, legal dataset snapshots,
   reports, approvals and inline payloads can be signed through
   `POST /v1/capabilities/signatures`; verification re-reads the current object,

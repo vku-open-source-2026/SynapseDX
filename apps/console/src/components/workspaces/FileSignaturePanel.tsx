@@ -17,6 +17,9 @@ interface SignatureSummary {
   signedAt: string;
   signedBy: string;
   signerKind: 'user' | 'service';
+  timestampStatus?: 'none' | 'valid' | 'invalid' | 'failed';
+  timestampGenTime?: string;
+  timestampTsa?: string;
   revokedAt?: string;
   revokedBy?: string;
   revokeReason?: string;
@@ -29,6 +32,8 @@ interface Verification {
   reason?: string;
   resourceMatch?: boolean | null;
   keyStatus?: string;
+  timestampStatus?: 'none' | 'valid' | 'invalid' | 'failed';
+  timestampGenTime?: string;
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -72,7 +77,12 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
       `/v1/capabilities/signatures/${encodeURIComponent(id)}/verify`, {},
     ),
     onSuccess: result => {
-      if (result.valid && result.trusted) notify('Chữ ký hợp lệ và tệp hiện tại khớp với bản đã ký', 'ok');
+      if (result.valid && result.trusted) notify(
+        result.timestampStatus === 'valid'
+          ? `Chữ ký hợp lệ, tệp khớp bản đã ký và có timestamp TSA ${result.timestampGenTime ? timeLabel(result.timestampGenTime) : ''}`
+          : 'Chữ ký hợp lệ và tệp hiện tại khớp với bản đã ký (chưa có timestamp tin cậy)',
+        'ok',
+      );
       else notify(REASON_LABELS[result.reason || ''] || 'Chữ ký không còn được tin cậy', 'bad');
     },
     onError: error => notify(formatApiError(error, 'Không thể xác minh chữ ký.'), 'bad'),
@@ -111,6 +121,7 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
         {latest ? <p className="mt-1 break-words text-xs text-dx-muted">
           Ký bởi {latest.signedBy} · {timeLabel(latest.signedAt)} · khóa {latest.envelope?.keyName || latest.envelope?.keyId || '—'}
           {latest.revokedAt ? ` · thu hồi ${timeLabel(latest.revokedAt)}` : ''}
+          {latest.timestampStatus === 'valid' && latest.timestampGenTime ? ` · TSA ${timeLabel(latest.timestampGenTime)}` : ''}
         </p> : <p className="mt-1 text-xs text-dx-muted">
           Ký sau khi tệp đã được tải lên và đối chiếu SHA-256. Chữ ký không thay đổi tệp gốc.
         </p>}

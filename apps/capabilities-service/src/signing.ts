@@ -28,6 +28,18 @@ export interface SignatureEnvelope {
   signer: { kind: 'user' | 'service'; orgId: string; userId?: string; accountId?: string };
   keyFingerprint: string;
   signature: string;
+  timestamp?: {
+    type: 'RFC3161';
+    status: 'none' | 'valid' | 'invalid' | 'failed';
+    token?: string;
+    genTime?: string;
+    tsa?: string;
+    hashAlgorithm?: string;
+    messageImprint?: string;
+    verifiedAt?: string;
+    error?: string;
+    certChainPem?: string;
+  };
 }
 
 export interface SignatureRecord {
