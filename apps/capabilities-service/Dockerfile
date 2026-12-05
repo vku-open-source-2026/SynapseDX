@@ -16,6 +16,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-vie \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+COPY licenses/Liberation-Mono.txt /usr/share/licenses/synapsedx/Liberation-Mono.txt
 COPY --from=build /workspace/package*.json ./
 COPY --from=build /workspace/node_modules ./node_modules
 COPY --from=build /workspace/apps/capabilities-service/dist ./apps/capabilities-service/dist

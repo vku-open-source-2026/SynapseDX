@@ -20,3 +20,5 @@ include the full Apache-2.0 LICENSE and this notice directory; dependency
 versions are pinned in the committed npm and Cargo lockfiles.
 
 Lucide React includes Feather icons by Cole Bemis. See Lucide-Feather.txt for both license texts.
+
+DSS PDF reports embed Liberation Mono font subsets. Copyright and SIL Open Font License terms are in Liberation-Mono.txt.
