@@ -3,21 +3,22 @@
 // @vitest-environment jsdom
 import * as React from "react";
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { api } from '../src/lib/api';
 import { DxPortalView } from '../src/components/workspaces/DxPortalView';
-import { hpdiScores } from '../src/components/workspaces/HpdiDashboard';
+import { HpdiDashboard, hpdiScores } from '../src/components/workspaces/HpdiDashboard';
 
-function show(initialTab: 'portal' | 'hpdi' | 'multitask') {
+function show(view: 'home' | 'hpdi' | 'multitask', draftScope?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}>
-    <DxPortalView initialTab={initialTab} grantedApps={[]} onOpenChat={vi.fn()}
-      onSelectApp={vi.fn()} onOpenDrive={vi.fn()} onOpenSection={vi.fn()} />
+  return render(<QueryClientProvider client={client}>
+    {view === 'hpdi' ? <HpdiDashboard draftScope={draftScope} /> :
+      <DxPortalView view={view} grantedApps={[]} cacheScope="test" canReadWiki onOpenInbox={vi.fn()}
+        onSelectApp={vi.fn()} onOpenDrive={vi.fn()} />}
   </QueryClientProvider>);
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 it('keeps unavailable DSS rates distinct from zero and leaves DTI scores unfilled', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
@@ -42,7 +43,7 @@ it('shows successful portal sources beside a failed source', async () => {
     if (path.includes('/files?')) return { items: [{ id: 'f1', filename: 'SOP.pdf' }] };
     return { items: [] };
   });
-  show('portal');
+  show('home');
   expect(await screen.findByText('SOP.pdf')).toBeTruthy();
   expect(await screen.findByText('Đã đọc')).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toContain('Approvals unavailable');
@@ -61,4 +62,23 @@ it('never renders empty board counts while records load or fail', async () => {
   rejectRecords(new Error('Records unavailable'));
   expect((await screen.findByRole('alert')).textContent).toContain('Records unavailable');
   expect(screen.queryByText('Trống')).toBeNull();
+});
+
+
+it('restores a radar draft for the same member and tenant, and keeps drafts separate', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    activeSource: { label: 'Tasks' }, lagging: { totalReceived: 0, completionRatePct: null },
+    leading: { pendingApprovals: 0 },
+  });
+  const first = show('hpdi', 'org-a:member');
+  const earned = () => screen.getAllByLabelText('Điểm đạt') as HTMLInputElement[];
+  fireEvent.change(earned()[0], { target: { value: '8' } });
+  first.unmount();
+  const second = show('hpdi', 'org-b:member');
+  expect(earned()[0].value).toBe('');
+  second.unmount();
+  show('hpdi', 'org-a:member');
+  expect(earned()[0].value).toBe('8');
+  fireEvent.click(screen.getByRole('button', { name: 'Xóa điểm đã nhập' }));
+  expect(earned()[0].value).toBe('');
 });

@@ -9,7 +9,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
-  Layers,
   LogOut,
   Menu,
   RefreshCw,
@@ -24,6 +23,8 @@ import { InstalledPluginsContext } from "../components/workspaces/InstalledPlugi
 import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
 import { DxPortalView } from "../components/workspaces/DxPortalView";
+import { ExecutiveDssDashboard } from "../components/workspaces/ExecutiveDssDashboard";
+import { HpdiDashboard } from "../components/workspaces/HpdiDashboard";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
 import { DriveModule } from "./admin/modules/DriveModule";
 import { fetchChatRooms } from "../lib/chatApi";
@@ -88,9 +89,9 @@ const APPS: Record<
   },
 };
 
-const DX_PORTAL_THEME = {
-  name: "DX-Portal",
-  label: "Cổng Tổ chức · H → P → D → I",
+const ORGANIZATION_THEME = {
+  name: "Workspace",
+  label: "Không gian tổ chức",
   icon: "layers" as WorkspaceIconName,
   color: "bg-indigo-600",
   ink: "text-indigo-600",
@@ -139,8 +140,8 @@ export function WorkspacePage() {
       ? search.product
       : undefined;
   const app: "dx" | "city" | "sos" = activeApp ?? "dx";
-  const isPortalMode = !activeApp;
-  const granted = isPortalMode || (!!activeApp && apps.includes(activeApp));
+  const isOrganizationView = !activeApp;
+  const granted = isOrganizationView || (!!activeApp && apps.includes(activeApp));
   const chatSummary = useQuery({
     queryKey: ["chat-rooms", scope],
     queryFn: fetchChatRooms,
@@ -161,7 +162,6 @@ export function WorkspacePage() {
   const isChatView = currentSection === "chat";
   const isDriveView = currentSection === "drive";
   const isMultitaskView = currentSection === "multitask";
-  const [multitaskState, setMultitaskState] = useState<{ tab?: "portal" | "multitask"; datasetId?: string }>({});
   const modules = MODULE_CATALOG.filter(
     (module) =>
       module.id !== "chat" &&
@@ -177,20 +177,33 @@ export function WorkspacePage() {
           ),
       ),
   );
-  const directModule =
-    isPortalMode && !search.page
-      ? MODULE_CATALOG.find(
-          (m) =>
-            m.id === currentSection &&
-            m.id !== "chat" &&
-            m.id !== "drive",
-        )
-      : undefined;
-  const selectedModule = isCommon
-    ? modules.find((module) => module.id === currentSection)
-    : directModule;
-  const theme = activeApp ? APPS[activeApp] : DX_PORTAL_THEME;
-  const go = (product?: "city" | "sos", slug?: string, module?: string, replace = false) => {
+  const organizationModules = new Set(access.data?.organizationModules ?? access.data?.modules ?? []);
+  const organizationTools = [
+    { id: "chat", label: "Chat nhóm", icon: "message-square", permission: "chat" },
+    { id: "drive", label: "Kho tài liệu P.A.R.A", icon: "folder-open", permission: "drive" },
+    { id: "multitask", label: "Bảng công việc theo dataset", icon: "clipboard-check", permission: "tasks" },
+    { id: "dss", label: "Điều hành DSS", icon: "bar-chart", permission: "reports" },
+    { id: "hpdi", label: "Radar HPDI", icon: "bar-chart", permission: "reports" },
+  ] as const;
+  const visibleOrganizationTools = organizationTools.filter(tool => organizationModules.has(tool.permission));
+  const visibleOrganizationModules = MODULE_CATALOG.filter(module =>
+    module.id !== "chat" && module.id !== "drive" && organizationModules.has(module.id));
+  const organizationTool = visibleOrganizationTools.find(tool => tool.id === currentSection);
+  const selectedModule = isOrganizationView
+    ? visibleOrganizationModules.find(module => !search.page && module.id === currentSection)
+    : isCommon ? modules.find(module => module.id === currentSection) : undefined;
+  const unavailableOrganizationSection = isOrganizationView && (
+    (search.page && !page) || (currentSection && !organizationTool && !selectedModule && !page)
+  );
+  const theme = activeApp ? APPS[activeApp] : ORGANIZATION_THEME;
+  const sectionLabel = isOrganizationView
+    ? organizationTool?.label || selectedModule?.label || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
+    : isChatView ? "Chat & Hộp thư" : isDriveView ? "P.A.R.A Data Tree" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
+  const radarDraftKey = context?.user?.id && context.tenant ? JSON.stringify([context.tenant, context.user.id]) : undefined;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeApp, search.page, currentSection]);
+  const go = (product?: "city" | "sos", slug?: string, module?: string, dataset?: string) => {
     setMobile(false);
     setSwitcher(false);
     void navigate({
@@ -200,21 +213,16 @@ export function WorkspacePage() {
       search: {
         product,
         page: slug,
-        module,
+        module: undefined,
         section: module,
         record: undefined,
         resource: undefined,
         widget: undefined,
         room: undefined,
+        dataset,
       },
-      ...(replace ? { replace: true } : {}),
     });
   };
-  useEffect(() => {
-    if (search.product !== activeApp && granted)
-      go(activeApp, search.page, search.section || search.module, true);
-  }, [search.product, activeApp, granted]);
-
   useEffect(() => {
     if (!session && !access.isLoading) {
       const redirect = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/workspace";
@@ -248,7 +256,7 @@ export function WorkspacePage() {
       pushToast("Shared task link was invalid — showing page", "warn");
     }
   }, [search.record, search.page, pushToast]);
-  if (access.isLoading || (granted && installed.isLoading))
+  if (access.isLoading || (activeApp && granted && installed.isLoading))
     return (
       <main className="mx-auto max-w-6xl space-y-4 p-8">
         <Skeleton className="h-16 w-64" />
@@ -307,9 +315,10 @@ export function WorkspacePage() {
         />
       ) : null}
       <aside
+        id="workspace-sidebar"
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-[248px] flex-col border-r border-dx-line bg-dx-surface lg:sticky lg:top-0 lg:h-screen lg:shrink-0",
-          mobile ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+          mobile ? "visible translate-x-0" : "invisible -translate-x-full lg:visible lg:translate-x-0",
         )}
       >
         <div className="flex h-[64px] items-center justify-between px-5">
@@ -329,7 +338,7 @@ export function WorkspacePage() {
               onClick={() => go(undefined)}
               className="flex w-full items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
             >
-              <ChevronLeft size={13} /> Về Cổng DX-Portal (Tổ chức)
+              <ChevronLeft size={13} /> Về không gian tổ chức
             </button>
           ) : null}
           {activeApp ? (
@@ -374,97 +383,63 @@ export function WorkspacePage() {
                 </div>
               ) : null}
             </>
-          ) : (
-            <div className="flex items-center gap-3 rounded-xl border border-indigo-200/70 bg-indigo-50/50 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/30">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
-                <Layers size={18} strokeWidth={2.2} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-xs font-semibold text-dx-fg">{DX_PORTAL_THEME.name}</span>
-                <span className="mt-0.5 block text-[10px] text-dx-muted">{DX_PORTAL_THEME.label}</span>
-              </span>
-            </div>
-          )}
+          ) : null}
         </div>
         <nav
           aria-label="App navigation"
           className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-2.5"
         >
-          {isPortalMode ? (
+          {isOrganizationView ? (
             <>
               <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Cổng Tổ chức (H-P-D-I)
+                Không gian tổ chức
               </p>
               <WorkspaceSidebarItem
                 active={!currentSection && !search.page}
                 href="/workspace"
                 icon="layout-dashboard"
                 itemKey="view:overview"
-                label="Trang chủ DX-Portal"
+                label="Trang chủ"
                 onEditIcon={(target) => setIconEditor(target)}
-                onSelect={() => {
-                  setMultitaskState({ tab: "portal" });
-                  go(undefined);
-                }}
+                onSelect={() => go(undefined)}
                 product="dx"
                 userKey={iconUserKey}
               />
-              <WorkspaceSidebarItem
-                active={isDriveView}
-                href="/workspace?section=drive"
-                icon={defaultWorkspaceIcon("section:drive", "dx")}
-                itemKey="section:drive"
-                label="P.A.R.A Data Tree"
-                onEditIcon={(target) => setIconEditor(target)}
-                onSelect={() => go(undefined, undefined, "drive")}
-                product="dx"
-                userKey={iconUserKey}
-              />
-              <WorkspaceSidebarItem
-                active={isMultitaskView}
-                href="/workspace?section=multitask"
-                icon={defaultWorkspaceIcon("section:tasks", "dx")}
-                itemKey="section:tasks"
-                label="Multitask App"
-                onEditIcon={(target) => setIconEditor(target)}
-                onSelect={() => go(undefined, undefined, "multitask")}
-                product="dx"
-                userKey={iconUserKey}
-              />
-              <WorkspaceSidebarItem
-                active={isChatView}
-                badge={chatUnread > 0 ? String(chatUnread) : undefined}
-                href="/workspace?section=chat"
-                icon={defaultWorkspaceIcon("section:chat", "dx")}
-                itemKey="section:chat"
-                label="Chat & Hộp thư"
-                onEditIcon={(target) => setIconEditor(target)}
-                onSelect={() => go(undefined, undefined, "chat")}
-                product="dx"
-                userKey={iconUserKey}
-              />
-              <div className="mx-2.5 my-1.5 border-t border-dx-line" />
-              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Năng lực Lõi H-P-D-I
-              </p>
-              {["tasks", "forms", "projects", "workspace", "reports", "assistant"].map((modId) => {
-                const mod = MODULE_CATALOG.find((m) => m.id === modId);
-                if (!mod) return null;
-                return (
+              {visibleOrganizationTools.map(tool => (
+                <WorkspaceSidebarItem
+                  key={tool.id}
+                  active={currentSection === tool.id}
+                  badge={tool.id === "chat" && chatUnread > 0 ? String(chatUnread) : undefined}
+                  href={`/workspace?section=${tool.id}`}
+                  icon={tool.icon}
+                  itemKey={`section:${tool.id}`}
+                  label={tool.label}
+                  onEditIcon={setIconEditor}
+                  onSelect={() => go(undefined, undefined, tool.id)}
+                  product="dx"
+                  userKey={iconUserKey}
+                />
+              ))}
+              {visibleOrganizationModules.length > 0 && <>
+                <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+                <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                  Năng lực H-P-D-I
+                </p>
+                {visibleOrganizationModules.map(mod => (
                   <WorkspaceSidebarItem
                     key={mod.id}
                     active={selectedModule?.id === mod.id}
                     href={`/workspace?section=${encodeURIComponent(mod.id)}`}
-                    icon={defaultWorkspaceIcon(`section:${mod.id}`, "dx")}
+                    icon={mod.icon}
                     itemKey={`section:${mod.id}`}
                     label={mod.label}
-                    onEditIcon={(target) => setIconEditor(target)}
+                    onEditIcon={setIconEditor}
                     onSelect={() => go(undefined, undefined, mod.id)}
                     product="dx"
                     userKey={iconUserKey}
                   />
-                );
-              })}
+                ))}
+              </>}
               {apps.length > 0 ? (
                 <>
                   <div className="mx-2.5 my-1.5 border-t border-dx-line" />
@@ -680,7 +655,9 @@ export function WorkspacePage() {
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-dx-line bg-dx-surface/95 px-4 backdrop-blur lg:px-8">
           <button
             aria-label="Open navigation"
-            className="lg:hidden"
+            aria-expanded={mobile}
+            aria-controls="workspace-sidebar"
+            className="-ms-2 inline-flex size-11 shrink-0 items-center justify-center rounded-lg lg:hidden"
             onClick={() => setMobile(true)}
           >
             <Menu size={20} />
@@ -693,13 +670,7 @@ export function WorkspacePage() {
           <span className="text-xs text-dx-muted">{theme.name}</span>
           <ChevronRight size={12} className="text-dx-muted" />
           <span className="truncate text-xs font-medium">
-            {isChatView
-              ? "Chat & Hộp thư"
-              : isDriveView
-                ? "P.A.R.A Data Tree"
-                : isMultitaskView
-                  ? "Multitask App"
-                  : selectedModule?.label || page?.name || (isPortalMode ? "Trang chủ Tổ chức" : "Overview")}
+            {sectionLabel}
           </span>
           <div className="ml-auto flex items-center gap-3">
             <span className="hidden items-center gap-1.5 text-[10px] text-dx-muted sm:flex">
@@ -738,11 +709,11 @@ export function WorkspacePage() {
               : "mx-auto max-w-[1560px] space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6"
           }
         >
-          {installed.isLoading ? (
+          {activeApp && installed.isLoading ? (
             <div className={isChatView ? "p-6" : undefined}>
               <Skeleton className="h-96 w-full" />
             </div>
-          ) : installed.isError ? (
+          ) : activeApp && installed.isError ? (
             <div className={isChatView ? "p-6" : undefined}>
               <Card className="p-6">
                 <p role="alert">{installed.error.message}</p>
@@ -751,28 +722,44 @@ export function WorkspacePage() {
                 </button>
               </Card>
             </div>
+          ) : unavailableOrganizationSection ? (
+            <EmptyState
+              title="Không thể mở mục này"
+              message="Trang này không tồn tại hoặc tài khoản của bạn chưa có quyền truy cập."
+              action={<button type="button" className="font-semibold text-indigo-600 dark:text-indigo-400" onClick={() => go()}>Về trang chủ</button>}
+            />
           ) : isChatView ? (
             <ChatWorkspace product={app} initialRoomId={search.room} />
           ) : isDriveView ? (
             <DriveModule
               product={app}
               mode="member"
-              onOpenDataset={(datasetId) => {
-                setMultitaskState({ tab: "multitask", datasetId });
-                go(undefined, undefined, "multitask");
-              }}
+              onOpenDataset={(!isOrganizationView || organizationModules.has("tasks")) ? datasetId =>
+                go(activeApp, undefined, "multitask", datasetId) : undefined}
             />
-          ) : (isPortalMode && !selectedModule && !search.page) || isMultitaskView ? (
+          ) : isOrganizationView && currentSection === "dss" && !search.page ? (
+            <>
+              <h1 className="text-2xl font-semibold tracking-tight">Điều hành DSS</h1>
+              <ExecutiveDssDashboard compact />
+            </>
+          ) : isOrganizationView && currentSection === "hpdi" && !search.page ? (
+            <>
+              <h1 className="text-2xl font-semibold tracking-tight">Radar HPDI</h1>
+              <HpdiDashboard key={radarDraftKey ?? scope} draftScope={radarDraftKey} />
+            </>
+          ) : (isOrganizationView && !currentSection && !search.page) || isMultitaskView ? (
             <DxPortalView
-              key={`${isMultitaskView ? "multitask" : multitaskState.tab || "portal"}:${multitaskState.datasetId || ""}`}
+              key={isMultitaskView ? "multitask" : "home"}
               grantedApps={apps}
+              cacheScope={scope}
               isAdmin={Boolean(access.data?.isOrganizationAdmin)}
-              initialTab={isMultitaskView ? "multitask" : multitaskState.tab}
-              initialDatasetId={multitaskState.datasetId}
-              onSelectApp={(nextApp) => go(nextApp)}
-              onOpenChat={() => go(activeApp, undefined, "chat")}
-              onOpenDrive={() => go(activeApp, undefined, "drive")}
-              onOpenSection={(sectionId) => go(undefined, undefined, sectionId)}
+              view={isMultitaskView ? "multitask" : "home"}
+              selectedDatasetId={search.dataset}
+              onSelectDataset={datasetId => go(activeApp, undefined, "multitask", datasetId)}
+              onSelectApp={nextApp => go(nextApp)}
+              onOpenDrive={organizationModules.has("drive") ? () => go(activeApp, undefined, "drive") : undefined}
+              canReadWiki={organizationModules.has("workspace")}
+              onOpenInbox={organizationModules.has("inbox") ? () => go(undefined, undefined, "inbox") : undefined}
             />
           ) : search.page && !page ? (
             <EmptyState
@@ -780,26 +767,15 @@ export function WorkspacePage() {
               message="This page is not installed for your app or your role cannot access it."
             />
           ) : selectedModule &&
-            (Boolean(directModule) ||
+            (isOrganizationView ||
               !common?.widgets.some(
                 (widget) => widget.section === selectedModule.id,
               )) ? (
             <>
               <div>
-                <p
-                  className={cn(
-                    "text-[10px] font-semibold uppercase tracking-[.16em]",
-                    theme.ink,
-                  )}
-                >
-                  {theme.name} · Common workspace
-                </p>
                 <h1 className="mt-2 text-3xl font-semibold tracking-tight">
                   {selectedModule.label}
                 </h1>
-                <p className="mt-2 text-sm text-dx-muted">
-                  Your {theme.name} team’s work, in one place.
-                </p>
               </div>
               <CapabilityModule
                 key={app + selectedModule.id}

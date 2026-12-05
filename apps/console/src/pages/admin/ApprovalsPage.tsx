@@ -21,11 +21,6 @@ import {
   Field,
   Skeleton,
   SmallButton,
-  TableShell,
-  Thead,
-  Th,
-  Td,
-  Tr,
   inputClassName,
 } from '../../components/ui';
 import { Modal, ModalError } from '../../components/Modal';
@@ -51,6 +46,26 @@ function isApprovalStatus(value: unknown): value is ApprovalStatus {
 interface ApprovalList {
   items?: ApprovalDto[];
   total?: number;
+}
+
+function ownApprovalDecision(approval: ApprovalDto, currentUser?: string) {
+  return currentUser ? approval.decisions?.find(decision => decision.actor === currentUser) : undefined;
+}
+
+function canDecideApproval(approval: ApprovalDto, canWrite: boolean, currentUser?: string) {
+  return Boolean(currentUser && canWrite && approval.status === 'pending' &&
+    approval.requester !== currentUser && !ownApprovalDecision(approval, currentUser));
+}
+
+function ApprovalDecisionStatus({ approval, currentUser }: { approval: ApprovalDto; currentUser?: string }) {
+  const t = useAdminT();
+  const ownDecision = ownApprovalDecision(approval, currentUser);
+  if (approval.status !== 'pending' || !ownDecision) return null;
+  const votes = (approval.decisions ?? []).filter(item => item.decision === 'approve').length;
+  const remaining = Math.max(0, approval.requiredApprovals - votes);
+  return <p className="text-sm text-dx-muted">
+    {t(`Bạn đã ghi nhận quyết định · còn ${remaining} lượt duyệt`, `Your decision is recorded · ${remaining} ${remaining === 1 ? 'approval' : 'approvals'} remaining`)}
+  </p>;
 }
 
 function ApprovalSyncStatus({ synchronization }: Pick<ApprovalDto, 'synchronization'>) {
@@ -503,7 +518,7 @@ export function ApprovalsPage() {
   };
 
   const decideFromInspect = async (choice: 'approve' | 'reject') => {
-    if (!inspectFor || inspectBusy) return;
+    if (!inspectFor || inspectBusy || !canDecideApproval(inspectFor, canWrite, currentUser)) return;
     const trimmed = inspectNote.trim();
     if (choice === 'reject' && trimmed.length < 3) {
       setInspectError(t('Vui lòng nhập lý do từ chối tối thiểu 3 ký tự.', 'Enter a rejection reason of at least 3 characters.'));
@@ -552,7 +567,7 @@ export function ApprovalsPage() {
         }
       />
       <div className="flex flex-wrap items-center gap-2 border-b border-dx-line px-5 py-3">
-        <div className="flex items-center gap-1 rounded-xl bg-dx-subtle p-1" role="group" aria-label={t('Bộ lọc trạng thái phê duyệt', 'Approval status filters')}>
+        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-dx-subtle p-1" role="group" aria-label={t('Bộ lọc trạng thái phê duyệt', 'Approval status filters')}>
           {STATUS_TABS.map((value) => (
             <button
               key={value}
@@ -595,82 +610,57 @@ export function ApprovalsPage() {
           />
         </div>
       ) : (
-        <TableShell>
-          <Thead>
-            <Th>{t('Yêu cầu', 'Request')}</Th>
-            <Th>{t('Người gửi', 'Requester')}</Th>
-            <Th>{t('Lượt duyệt', 'Approvals')}</Th>
-            <Th>{t('Trạng thái', 'Status')}</Th>
-            <Th>{t('Tạo lúc', 'Created')}</Th>
-            <Th>{t('Hạn', 'Due')}</Th>
-            <Th>{t('Thao tác', 'Actions')}</Th>
-          </Thead>
-          <tbody>
-            {items.map((approval) => {
-              const approvals = (approval.decisions ?? []).filter((item) => item.decision === 'approve').length;
-              const ownRequest = approval.requester === currentUser;
-              const decidable = approval.status === 'pending' && canWrite && !ownRequest;
-              return (
-                <Tr key={approval.id}>
-                  <Td>
-                    <button
-                      type="button"
-                      onClick={() => setInspectFor(approval)}
-                      className="group min-w-0 text-left"
-                    >
-                      <span className="block truncate font-semibold text-dx-fg group-hover:text-dx-accent">{approval.title}</span>
-                      <span className="block font-mono text-[11px] text-dx-muted">{approval.module} · {approval.action}</span>
-                    </button>
-                  </Td>
-                  <Td className="font-mono text-xs">{approval.requester}</Td>
-                  <Td className="font-mono text-xs">{approvals} / {approval.requiredApprovals}</Td>
-                  <Td>
-                    <TicketStagePill
-                      resource="commonApprovals"
-                      row={approval as unknown as Record<string, unknown>}
-                      showProgress
-                    />
-                    <ApprovalSyncStatus synchronization={approval.synchronization} />
-                  </Td>
-                  <Td className="font-mono text-xs text-dx-muted">{relativeTime(approval.createdAt)}</Td>
-                  <Td className="font-mono text-xs text-dx-muted">{approval.dueAt ? relativeTime(approval.dueAt) : '—'}</Td>
-                  <Td>
-                    <div className="flex items-center gap-2">
+        <ul className="divide-y divide-dx-line">
+          {items.map((approval) => {
+            const votes = (approval.decisions ?? []).filter(item => item.decision === 'approve').length;
+            const decidable = canDecideApproval(approval, canWrite, currentUser);
+            return (
+              <li key={approval.id} className="grid min-w-0 gap-3 px-5 py-4 xl:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)_auto] xl:items-start">
+                <div className="min-w-0 space-y-1">
+                  <p className="break-words font-semibold text-dx-fg">{approval.title}</p>
+                  <p className="break-all text-xs text-dx-muted">{approval.module} · {approval.action}</p>
+                  <p className="break-words text-xs text-dx-muted">{t('Người gửi', 'Requester')} · {approval.requester}</p>
+                  <p className="text-xs text-dx-muted">
+                    {t('Tạo lúc', 'Created')} {relativeTime(approval.createdAt)}
+                    {approval.dueAt && ` · ${t('Hạn', 'Due')} ${relativeTime(approval.dueAt)}`}
+                  </p>
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <TicketStagePill resource="commonApprovals" row={approval as unknown as Record<string, unknown>} />
+                  <p className="text-xs text-dx-muted">{t('Lượt duyệt', 'Approvals')} {votes} / {approval.requiredApprovals}</p>
+                  <ApprovalDecisionStatus approval={approval} currentUser={currentUser} />
+                  <ApprovalSyncStatus synchronization={approval.synchronization} />
+                  {approval.requester === currentUser && <p className="text-xs text-dx-muted">{t('Yêu cầu của bạn', 'Your request')}</p>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SmallButton variant="ghost" onClick={() => setInspectFor(approval)}>
+                    <Eye size={14} aria-hidden="true" /> {t('Chi tiết', 'Inspect')}
+                  </SmallButton>
+                  {decidable && (
+                    <>
                       <SmallButton
-                        variant="ghost"
-                        onClick={() => setInspectFor(approval)}
+                        variant="ok"
+                        data-action="approval-approve"
+                        title={t(`Duyệt ${approval.title}`, `Approve ${approval.title}`)}
+                        onClick={() => { setDecisionFor(approval); setDecision('approve'); }}
                       >
-                        <Eye size={12} aria-hidden="true" /> {t('Chi tiết', 'Inspect')}
+                        <CheckCircle2 size={14} aria-hidden="true" /> {t('Duyệt', 'Approve')}
                       </SmallButton>
-                      {decidable ? (
-                        <>
-                          <SmallButton
-                            variant="ok"
-                            data-action="approval-approve"
-                            title={`Approve ${approval.title}`}
-                            onClick={() => { setDecisionFor(approval); setDecision('approve'); }}
-                          >
-                            <CheckCircle2 size={12} aria-hidden="true" /> {t('Duyệt', 'Approve')}
-                          </SmallButton>
-                          <SmallButton
-                            variant="danger"
-                            data-action="approval-reject"
-                            title={`Reject ${approval.title}`}
-                            onClick={() => { setDecisionFor(approval); setDecision('reject'); }}
-                          >
-                            <XCircle size={12} aria-hidden="true" /> {t('Từ chối', 'Reject')}
-                          </SmallButton>
-                        </>
-                      ) : (
-                        <span className="text-xs text-dx-muted">{ownRequest ? t('Yêu cầu của bạn', 'Your request') : ''}</span>
-                      )}
-                    </div>
-                  </Td>
-                </Tr>
-              );
-            })}
-          </tbody>
-        </TableShell>
+                      <SmallButton
+                        variant="danger"
+                        data-action="approval-reject"
+                        title={t(`Từ chối ${approval.title}`, `Reject ${approval.title}`)}
+                        onClick={() => { setDecisionFor(approval); setDecision('reject'); }}
+                      >
+                        <XCircle size={14} aria-hidden="true" /> {t('Từ chối', 'Reject')}
+                      </SmallButton>
+                    </>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
 
       <NewApprovalModal open={formOpen} onClose={() => setFormOpen(false)} onCreated={done} />
@@ -683,7 +673,7 @@ export function ApprovalsPage() {
         eyebrow={inspectFor ? `${inspectFor.module} · ${inspectFor.action}` : 'APPROVAL'}
         wide
         footer={
-          inspectFor && inspectFor.status === 'pending' && canWrite && inspectFor.requester !== currentUser ? (
+          inspectFor && canDecideApproval(inspectFor, canWrite, currentUser) ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" onClick={closeInspect} disabled={Boolean(inspectBusy)}>{t('Đóng', 'Close')}</Button>
               <Button
@@ -722,17 +712,20 @@ export function ApprovalsPage() {
               record={inspectFor as unknown as Record<string, unknown>}
             />
             <ApprovalSyncStatus synchronization={inspectFor.synchronization} />
-            <DecisionPreReviewCard
-              resource="commonApprovals"
-              record={inspectFor as unknown as Record<string, unknown>}
-              autoEvaluate
-              onApplySuggestion={(choice, result) => {
-                setInspectNote(
-                  `[Decision Model: ${choice.toUpperCase()} · ${Math.round(result.confidence * 100)}%] Reviewed via ${result.model}.`,
-                );
-              }}
-            />
-            {inspectFor.status === 'pending' && canWrite && inspectFor.requester !== currentUser ? (
+            <ApprovalDecisionStatus approval={inspectFor} currentUser={currentUser} />
+            {canDecideApproval(inspectFor, canWrite, currentUser) && (
+              <DecisionPreReviewCard
+                resource="commonApprovals"
+                record={inspectFor as unknown as Record<string, unknown>}
+                autoEvaluate
+                onApplySuggestion={(choice, result) => {
+                  setInspectNote(
+                    `[Decision Model: ${choice.toUpperCase()} · ${Math.round(result.confidence * 100)}%] Reviewed via ${result.model}.`,
+                  );
+                }}
+              />
+            )}
+            {canDecideApproval(inspectFor, canWrite, currentUser) ? (
               <div className="space-y-2">
                 <Field label={t('Ghi chú / Lý do (bắt buộc tối thiểu 3 ký tự nếu từ chối)', 'Decision note (minimum 3 characters required to reject)')}>
                   <textarea

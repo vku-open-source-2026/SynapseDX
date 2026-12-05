@@ -15,6 +15,10 @@ import { workspaceAccess } from '../workspace-access';
 
 const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files)(?:\/|$)/;
 
+export function canUseOrganizationCommonCapabilities(principal: CallerPrincipal): boolean {
+  return isTenantAdmin(principal) || isMachineCredential(principal) || hasReadScope(principal);
+}
+
 async function scopeCommonContext(req: Request, caller: Caller, client: SynapseOneClient): Promise<void> {
   if (!caller.principal) return;
   if (!isMachineCredential(caller.principal) && !isTenantAdmin(caller.principal)) {
@@ -25,7 +29,7 @@ async function scopeCommonContext(req: Request, caller: Caller, client: SynapseO
   const principal = caller.principal;
   const app = req.header('x-workspace-app');
   if (!app) {
-    if (!isTenantAdmin(principal) && !isMachineCredential(principal) && !hasReadScope(principal) && !hasWriteScope(principal)) throw apiError(403, 'app_context_required', 'common capabilities require an application context');
+    if (!canUseOrganizationCommonCapabilities(principal)) throw apiError(403, 'app_context_required', 'common capabilities require an application context');
     return;
   }
   if (app !== 'city' && app !== 'sos') throw apiError(400, 'invalid_request', 'unknown workspace app');

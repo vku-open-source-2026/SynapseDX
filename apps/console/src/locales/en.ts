@@ -107,6 +107,8 @@ export const en: Messages = {
     submit: 'Sign in',
     noAccount: 'No account?',
     back: 'Back to the public catalog',
+    errEmail: 'Enter your email address.',
+    errPassword: 'Enter your password.',
     errRequired: 'Email and password are required.',
     errRefused: 'The identity service refused the session. Check your email, password, and organization slug, then try again.',
     signedIn: 'Signed in as {who}.',

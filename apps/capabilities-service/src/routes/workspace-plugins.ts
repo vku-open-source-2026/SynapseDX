@@ -66,7 +66,7 @@ import {
 } from "../platform";
 import { loadDataset, type DatasetDocument } from "../publication";
 import { parseTaskSourceMapping } from "../task-source";
-import { authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere, writeContext } from "./shared";
+import { authenticatedReadContext, canUseOrganizationCommonCapabilities, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere, writeContext } from "./shared";
 import { TtlCache } from "../ttl-cache";
 import {
   WIDGET_TYPES,
@@ -2141,6 +2141,11 @@ export function registerWorkspacePluginRoutes(
         products,
         productRoles: grants,
         modules: products.length ? memberModules(context.principal) : [],
+        // Org navigation mirrors the route guard for application-context-free reads.
+        // Chat is authenticated and tenant-scoped independently of Common workspace.
+        organizationModules: canUseOrganizationCommonCapabilities(context.principal)
+          ? memberModules(context.principal)
+          : ["chat"],
         isOrganizationAdmin: isWorkspaceAdministrator(context.principal),
       });
     }),

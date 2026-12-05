@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
+  Check,
   CheckCircle2,
   Database,
   Download,
@@ -32,6 +33,7 @@ import { downloadChatAttachmentFile } from '../../lib/chatApi';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
+import { Modal } from '../Modal';
 import {
   Button,
   Card,
@@ -45,7 +47,7 @@ import {
   Tr,
   selectClassName,
 } from '../ui';
-import { DssChart, DssIndicatorBadge } from '../ui/DssChart';
+import { DssChart, DssDailyTrend, DssIndicatorBadge } from '../ui/DssChart';
 import { cn } from '../../lib/utils';
 
 export interface DssTaskItem {
@@ -135,6 +137,13 @@ type CrossFilterState = {
   value: string;
 } | null;
 
+const crossFilterLabels = {
+  priority: 'Mức độ ưu tiên',
+  category: 'Nhóm nghiệp vụ',
+  assignee: 'Nhân sự',
+  date: 'Ngày tiếp nhận (UTC)',
+};
+
 export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
@@ -157,6 +166,8 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [supersedesFileId, setSupersedesFileId] = useState('');
   const [correctionReason, setCorrectionReason] = useState('');
+  const [closePreview, setClosePreview] = useState<{ fingerprint: string; rowCount: number; correcting: boolean } | null>(null);
+  const [detailPage, setDetailPage] = useState({ query: '', page: 0 });
 
   const queryParams = useMemo(() => {
     const q = new URLSearchParams();
@@ -185,26 +196,37 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
   const data = dssQuery.data;
 
   const visibleItems = data?.items ?? [];
+  const pageSize = compact ? 12 : 50;
+  const pageCount = Math.max(1, Math.ceil(visibleItems.length / pageSize));
+  const page = Math.min(detailPage.query === queryParams ? detailPage.page : 0, pageCount - 1);
+  const firstRow = page * pageSize;
+  const pageItems = visibleItems.slice(firstRow, firstRow + pageSize);
 
   const toggleCrossFilter = (dim: NonNullable<CrossFilterState>['dim'], value: string) => {
     setCrossFilter((prev) => (prev && prev.dim === dim && prev.value === value ? null : { dim, value }));
   };
 
-  const chartTimeSeries = (data?.timeSeries ?? []).map(pt => ({ label: pt.date, count: pt.total }));
   const chartBreakdown = breakdownDim === 'priority' ? data?.byPriority ?? [] : data?.byCategory ?? [];
   const chartWorkload = (data?.workloadByAssignee ?? []).map(w => ({ label: w.label, count: w.openCount }));
 
-  const canClose = !closeBusy && days === -1 && Boolean(period && data?.previewFingerprint) && !dssQuery.isFetching;
-  const handlePeriodClose = async (correcting = false) => {
-    if (!canClose || !data?.activeSource) return;
+  const previewFingerprint = data?.previewFingerprint;
+  const canClose = !closeBusy && days === -1 && Boolean(period && previewFingerprint && data?.activeSource) &&
+    !dssQuery.isFetching && !dssQuery.isError;
+  const previewChanged = Boolean(closePreview && closePreview.fingerprint !== previewFingerprint);
+  const openClosePreview = (correcting = false) => {
+    if (canClose && previewFingerprint) setClosePreview({ fingerprint: previewFingerprint, rowCount: visibleItems.length, correcting });
+  };
+  const handlePeriodClose = async () => {
+    if (!canClose || !data?.activeSource || !closePreview || previewChanged) return;
+    setClosePreview(null);
     setCloseBusy(true);
     try {
       const res = await api.post<PeriodCloseResult>('/v1/capabilities/dss/period-close', {
         ...Object.fromEntries(new URLSearchParams(queryParams)),
         datasetId: data.activeSource.id,
-        previewFingerprint: data.previewFingerprint,
-        note: `Chốt kỳ DSS chuẩn Chương 7 từ Console (${visibleItems.length} bản ghi đang hiển thị)`,
-        ...(correcting && { supersedesFileId: supersedesFileId.trim(), correctionReason: correctionReason.trim() }),
+        previewFingerprint: closePreview.fingerprint,
+        note: `Chốt kỳ DSS từ Console (${closePreview.rowCount} bản ghi theo bộ lọc)`,
+        ...(closePreview.correcting && { supersedesFileId: supersedesFileId.trim(), correctionReason: correctionReason.trim() }),
       });
       setLastAttestation(res);
       setCorrectionOpen(false);
@@ -299,39 +321,8 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
           <Button type="button" variant="ghost" disabled={manifestBusy} onClick={() => void handleExportManifest321()}>
             <HardDriveDownload size={14} /> Manifest 3-2-1
           </Button>
-          <Button type="button" variant="primary" disabled={!canClose || correctionOpen} onClick={() => void handlePeriodClose()}>
-            <FileSpreadsheet size={14} /> {closeBusy ? 'Đang chốt kỳ…' : 'Chốt kỳ CSV + PDF → [R] 41'}
-          </Button>
-          <Button type="button" variant="ghost" disabled={closeBusy || days !== -1} onClick={() => {
-            if (!correctionOpen) setSupersedesFileId(lastAttestation?.fileId || '');
-            setCorrectionOpen(open => !open);
-          }}>
-            {correctionOpen ? 'Hủy đính chính' : 'Đính chính bản chốt'}
-          </Button>
         </div>
       </div>
-
-      {days === -1 && data?.previewFingerprint && data.activeSource && (
-        <p className="text-sm text-dx-muted">
-          Xem trước kỳ {period} (UTC) · {data.activeSource.label} · {visibleItems.length} dòng theo các bộ lọc đang áp dụng.
-        </p>
-      )}
-      {correctionOpen && days === -1 && (
-        <form className="grid gap-3 rounded-xl border border-dx-line bg-dx-surface p-4 text-sm" onSubmit={event => {
-          event.preventDefault();
-          void handlePeriodClose(true);
-        }}>
-          <label className="grid gap-1">Mã tệp CSV của bản cần đính chính
-            <input required maxLength={72} pattern="dss-[a-f0-9]{64}-csv" value={supersedesFileId}
-              onChange={event => setSupersedesFileId(event.target.value)} className="rounded border border-dx-line bg-dx-surface p-2" />
-          </label>
-          <label className="grid gap-1">Lý do đính chính
-            <input required maxLength={300} value={correctionReason} onChange={event => setCorrectionReason(event.target.value)}
-              className="rounded border border-dx-line bg-dx-surface p-2" />
-          </label>
-          <Button type="submit" variant="primary" disabled={!canClose || !correctionReason.trim()}>Xác nhận chốt bản đính chính</Button>
-        </form>
-      )}
 
       {/* Period Close Legal Attestation Banner */}
       {lastAttestation ? (
@@ -466,6 +457,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
         </label>
         <button
           type="button"
+          aria-pressed={onlyOverdue}
           onClick={() => setOnlyOverdue((v) => !v)}
           className={cn(
             'ml-auto inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition',
@@ -474,7 +466,8 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
               : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg',
           )}
         >
-          <AlertTriangle size={12} /> Quá hạn SLA ({data?.leading.overdueCount ?? 0})
+          {onlyOverdue ? <Check size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
+          Quá hạn SLA{data ? ` (${data.leading.overdueCount})` : ''}
         </button>
       </div>
 
@@ -482,7 +475,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
       {crossFilter ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-300 bg-blue-50/80 px-3.5 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200">
           <span>
-            Đang truy vấn chéo (Cross-Filtering): <strong>{crossFilter.dim}</strong> ={' '}
+            Đang lọc theo <strong>{crossFilterLabels[crossFilter.dim]}</strong> ={' '}
             <code className="font-mono font-bold">{crossFilter.value}</code> · Còn {visibleItems.length} bản ghi khớp
           </span>
           <button
@@ -494,6 +487,74 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
           </button>
         </div>
       ) : null}
+
+      {days === -1 && data?.activeSource && previewFingerprint && (
+        <Card className="space-y-3 p-4 print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-semibold">Bản xem trước chốt kỳ</h4>
+              <p className="mt-1 text-sm text-dx-muted">
+                {data.activeSource.label} · {period} (UTC) · {visibleItems.length} bản ghi theo bộ lọc
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="ghost" aria-expanded={correctionOpen} disabled={closeBusy} onClick={() => {
+                if (!correctionOpen) setSupersedesFileId(lastAttestation?.fileId || '');
+                setCorrectionOpen(open => !open);
+              }}>
+                {correctionOpen ? 'Hủy đính chính' : 'Đính chính bản chốt'}
+              </Button>
+              <Button type="button" variant="primary" disabled={!canClose || correctionOpen} onClick={() => openClosePreview()}>
+                <FileSpreadsheet size={14} /> {closeBusy ? 'Đang chốt kỳ…' : 'Chuẩn bị chốt kỳ'}
+              </Button>
+            </div>
+          </div>
+          {correctionOpen && (
+            <form className="grid gap-3 border-t border-dx-line pt-3 text-sm" onSubmit={event => {
+              event.preventDefault();
+              openClosePreview(true);
+            }}>
+              <label className="grid gap-1">Mã tệp CSV của bản cần đính chính
+                <input required maxLength={72} pattern="dss-[a-f0-9]{64}-csv" value={supersedesFileId}
+                  onChange={event => setSupersedesFileId(event.target.value)} className="rounded border border-dx-line bg-dx-surface p-2" />
+              </label>
+              <label className="grid gap-1">Lý do đính chính
+                <input required maxLength={300} value={correctionReason} onChange={event => setCorrectionReason(event.target.value)}
+                  className="rounded border border-dx-line bg-dx-surface p-2" />
+              </label>
+              <Button type="submit" variant="primary" disabled={!canClose || !correctionReason.trim()}>Xem trước bản đính chính</Button>
+            </form>
+          )}
+        </Card>
+      )}
+
+      {closePreview && <Modal
+        open
+        title={closePreview.correcting ? 'Xác nhận đính chính bản chốt' : 'Xác nhận chốt kỳ DSS'}
+        onClose={() => setClosePreview(null)}
+        footer={<>
+          <Button type="button" variant="ghost" onClick={() => setClosePreview(null)}>Quay lại</Button>
+          <Button type="button" variant="primary" disabled={!canClose || previewChanged} onClick={() => void handlePeriodClose()}>
+            {closePreview.rowCount === 0 ? 'Xác nhận chốt 0 bản ghi' : 'Xác nhận và lưu CSV + PDF'}
+          </Button>
+        </>}
+      >
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm [&>dt]:text-dx-muted [&>dd]:break-words">
+          <dt>Nguồn</dt><dd>{data?.activeSource?.label}</dd>
+          <dt>Kỳ (UTC)</dt><dd>{period}</dd>
+          <dt>Số bản ghi</dt><dd>{closePreview.rowCount}</dd>
+          <dt>Ngưỡng SLA</dt><dd>{slaHours} giờ</dd>
+          <dt>Trạng thái</dt><dd>{statusFilter || 'Tất cả'}</dd>
+          <dt>Ưu tiên</dt><dd>{priorityFilter || 'Tất cả'}</dd>
+          <dt>Nhân sự</dt><dd>{assigneeFilter || 'Tất cả'}</dd>
+          {onlyOverdue && <><dt>Quá hạn SLA</dt><dd>Chỉ hồ sơ quá hạn</dd></>}
+          {crossFilter && <><dt>{crossFilterLabels[crossFilter.dim]}</dt><dd>{crossFilter.value}</dd></>}
+          {closePreview.correcting && <><dt>Lý do</dt><dd>{correctionReason.trim()}</dd></>}
+        </dl>
+        <p className="mt-4 text-sm text-dx-muted">CSV và PDF sẽ được niêm phong và lưu vào Drive.</p>
+        {closePreview.rowCount === 0 && <p className="mt-2 text-sm font-semibold">Không có bản ghi khớp bộ lọc. Hãy xác nhận nếu bạn muốn lưu bản chốt 0 dòng.</p>}
+        {previewChanged && <p role="alert" className="mt-2 text-sm font-semibold">Dữ liệu xem trước đã thay đổi. Quay lại để kiểm tra trước khi chốt.</p>}
+      </Modal>}
 
       {dssQuery.isLoading ? (
         <div className="grid gap-3 md:grid-cols-3">
@@ -607,27 +668,19 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
 
           {/* Zone 2: Analytical Charts (Cross-filtering enabled) + Data Sovereignty Card */}
           <div className="grid gap-4 lg:grid-cols-2">
-            {/* Trend Line (Descriptive -> Predictive) */}
-            <Card className="p-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-dx-muted">
-                    Phân tích Mô tả &amp; Dự báo (7.1.2)
-                  </p>
-                  <h4 className="text-sm font-semibold text-dx-fg">
-                    Dao động khối lượng tiếp nhận theo ngày
-                  </h4>
-                </div>
-                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-                  Cấp độ 3 · Trendline
-                </span>
-              </div>
-              <DssChart
-                kind="line"
-                rows={chartTimeSeries}
-                activeLabel={crossFilter?.dim === 'date' ? crossFilter.value : undefined}
-                onSelectLabel={(lbl) => toggleCrossFilter('date', lbl)}
-              />
+            <Card className="space-y-3 p-4">
+              <h4 className="text-sm font-semibold text-dx-fg">Tiếp nhận và hoàn tất theo ngày UTC</h4>
+              <p className="text-xs text-dx-muted">Số hoàn tất tính theo ngày đóng trong tập hồ sơ đang lọc.</p>
+              <DssDailyTrend rows={data.timeSeries} />
+              <label className="flex flex-wrap items-center gap-2 text-xs text-dx-muted">
+                Lọc theo ngày tiếp nhận (UTC)
+                <input type="date" className={selectClassName}
+                  min={days === -1 && period ? `${period}-01` : undefined}
+                  max={days === -1 && period
+                    ? `${period}-${new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)), 0)).getUTCDate()}` : undefined}
+                  value={crossFilter?.dim === 'date' ? crossFilter.value : ''}
+                  onChange={event => setCrossFilter(event.target.value ? { dim: 'date', value: event.target.value } : null)} />
+              </label>
             </Card>
 
             {/* Donut Priority / Category */}
@@ -767,7 +820,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                   Bảng Đối soát Chi tiết &amp; Theo dõi Độ trễ Vận hành (7.6.1)
                 </h4>
                 <p className="text-[11px] text-dx-muted">
-                  Hiển thị {visibleItems.length} bản ghi ưu tiên các ca quá hạn hoặc độ trễ cao lên đầu · Hướng xử lý chỉ đọc ngữ cảnh, không dùng phân cụm biểu đồ.
+                  Ưu tiên các hồ sơ quá hạn hoặc có độ trễ cao.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 rounded-lg bg-dx-subtle px-2.5 py-1 font-mono text-[11px] text-dx-muted">
@@ -779,56 +832,89 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                 Không có bản ghi vận hành nào khớp điều kiện lọc hiện tại.
               </div>
             ) : (
-              <TableShell>
-                <Thead>
-                  <Th>ID &amp; Sự vụ / Hướng xử lý</Th>
-                  <Th>Nhân sự phụ trách</Th>
-                  <Th>Ưu tiên / Phân loại</Th>
-                  <Th>Trạng thái</Th>
-                  <Th>Độ trễ hiện tại</Th>
-                </Thead>
-                <tbody>
-                  {visibleItems.slice(0, compact ? 12 : 50).map((row) => (
-                    <Tr key={row.id}>
-                      <Td>
-                        <div className="min-w-0 max-w-md">
-                          <p className="truncate font-semibold text-dx-fg">{row.title}</p>
-                          <p className="truncate text-[11px] text-dx-muted">
-                            <span className="font-mono">{row.id}</span>
-                            {row.handlingNote ? ` · ${row.handlingNote}` : ''}
-                          </p>
-                        </div>
-                      </Td>
-                      <Td className="text-xs font-medium text-dx-fg">{row.assignee}</Td>
-                      <Td>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Pill tone={row.priority === 'high' || row.priority === 'urgent' ? 'warn' : 'neutral'}>
-                            {row.priority}
-                          </Pill>
-                          <span className="text-[11px] text-dx-muted">{row.category}</span>
-                        </div>
-                      </Td>
-                      <Td>
-                        <Pill tone={row.status === 'done' ? 'ok' : row.status === 'doing' ? 'warn' : 'neutral'}>
-                          {row.status}
-                        </Pill>
-                        {row.status === 'done' && <div className="text-xs">Ngày đóng: {row.closedAt?.slice(0, 10) ?? '—'}</div>}
-                      </Td>
-                      <Td>
-                        {row.slaBreached ? (
-                          <Pill tone="bad">
-                            <AlertTriangle size={11} className="mr-1 inline" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`} (Quá hạn)
-                          </Pill>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-mono text-xs text-dx-muted">
-                            <Archive size={11} className="opacity-60" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`}
-                          </span>
-                        )}
-                      </Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </TableShell>
+              <>
+                <ul aria-label="Hồ sơ đối soát" className="divide-y divide-dx-line md:hidden">
+                  {pageItems.map(row => <li key={row.id}>
+                    <details className="px-4 py-3">
+                      <summary className="cursor-pointer text-sm font-semibold text-dx-fg [overflow-wrap:anywhere]">
+                        {row.title}
+                        {row.slaBreached && <span className="ml-2 text-xs text-red-700 dark:text-red-300">Quá hạn SLA</span>}
+                      </summary>
+                      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs [&>dt]:text-dx-muted [&>dd]:[overflow-wrap:anywhere]">
+                        <dt>Mã hồ sơ</dt><dd>{row.id}</dd>
+                        <dt>Nhân sự</dt><dd>{row.assignee}</dd>
+                        <dt>Ưu tiên</dt><dd>{row.priority} · {row.category}</dd>
+                        <dt>Trạng thái</dt><dd>{row.status}</dd>
+                        {row.closedAt && <><dt>Ngày đóng (UTC)</dt><dd>{row.closedAt.slice(0, 10)}</dd></>}
+                        <dt>Độ trễ</dt><dd>{row.currentLagHours == null ? '—' : `${row.currentLagHours} giờ`}</dd>
+                        {row.handlingNote && <><dt>Hướng xử lý</dt><dd>{row.handlingNote}</dd></>}
+                      </dl>
+                    </details>
+                  </li>)}
+                </ul>
+                <div className="hidden md:block">
+                  <TableShell>
+                    <Thead>
+                      <Th>ID &amp; Sự vụ / Hướng xử lý</Th>
+                      <Th>Nhân sự phụ trách</Th>
+                      <Th>Ưu tiên / Phân loại</Th>
+                      <Th>Trạng thái</Th>
+                      <Th>Độ trễ hiện tại</Th>
+                    </Thead>
+                    <tbody>
+                      {pageItems.map((row) => (
+                        <Tr key={row.id}>
+                          <Td>
+                            <div className="min-w-0 max-w-md">
+                              <p className="truncate font-semibold text-dx-fg">{row.title}</p>
+                              <p className="truncate text-[11px] text-dx-muted">
+                                <span className="font-mono">{row.id}</span>
+                                {row.handlingNote ? ` · ${row.handlingNote}` : ''}
+                              </p>
+                            </div>
+                          </Td>
+                          <Td className="text-xs font-medium text-dx-fg">{row.assignee}</Td>
+                          <Td>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Pill tone={row.priority === 'high' || row.priority === 'urgent' ? 'warn' : 'neutral'}>
+                                {row.priority}
+                              </Pill>
+                              <span className="text-[11px] text-dx-muted">{row.category}</span>
+                            </div>
+                          </Td>
+                          <Td>
+                            <Pill tone={row.status === 'done' ? 'ok' : row.status === 'doing' ? 'warn' : 'neutral'}>
+                              {row.status}
+                            </Pill>
+                            {row.status === 'done' && <div className="text-xs">Ngày đóng: {row.closedAt?.slice(0, 10) ?? '—'}</div>}
+                          </Td>
+                          <Td>
+                            {row.slaBreached ? (
+                              <Pill tone="bad">
+                                <AlertTriangle size={11} className="mr-1 inline" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`} (Quá hạn)
+                              </Pill>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-mono text-xs text-dx-muted">
+                                <Archive size={11} className="opacity-60" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`}
+                              </span>
+                            )}
+                          </Td>
+                        </Tr>
+                      ))}
+                    </tbody>
+                  </TableShell>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dx-line px-4 py-3 text-sm">
+                  <span role="status">Hiển thị {firstRow + 1}–{firstRow + pageItems.length} / {visibleItems.length} bản ghi</span>
+                  {pageCount > 1 && <nav aria-label="Phân trang bảng đối soát" className="flex flex-wrap items-center gap-2">
+                    <Button type="button" disabled={page === 0}
+                      onClick={() => setDetailPage({ query: queryParams, page: page - 1 })}>Trang trước</Button>
+                    <span>Trang {page + 1}/{pageCount}</span>
+                    <Button type="button" disabled={page + 1 >= pageCount}
+                      onClick={() => setDetailPage({ query: queryParams, page: page + 1 })}>Trang sau</Button>
+                  </nav>}
+                </div>
+              </>
             )}
           </Card>
         </>

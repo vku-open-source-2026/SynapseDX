@@ -11,20 +11,14 @@ import {
   Database,
   ExternalLink,
   FolderOpen,
-  Gauge,
-  Layers,
   LayoutGrid,
   Plus,
   ShieldCheck,
-  Smartphone,
-  Sparkles,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
 import { Card, EmptyState, Pill, Skeleton, SmallButton, inputClassName } from '../ui';
-import { HpdiDashboard } from './HpdiDashboard';
-import { ExecutiveDssDashboard } from './ExecutiveDssDashboard';
 
 interface InboxItem {
   id: string;
@@ -129,48 +123,6 @@ const STATUS_COLUMNS: Array<{
   },
 ];
 
-const HPDI_STATIONS = [
-  {
-    key: 'H',
-    title: 'Human · Con người số',
-    summary: 'DX-Portal, Chat nhóm, Wiki & Kho lưu trữ P.A.R.A Drive.',
-    links: [
-      { label: 'P.A.R.A Drive', hash: 'drive' },
-      { label: 'Workspace & Wiki', hash: 'workspace' },
-      { label: 'Tasks', hash: 'tasks' },
-    ],
-  },
-  {
-    key: 'P',
-    title: 'Process · Quy trình & HITL',
-    summary: 'Biểu mẫu Poka-Yoke, quy trình phê duyệt 4 mắt & dự án.',
-    links: [
-      { label: 'Forms & Poka-Yoke', hash: 'forms' },
-      { label: 'Projects', hash: 'projects' },
-      { label: 'People & KPIs', hash: 'people' },
-    ],
-  },
-  {
-    key: 'D',
-    title: 'Data · Dữ liệu lõi',
-    summary: 'Dataset PK/FK, Table Contract, WebGIS, Báo cáo DSS & Quality Gate.',
-    links: [
-      { label: 'Reports & DSS', hash: 'reports' },
-      { label: 'Data Quality', hash: 'quality' },
-    ],
-  },
-  {
-    key: 'I',
-    title: 'Intelligence · Trí tuệ số',
-    summary: 'OCR trích xuất tự động, Trợ lý RAG có trích dẫn & Agent HITL.',
-    links: [
-      { label: 'Assistant RAG', hash: 'assistant' },
-      { label: 'Agents HITL', hash: 'agents' },
-      { label: 'OCR Queue', hash: 'ocr' },
-    ],
-  },
-] as const;
-
 async function getItems<T>(path: string): Promise<T[]> {
   const result = await api.get<{ items: T[] }>(path);
   if (!Array.isArray(result?.items)) throw new Error('Phản hồi thiếu danh sách dữ liệu.');
@@ -201,27 +153,30 @@ function recordPayload(rec: PortalRecord): Record<string, unknown> {
 
 export function DxPortalView({
   grantedApps,
+  cacheScope,
   isAdmin = false,
-  initialTab = 'portal',
-  initialDatasetId = '',
+  view,
+  selectedDatasetId,
+  onSelectDataset,
   onSelectApp,
-  onOpenChat,
   onOpenDrive,
-  onOpenSection,
+  onOpenInbox,
+  canReadWiki = false,
 }: {
   grantedApps: Array<'city' | 'sos'>;
+  cacheScope: string;
   isAdmin?: boolean;
-  initialTab?: 'portal' | 'multitask' | 'dss' | 'hpdi';
-  initialDatasetId?: string;
+  view: 'home' | 'multitask';
+  selectedDatasetId?: string;
+  onSelectDataset?: (id: string) => void;
   onSelectApp: (app: 'city' | 'sos') => void;
-  onOpenChat: () => void;
-  onOpenDrive: () => void;
-  onOpenSection: (section: string) => void;
+  onOpenDrive?: () => void;
+  onOpenInbox?: () => void;
+  canReadWiki?: boolean;
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
-  const [tab, setTab] = useState<'portal' | 'multitask' | 'dss' | 'hpdi'>(initialTab);
-  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(initialDatasetId);
+  const isHome = view === 'home';
   const [searchTerm, setSearchTerm] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -229,38 +184,38 @@ export function DxPortalView({
   const [newPriority, setNewPriority] = useState<'normal' | 'high' | 'urgent'>('normal');
 
   const inbox = useQuery({
-    queryKey: ['dx-portal', 'inbox'],
-    enabled: tab === 'portal',
+    queryKey: ['dx-portal', cacheScope, 'inbox'],
+    enabled: isHome && Boolean(onOpenInbox),
     queryFn: () => getItems<InboxItem>('/v1/capabilities/inbox'),
   });
   const approvals = useQuery({
-    queryKey: ['dx-portal', 'approvals'],
-    enabled: tab === 'portal',
+    queryKey: ['dx-portal', cacheScope, 'approvals'],
+    enabled: isHome && (Boolean(onOpenInbox) || isAdmin),
     queryFn: () => getItems<ApprovalItem>('/v1/capabilities/approvals?status=pending'),
   });
   const workspaces = useQuery({
-    queryKey: ['dx-portal', 'workspaces'],
-    enabled: tab === 'portal',
+    queryKey: ['dx-portal', cacheScope, 'workspaces'],
+    enabled: isHome && canReadWiki,
     queryFn: () => getItems<WorkspaceWikiItem>('/v1/capabilities/workspaces'),
   });
   const resources = useQuery({
-    queryKey: ['dx-portal', 'para-resources'],
-    enabled: tab === 'portal',
+    queryKey: ['dx-portal', cacheScope, 'para-resources'],
+    enabled: isHome && Boolean(onOpenDrive),
     queryFn: () => getItems<ParaFileItem>('/v1/capabilities/files?para=resources'),
   });
   const registeredApps = useQuery({
-    queryKey: ['dx-portal', 'workspace-apps'],
-    enabled: tab === 'portal',
+    queryKey: ['dx-portal', cacheScope, 'workspace-apps'],
+    enabled: isHome,
     queryFn: () => getItems<WorkspaceAppItem>('/v1/capabilities/workspace-apps'),
   });
   const datasets = useQuery({
-    queryKey: ['dx-portal', 'datasets'],
-    enabled: tab === 'multitask',
+    queryKey: ['dx-portal', cacheScope, 'datasets'],
+    enabled: !isHome,
     queryFn: () => api.get<PortalDataset[]>('/v1/capabilities/datasets?limit=100'),
   });
   const paraHub = useQuery({
-    queryKey: ['para-hub', 'dx-portal'],
-    enabled: tab === 'portal',
+    queryKey: ['para-hub', 'dx-portal', cacheScope],
+    enabled: isHome && Boolean(onOpenDrive),
     queryFn: () =>
       api.get<{
         counts?: { all: number; projects: number; areas: number; resources: number; archive: number };
@@ -273,8 +228,8 @@ export function DxPortalView({
   const activeDatasetId = selectedDatasetId || datasetList[0]?.id || '';
 
   const records = useQuery({
-    queryKey: ['dx-portal', 'dataset-records', activeDatasetId],
-    enabled: Boolean(activeDatasetId) && tab === 'multitask',
+    queryKey: ['dx-portal', cacheScope, 'dataset-records', activeDatasetId],
+    enabled: Boolean(activeDatasetId) && !isHome,
     queryFn: () =>
       getItems<PortalRecord>(
         `/v1/capabilities/datasets/${encodeURIComponent(activeDatasetId)}/records?limit=100&orderBy=updatedAt:desc`,
@@ -302,7 +257,7 @@ export function DxPortalView({
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({
-        queryKey: ['dx-portal', 'dataset-records', activeDatasetId],
+        queryKey: ['dx-portal', cacheScope, 'dataset-records', activeDatasetId],
       });
       pushToast('Đã chuyển trạng thái Poka-Yoke', 'ok');
     },
@@ -331,7 +286,7 @@ export function DxPortalView({
       setNewAssignee('');
       setCreateOpen(false);
       void queryClient.invalidateQueries({
-        queryKey: ['dx-portal', 'dataset-records', activeDatasetId],
+        queryKey: ['dx-portal', cacheScope, 'dataset-records', activeDatasetId],
       });
       pushToast('Đã thêm bản ghi mới', 'ok');
     },
@@ -368,115 +323,17 @@ export function DxPortalView({
   }, [records.data, searchTerm]);
 
   return (
-    <div className="space-y-6 pb-16 md:pb-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-indigo-500">
-            DX-OS Open-Core · Single Source of Truth
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg sm:text-3xl">
-            {tab === 'portal'
-              ? 'DX-Portal — Cổng điều hành H → P → D → I'
-              : tab === 'hpdi' ? 'Phân tích HPDI' : tab === 'dss'
-                ? 'Radar Điều hành DSS — Chuẩn Chương 7 DX-OS'
-                : 'Ứng dụng Quản lý Đa nhiệm (Mobile Multitask App)'}
-          </h1>
-          <p className="mt-1 text-sm text-dx-muted">
-            {tab === 'portal'
-              ? 'Tập trung bảng tin thông báo, SOP chuẩn P.A.R.A, phê duyệt HITL và điều hướng ứng dụng Tầng 3.'
-              : tab === 'hpdi' ? 'Đánh giá tỷ trọng điều hành theo điểm DTI và hệ số thực chứng.' : tab === 'dss'
-                ? 'Theo dõi Leading & Lagging Indicators, truy vấn chéo thời gian thực và chốt kỳ CSV bất biến vào P.A.R.A.'
-                : 'Biên dịch trực tiếp từ Cơ sở dữ liệu lõi Dataset sang giao diện thẻ & Kanban chuyển trạng thái Poka-Yoke.'}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dx-line bg-dx-surface p-1">
-          <button
-            type="button"
-            onClick={() => setTab('portal')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              tab === 'portal'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-dx-muted hover:text-dx-fg'
-            }`}
-          >
-            <Layers size={14} /> DX-Portal (SSOT)
-          </button>
-          <button
-            type="button"
-            onClick={onOpenDrive}
-            className="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold text-dx-muted transition hover:text-dx-fg"
-          >
-            <FolderOpen size={14} /> P.A.R.A Data Hub
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('multitask')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              tab === 'multitask'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-dx-muted hover:text-dx-fg'
-            }`}
-          >
-            <Smartphone size={14} /> Multitask App
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('dss')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              tab === 'dss'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-dx-muted hover:text-dx-fg'
-            }`}
-          >
-            <Gauge size={14} /> Radar DSS (Chương 7)
-          </button>
-          <button type="button" aria-pressed={tab === 'hpdi'} onClick={() => setTab('hpdi')}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${tab === 'hpdi' ? 'bg-indigo-600 text-white' : 'text-dx-muted'}`}>
-            Radar HPDI
-          </button>
-        </div>
-      </div>
-
-      {tab === 'hpdi' ? <HpdiDashboard /> : tab === 'dss' ? (
-        <ExecutiveDssDashboard compact />
-      ) : tab === 'portal' ? (
+    <div className="space-y-6">
+      <h1 className="text-2xl font-semibold tracking-tight text-dx-fg sm:text-3xl">
+        {isHome ? 'Trang chủ' : 'Bảng công việc theo dataset'}
+      </h1>
+      {isHome ? (
         <>
-          <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {HPDI_STATIONS.map((station) => (
-              <Card key={station.key} className="flex flex-col justify-between p-4">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-100 text-xs font-bold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                      {station.key}
-                    </span>
-                    <Sparkles size={14} className="text-indigo-400" />
-                  </div>
-                  <h2 className="mt-2.5 text-sm font-semibold text-dx-fg">{station.title}</h2>
-                  <p className="mt-1 text-xs leading-5 text-dx-muted">{station.summary}</p>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-dx-line pt-3">
-                  {station.links.map((item) => (
-                    <button
-                      key={item.hash}
-                      type="button"
-                      onClick={() =>
-                        item.hash === 'drive' ? onOpenDrive() : onOpenSection(item.hash)
-                      }
-                      className="inline-flex items-center gap-1 rounded-md bg-dx-subtle px-2 py-1 text-[11px] font-medium text-dx-fg hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/60"
-                    >
-                      {item.label} <ArrowRight size={10} />
-                    </button>
-                  ))}
-                </div>
-              </Card>
-            ))}
-          </section>
-
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card className="p-5">
+            {(onOpenInbox || isAdmin) && <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <Bell size={16} className="text-indigo-500" /> Bảng tin &amp; Phê duyệt HITL
+                  <Bell size={16} className="text-indigo-500" /> Hộp thư và yêu cầu phê duyệt
                 </h2>
                 {isAdmin ? (
                   <Link
@@ -488,17 +345,17 @@ export function DxPortalView({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => onOpenSection('inbox')}
+                    onClick={onOpenInbox}
                     className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                   >
-                    Hộp thư &amp; Duyệt →
+                    Mở hộp thư
                   </button>
                 )}
               </div>
               <div className="mt-4 space-y-2.5">
-                <SourceStatus label="Hộp thư" query={inbox} />
+                {onOpenInbox && <SourceStatus label="Hộp thư" query={inbox} />}
                 <SourceStatus label="Phê duyệt" query={approvals} />
-                {inbox.isSuccess && approvals.isSuccess && approvalItems.length === 0 && inboxItems.length === 0 ? (
+                {(!onOpenInbox || inbox.isSuccess) && approvals.isSuccess && approvalItems.length === 0 && inboxItems.length === 0 ? (
                   <EmptyState
                     title="Không có thông báo mới"
                     message="Tất cả yêu cầu HITL và thông báo nội bộ đã được xử lý."
@@ -542,20 +399,20 @@ export function DxPortalView({
                   </>
                 )}
               </div>
-            </Card>
+            </Card>}
 
-            <Card className="p-5">
+            {(onOpenDrive || canReadWiki) && <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <BookOpen size={16} className="text-emerald-500" /> P.A.R.A Data Hub &amp; Tài nguyên chuẩn
+                  <BookOpen size={16} className="text-emerald-500" /> Tài liệu và Wiki
                 </h2>
-                <button
+                {onOpenDrive && <button
                   type="button"
                   onClick={onOpenDrive}
                   className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                 >
-                  Mở P.A.R.A Data Hub →
-                </button>
+                  Mở kho tài liệu
+                </button>}
               </div>
               {paraHub.data?.counts ? (
                 <div className="mt-3 grid grid-cols-4 gap-2 text-center">
@@ -582,10 +439,10 @@ export function DxPortalView({
                 </div>
               ) : null}
               <div className="mt-4 space-y-2.5">
-                <SourceStatus label="Wiki" query={workspaces} />
-                <SourceStatus label="Tài nguyên" query={resources} />
-                <SourceStatus label="P.A.R.A" query={paraHub} />
-                {workspaces.isSuccess && resources.isSuccess && paraHub.isSuccess && wikiItems.length === 0 && resourceItems.length === 0 && paraTopItems.length === 0 ? (
+                {canReadWiki && <SourceStatus label="Wiki" query={workspaces} />}
+                {onOpenDrive && <SourceStatus label="Tài nguyên" query={resources} />}
+                {onOpenDrive && <SourceStatus label="P.A.R.A" query={paraHub} />}
+                {(!canReadWiki || workspaces.isSuccess) && (!onOpenDrive || (resources.isSuccess && paraHub.isSuccess)) && wikiItems.length === 0 && resourceItems.length === 0 && paraTopItems.length === 0 ? (
                   <EmptyState
                     title="Chưa có tài liệu P.A.R.A"
                     message="Tạo không gian Wiki hoặc tải tài liệu SOP vào thư mục Resources trong P.A.R.A Drive."
@@ -649,18 +506,15 @@ export function DxPortalView({
                   </>
                 )}
               </div>
-            </Card>
+            </Card>}
           </div>
 
           <Card className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <LayoutGrid size={16} className="text-sky-500" /> Hệ sinh thái Ứng dụng Tầng 3 đã kết nối
+                  <LayoutGrid size={16} className="text-sky-500" /> Ứng dụng nghiệp vụ
                 </h2>
-                <p className="mt-1 text-xs text-dx-muted">
-                  Các ứng dụng nghiệp vụ chuyên biệt (Tier 3) tiêu thụ lõi H-P-D-I của SynapseDX.
-                </p>
               </div>
               {isAdmin ? (
                 <Link
@@ -731,7 +585,7 @@ export function DxPortalView({
                 Dataset nguồn:
                 <select
                   value={activeDatasetId}
-                  onChange={(e) => setSelectedDatasetId(e.target.value)}
+                  onChange={(e) => onSelectDataset?.(e.target.value)}
                   className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs text-dx-fg"
                 >
                   {datasetList.length === 0 ? (
@@ -889,44 +743,6 @@ export function DxPortalView({
         </div>
       )}
 
-      {/* Mobile-first sticky bottom navigation bar */}
-      <nav
-        aria-label="Mobile workspace switch"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-dx-line bg-dx-surface/95 backdrop-blur md:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setTab('portal')}
-          className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium ${
-            tab === 'portal' ? 'text-indigo-600 dark:text-indigo-400' : 'text-dx-muted'
-          }`}
-        >
-          <Layers size={16} /> Portal
-        </button>
-        <button
-          type="button"
-          onClick={onOpenDrive}
-          className="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium text-dx-muted"
-        >
-          <FolderOpen size={16} /> P.A.R.A
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('multitask')}
-          className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium ${
-            tab === 'multitask' ? 'text-indigo-600 dark:text-indigo-400' : 'text-dx-muted'
-          }`}
-        >
-          <Smartphone size={16} /> Multitask
-        </button>
-        <button
-          type="button"
-          onClick={onOpenChat}
-          className="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium text-dx-muted"
-        >
-          <BookOpen size={16} /> Chat
-        </button>
-      </nav>
     </div>
   );
 }

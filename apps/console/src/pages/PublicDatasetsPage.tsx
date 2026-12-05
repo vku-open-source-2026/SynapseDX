@@ -20,6 +20,8 @@ export function PublicDatasetsPage() {
         title: 'Bộ dữ liệu công khai',
         lead: 'Các bộ dữ liệu đã được duyệt và xuất bản trên cổng dữ liệu mở NGSI-LD. Chọn một bộ để xem metadata và cách truy cập.',
         search: 'Tìm theo tên, loại thực thể hoặc mô tả…',
+        noMatch: 'Không tìm thấy bộ dữ liệu phù hợp.',
+        clear: 'Xóa tìm kiếm',
         empty: 'Chưa có bộ dữ liệu công khai nào được xuất bản.',
         error: 'Không tải được danh mục dữ liệu.',
         retry: 'Thử lại',
@@ -34,6 +36,8 @@ export function PublicDatasetsPage() {
         title: 'Public datasets',
         lead: 'Datasets approved and published on the NGSI-LD open-data portal. Open one to inspect its metadata and access path.',
         search: 'Search by name, entity type or description…',
+        noMatch: 'No datasets match your search.',
+        clear: 'Clear search',
         empty: 'No public datasets have been published yet.',
         error: 'The public catalog could not be loaded.',
         retry: 'Retry',
@@ -120,7 +124,10 @@ export function PublicDatasetsPage() {
           </div>
         ) : datasets.length === 0 ? (
           <div className="mt-6">
-            <EmptyState title={copy.empty} message={search ? copy.search : copy.lead} />
+            <EmptyState title={search.trim() ? copy.noMatch : copy.empty} />
+            {search.trim() && <div className="mt-3 text-center">
+              <Button variant="ghost" onClick={() => setSearch('')}>{copy.clear}</Button>
+            </div>}
           </div>
         ) : (
           <div className="mt-6 grid gap-4 md:grid-cols-2">

@@ -30,6 +30,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [checkingSession, setCheckingSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState({ email: false, password: false });
   const emailId = useId();
   const passwordId = useId();
   const orgId = useId();
@@ -119,8 +120,12 @@ export function LoginPage() {
     event.preventDefault();
     if (submitting) return;
     setError(null);
-    if (!email.trim() || !password) {
-      setError(t.errRequired);
+    const fields = { email: !email.trim(), password: !password };
+    setMissing(fields);
+    if (fields.email || fields.password) {
+      setError(fields.email && fields.password ? t.errRequired : fields.email ? t.errEmail : t.errPassword);
+      const input = event.currentTarget.elements.namedItem(fields.email ? 'email' : 'password');
+      if (input instanceof HTMLInputElement) input.focus();
       return;
     }
     setSubmitting(true);
@@ -184,7 +189,7 @@ export function LoginPage() {
                   placeholder="operator@example.com"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  aria-invalid={Boolean(error)}
+                  aria-invalid={missing.email && !email.trim()}
                   aria-describedby={error ? errorId : undefined}
                   required
                 />
@@ -199,7 +204,7 @@ export function LoginPage() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  aria-invalid={Boolean(error)}
+                  aria-invalid={missing.password && !password}
                   aria-describedby={error ? errorId : undefined}
                   required
                 />

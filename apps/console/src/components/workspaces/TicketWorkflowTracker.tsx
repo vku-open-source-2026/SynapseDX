@@ -1022,7 +1022,7 @@ export function incidentQueueRank(row: Record<string, unknown>): number {
 export async function evaluateWithDecisionModel(
   resource: string | undefined,
   record: Record<string, unknown>,
-): Promise<DecisionRouteResult> {
+): Promise<DecisionRouteResult | null> {
   const res = str(resource) || "ticket";
   const summaryLines = [
     `Resource: ${res}`,
@@ -1070,20 +1070,25 @@ export async function evaluateWithDecisionModel(
       "Pre-review this operational ticket/task/approval request using Synapse Decision Engine and decide whether to recommend approve or reject.",
   });
 
-  const bestChoice = response.best_choice === "reject" ? "reject" : "approve";
-  const confidence =
-    typeof response.confidence === "number" && Number.isFinite(response.confidence)
-      ? Math.max(0, Math.min(1, response.confidence))
-      : 0.75;
+  const bestChoice = response?.best_choice;
+  const confidence = response?.confidence;
+  if ((bestChoice !== "approve" && bestChoice !== "reject") ||
+    typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+    return null;
+  }
 
+  const { probabilities } = response;
+  const validProbabilities = typeof probabilities?.approve === "number" &&
+    probabilities.approve >= 0 && probabilities.approve <= 1 &&
+    typeof probabilities.reject === "number" && probabilities.reject >= 0 && probabilities.reject <= 1;
   return {
     bestChoice,
     confidence,
-    probabilities: response.probabilities || {
+    probabilities: validProbabilities ? probabilities : {
       approve: bestChoice === "approve" ? confidence : 1 - confidence,
       reject: bestChoice === "reject" ? confidence : 1 - confidence,
     },
-    model: response.model || "synapse-decision-engine",
+    model: typeof response.model === "string" && response.model ? response.model : "synapse-decision-engine",
     durationMs: response.duration_ms,
   };
 }
@@ -1408,12 +1413,15 @@ export function DecisionPreReviewCard({
   const [live, setLive] = useState<DecisionRouteResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reviewed, setReviewed] = useState(false);
 
   const recordKey = String(row.id || row.title || "");
 
   const runDecision = async () => {
     if (loading) return;
     setLoading(true);
+    setLive(null);
+    setReviewed(true);
     setError(null);
     try {
       const result = await evaluateWithDecisionModel(resource, row);
@@ -1427,15 +1435,17 @@ export function DecisionPreReviewCard({
 
   useEffect(() => {
     setLive(null);
+    setReviewed(false);
     setError(null);
     if (autoEvaluate && recordKey) {
       void runDecision();
     }
   }, [autoEvaluate, recordKey, resource]);
 
+  const previousTriage = reviewed ? undefined : savedTriage;
   const effectiveChoice: "approve" | "reject" | undefined =
-    live?.bestChoice ?? savedTriage?.suggestedAction;
-  const effectiveConfidence = live?.confidence ?? savedTriage?.confidence;
+    live?.bestChoice ?? previousTriage?.suggestedAction;
+  const effectiveConfidence = live?.confidence ?? previousTriage?.confidence;
   const approveProb =
     live?.probabilities?.approve ??
     (effectiveChoice === "approve"
@@ -1451,7 +1461,7 @@ export function DecisionPreReviewCard({
         ? Math.max(0, 1 - effectiveConfidence)
         : undefined);
   const effectiveModel =
-    live?.model || savedTriage?.model || "Synapse Decision Engine";
+    live?.model || previousTriage?.model || "Synapse Decision Engine";
 
   return (
     <section
@@ -1493,9 +1503,9 @@ export function DecisionPreReviewCard({
                     ? "Đề xuất: PHÊ DUYỆT — nội dung hợp lệ, phù hợp quy trình."
                     : "Chưa có kết quả duyệt trước từ Synapse Decision Engine."}
             </p>
-            {savedTriage?.reason && !live ? (
+            {previousTriage?.reason && !live ? (
               <p className="mt-1 text-[11px] text-dx-muted">
-                {savedTriage.reason}
+                {previousTriage.reason}
               </p>
             ) : null}
           </div>

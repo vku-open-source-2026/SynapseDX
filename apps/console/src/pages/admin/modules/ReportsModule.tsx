@@ -160,7 +160,8 @@ function StructuredReportRows({
   );
 }
 
-export function ReportsModule() {
+export function ReportsModule({ product }: { product?: string } = {}) {
+  const hasExecutiveTab = product !== 'dx';
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
@@ -184,7 +185,7 @@ export function ReportsModule() {
   const dashboardRows = (dashboards.data?.items ?? []).slice(0, 50);
   const datasetList = datasets.data ?? [];
 
-  const [viewTab, setViewTab] = useState<'dss' | 'saved'>('dss');
+  const [viewTab, setViewTab] = useState<'dss' | 'saved'>(hasExecutiveTab ? 'dss' : 'saved');
   const [runResult, setRunResult] = useState<ReportRunResult | null>(null);
   const [runBusy, setRunBusy] = useState<string | null>(null);
   const [openDashboard, setOpenDashboard] = useState<string | null>(null);
@@ -328,7 +329,7 @@ export function ReportsModule() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-xl border border-dx-line bg-dx-surface p-1">
+          {hasExecutiveTab && <div className="flex items-center gap-1 rounded-xl border border-dx-line bg-dx-surface p-1">
             <button
               type="button"
               onClick={() => setViewTab('dss')}
@@ -347,7 +348,7 @@ export function ReportsModule() {
             >
               <BarChart3 size={13} /> Báo cáo &amp; Dashboard tùy chỉnh
             </button>
-          </div>
+          </div>}
           {viewTab === 'saved' ? (
             <>
               <Button type="button" variant="ghost" onClick={() => setCreateDashOpen(true)}>

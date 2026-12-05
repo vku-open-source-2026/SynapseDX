@@ -11,7 +11,7 @@ export const Route = createFileRoute('/workspace')({
     }
   },
   validateSearch: (search: Record<string, unknown>): {
-    product: 'city' | 'sos' | undefined;
+    product: 'city' | 'sos' | 'dx' | undefined;
     page: string | undefined;
     section: string | undefined;
     module: string | undefined;
@@ -19,8 +19,9 @@ export const Route = createFileRoute('/workspace')({
     resource: string | undefined;
     widget: string | undefined;
     room?: string;
+    dataset?: string;
   } => ({
-    product: search.product === 'city' || search.product === 'sos' ? search.product : undefined,
+    product: search.product === 'city' || search.product === 'sos' || search.product === 'dx' ? search.product : undefined,
     page: typeof search.page === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(search.page) ? search.page : undefined,
     section:typeof search.section==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(search.section)?search.section:undefined,
     module: typeof search.module === 'string' && (CAPABILITY_MODULES as readonly string[]).includes(search.module) ? search.module : undefined,
@@ -32,6 +33,7 @@ export const Route = createFileRoute('/workspace')({
     record: typeof search.record === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.record) ? search.record : undefined,
     resource: typeof search.resource === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(search.resource) ? search.resource : undefined,
     widget: typeof search.widget === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(search.widget) ? search.widget : undefined,
+    ...(typeof search.dataset === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.dataset) ? { dataset: search.dataset } : {}),
     ...(typeof search.room === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(search.room) ? { room: search.room } : {}),
   }),
   component: WorkspacePage,

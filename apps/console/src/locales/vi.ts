@@ -105,6 +105,8 @@ export const vi = {
     submit: 'Đăng nhập',
     noAccount: 'Chưa có tài khoản?',
     back: 'Quay lại danh mục công khai',
+    errEmail: 'Vui lòng nhập email.',
+    errPassword: 'Vui lòng nhập mật khẩu.',
     errRequired: 'Cần nhập email và mật khẩu.',
     errRefused: 'Dịch vụ định danh từ chối phiên đăng nhập. Hãy kiểm tra email, mật khẩu hoặc mã tổ chức rồi thử lại.',
     signedIn: 'Đã đăng nhập: {who}.',

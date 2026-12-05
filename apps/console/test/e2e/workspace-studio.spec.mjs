@@ -398,6 +398,7 @@ test("H-D-P-I migration template builds a page with a real drag-and-drop canvas 
     page.getByRole("group", { name: "Wiki pages, table" }),
   ).toBeVisible();
   await expect(page.getByRole("group", { name: /capability$/ })).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Find component" }).fill("Heading");
   const heading = page.getByRole("button", { name: "Heading", exact: true });
   const canvas = page.getByRole("group", {
     name: "Your team’s work, connected, heading",

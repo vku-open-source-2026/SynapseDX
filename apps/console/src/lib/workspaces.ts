@@ -387,6 +387,7 @@ export interface WorkspaceAccess {
   products: WorkspaceProduct[];
   productRoles: Partial<Record<WorkspaceProduct, string[]>>;
   modules: string[];
+  organizationModules?: string[];
   isOrganizationAdmin: boolean;
 }
 

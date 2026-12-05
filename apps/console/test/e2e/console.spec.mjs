@@ -147,7 +147,8 @@ for (const role of ['manager', 'operator', 'moderator']) {
     await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json:{products:[],productRoles:{},modules:[],isOrganizationAdmin:false} }));
     await page.goto('/admin/workspaces');
     await expect(page).toHaveURL(/\/workspace/);
-    await expect(page.getByRole('heading', {name:'App access required'})).toBeVisible();
+    await expect(page.getByRole('heading', {name:'Trang chủ',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading', {name:'Workspace Studio'})).toHaveCount(0);
     await expect(page.getByRole('link', {name:'Administration'})).toHaveCount(0);
   });
 }
@@ -167,6 +168,48 @@ test('administrator sees every management lane and action', async ({ page }) => 
   await page.click('[data-nav="team"]');
   await expect(page.locator('[data-action="assign-role"]')).toHaveCount(2);
   await expect(page.getByText('read-only')).toBeVisible();
+});
+
+test('mobile approvals keep actions visible and show decisions already recorded', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({
+    accessToken: 'test', refreshToken: '', obtainedAt: new Date().toISOString(),
+  })), SESSION_KEY);
+  await mockApi(page, contexts.admin);
+  const pending = {
+    module: 'city.operations', action: 'incident.authorize', requester: 'reporter@example.invalid',
+    requiredApprovals: 2, status: 'pending', createdAt: '2026-11-04T11:00:00Z',
+  };
+  await page.route('**/v1/capabilities/approvals**', route => route.fulfill({ json: {
+    items: [
+      { ...pending, id: 'approval-voted', title: 'Street lighting approval', decisions: [{ actor: 'admin-1', decision: 'approve' }] },
+      { ...pending, id: 'approval-new', title: 'Lighting schedule', decisions: [] },
+    ], total: 2,
+  } }));
+  await page.route('**/v1/capabilities/ai/route', route => route.fulfill({ json: {} }));
+  await page.goto('/admin/approvals');
+
+  const voted = page.getByRole('listitem').filter({ hasText: 'Street lighting approval' });
+  const fresh = page.getByRole('listitem').filter({ hasText: 'Lighting schedule' });
+  await expect(voted.getByText('Your decision is recorded · 1 approval remaining')).toBeVisible();
+  await expect(voted.locator('[data-action="approval-approve"]')).toHaveCount(0);
+  await expect(voted.locator('[data-action="approval-reject"]')).toHaveCount(0);
+  const approve = fresh.locator('[data-action="approval-approve"]');
+  await expect(approve).toBeVisible();
+  const box = await approve.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+
+  await voted.getByRole('button', { name: 'Inspect' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Your decision is recorded · 1 approval remaining')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Approve request|Reject request/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+
+  await approve.click();
+  await expect(dialog.getByText('Chưa có kết quả duyệt trước từ Synapse Decision Engine.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Apply AI suggestion/ })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Approve request' })).toBeEnabled();
 });
 
 test('administrator can change the publication review policy', async ({ page }) => {
@@ -198,8 +241,9 @@ test('login form exchanges credentials and opens the administrator overview', as
 
 test('business modules expose every H/P/D/I lane with empty states', async ({ page }) => {
   await openAs(page, 'admin', '/admin/modules');
-  await expect(page.locator('[data-action="module-tab"]')).toHaveCount(12);
-  for (const lane of ['chat', 'inbox', 'workspace', 'tasks', 'people', 'projects', 'forms', 'reports', 'quality', 'ocr', 'agents', 'assistant']) {
+  const lanes = ['chat', 'inbox', 'workspace', 'drive', 'tasks', 'people', 'projects', 'forms', 'reports', 'quality', 'ocr', 'agents', 'assistant'];
+  await expect(page.locator('[data-action="module-tab"]')).toHaveCount(lanes.length);
+  for (const lane of lanes) {
     await expect(page.locator(`[data-action="module-tab"][data-id="${lane}"]`)).toBeVisible();
   }
   await page.click('[data-action="module-tab"][data-id="inbox"]');

@@ -69,6 +69,53 @@ export function extractChartSeries(rows: Array<Record<string, unknown>>): DssDat
   });
 }
 
+export function DssDailyTrend({ rows }: {
+  rows: Array<{ date: string; total: number; closed: number }>;
+}) {
+  if (!rows.length) return <p className="py-6 text-center text-xs text-dx-muted">Chưa có dữ liệu theo ngày.</p>;
+
+  const firstDay = Date.parse(rows[0].date);
+  const span = Date.parse(rows[rows.length - 1].date) - firstDay;
+  const max = rows.reduce((highest, row) => Math.max(highest, row.total, row.closed), 1);
+  const x = (date: string) => span ? 42 + (Date.parse(date) - firstDay) * 460 / span : 272;
+  const y = (count: number) => 132 - count * 106 / max;
+  return <>
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-dx-muted">
+      <span><span aria-hidden="true" className="mr-1.5 inline-block w-4 align-middle border-t-2 border-blue-600" />Tiếp nhận</span>
+      <span><span aria-hidden="true" className="mr-1.5 inline-block w-4 align-middle border-t-2 border-dashed border-teal-600" />Hoàn tất</span>
+    </div>
+    <svg viewBox="0 0 544 176" className="w-full" role="img" aria-label="Số hồ sơ tiếp nhận và hoàn tất theo ngày UTC">
+      <path d="M42 26H502 M42 132H502" stroke="currentColor" opacity=".2" />
+      <text x="35" y="30" textAnchor="end" className="fill-dx-muted" fontSize="14">{max}</text>
+      <text x="35" y="136" textAnchor="end" className="fill-dx-muted" fontSize="14">0</text>
+      {(['total', 'closed'] as const).map((key) => (
+        <g key={key} stroke={key === 'total' ? '#2563eb' : '#0d9488'}>
+          <polyline points={rows.map(row => `${x(row.date)},${y(row[key])}`).join(' ')} fill="none"
+            strokeWidth="3" strokeDasharray={key === 'closed' ? '7 5' : undefined} />
+          {rows.length <= 16 && rows.map(row => key === 'closed'
+            ? <rect key={row.date} x={x(row.date) - 3} y={y(row[key]) - 3} width="6" height="6" className="fill-dx-surface" strokeWidth="2" />
+            : <circle key={row.date} cx={x(row.date)} cy={y(row[key])} r="3.5" className="fill-dx-surface" strokeWidth="2" />)}
+        </g>
+      ))}
+      <text x={span ? 42 : 272} y="158" textAnchor={span ? 'start' : 'middle'} className="fill-dx-muted" fontSize="14">{rows[0].date}</text>
+      {span > 0 && <text x="502" y="158" textAnchor="end" className="fill-dx-muted" fontSize="14">{rows[rows.length - 1].date}</text>}
+    </svg>
+    <details className="text-xs">
+      <summary className="cursor-pointer font-medium text-dx-fg">Xem số liệu theo ngày</summary>
+      <div className="max-h-56 overflow-auto">
+        <table className="mt-2 w-full text-left">
+          <thead className="sticky top-0 bg-dx-surface">
+            <tr><th scope="col">Ngày UTC</th><th scope="col">Tiếp nhận</th><th scope="col">Hoàn tất</th></tr>
+          </thead>
+          <tbody>{rows.map(row => <tr key={row.date} className="border-t border-dx-line">
+            <td className="py-1 tabular-nums">{row.date}</td><td>{row.total}</td><td>{row.closed}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </details>
+  </>;
+}
+
 export function DssChart({
   kind,
   rows,
