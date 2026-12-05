@@ -175,14 +175,12 @@ export const COMMON_SOURCES: CommonSource[] = [
       method: "POST",
       path: "agents/{record_id}/runs",
       json: ["input", "toolCalls"],
-      unavailable: true,
     },
   }),
   source("commonAgentRuns", "agent-runs", "run", {
     execute: {
       method: "POST",
       path: "agent-runs/{record_id}/resume",
-      unavailable: true,
     },
   }),
   source("commonKnowledge", "rag/documents", "document", {

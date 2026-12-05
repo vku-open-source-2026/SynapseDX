@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
 import {
   materializeActions,
   actionGovernanceErrors,
   registeredBinding,
   actionPayloadError,
 } from "./studio-actions";
-// SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

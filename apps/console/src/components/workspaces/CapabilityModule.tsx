@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatWorkspace } from './ChatWorkspace';
 import { InboxModule } from '../../pages/admin/modules/InboxModule';
 import { WorkspaceModule } from '../../pages/admin/modules/WorkspaceModule';
+import { DriveModule } from '../../pages/admin/modules/DriveModule';
 import { PeopleModule } from '../../pages/admin/modules/PeopleModule';
 import { ProjectsModule } from '../../pages/admin/modules/ProjectsModule';
 import { TasksModule } from '../../pages/admin/modules/TasksModule';
@@ -40,6 +41,14 @@ export const MODULE_CATALOG = [
     icon: 'book-open',
     description: 'Knowledge, SOP pages, PARA folders and RAG sync',
     component: WorkspaceModule,
+  },
+  {
+    id: 'drive',
+    label: 'P.A.R.A Drive',
+    lane: 'H',
+    icon: 'folder-open',
+    description: 'Kho lưu trữ phân loại P.A.R.A (Projects · Areas · Resources · Archive) & Virtual Data Room WORM',
+    component: DriveModule,
   },
   {
     id: 'tasks',

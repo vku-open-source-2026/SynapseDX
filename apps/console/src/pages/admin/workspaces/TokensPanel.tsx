@@ -30,13 +30,16 @@ import {
   type WorkspaceProduct,
   type WorkspaceTokenMetadata,
 } from '../../../lib/workspaces';
+import { formatApiError } from '../../../lib/httpClient';
 import { fetchTokens, mintToken, revokeToken } from '../../../lib/workspacesApi';
 import { formatDate } from '../../../lib/format';
 
 function errorText(error: unknown): string {
-  const value = error as { message?: string; code?: string };
-  const message = value?.message || 'The capability service refused the request.';
-  return value?.code ? `${message} (${value.code})` : message;
+  return formatApiError(error, 'The capability service refused the request.');
+}
+
+function clampTokenProduct(value: WorkspaceProduct): 'city' | 'sos' {
+  return value === 'sos' ? 'sos' : 'city';
 }
 
 export function TokensPanel({
@@ -50,7 +53,7 @@ export function TokensPanel({
 }) {
   const tokens = useQuery({ queryKey: ['workspace-tokens'], queryFn: fetchTokens, retry: false });
   const tokenMaxDays = catalog?.limits.tokenMaxDays ?? 365;
-  const [mintProduct, setMintProduct] = useState<WorkspaceProduct>(product);
+  const [mintProduct, setMintProduct] = useState<'city' | 'sos'>(() => clampTokenProduct(product));
   const [name, setName] = useState('');
   const [expiresInDays, setExpiresInDays] = useState(String(catalog?.limits.tokenDefaultDays ?? 90));
   const [busy, setBusy] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export function TokensPanel({
   const [revoking, setRevoking] = useState<WorkspaceTokenMetadata | null>(null);
 
   useEffect(() => {
-    setMintProduct(product);
+    setMintProduct(clampTokenProduct(product));
   }, [product]);
 
   useEffect(() => {
@@ -135,12 +138,18 @@ export function TokensPanel({
             </Button>
           }
         />
-        <div className="grid gap-3 px-5 py-4 md:grid-cols-[160px_minmax(0,1fr)_150px_auto] md:items-end">
+        <form
+          className="grid gap-3 px-5 py-4 md:grid-cols-[160px_minmax(0,1fr)_150px_auto] md:items-end"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void mint();
+          }}
+        >
           <Field label="Product">
             <select
               className={selectClassName}
               value={mintProduct}
-              onChange={(event) => setMintProduct(event.target.value as WorkspaceProduct)}
+              onChange={(event) => setMintProduct(clampTokenProduct(event.target.value as WorkspaceProduct))}
             >
               <option value="city">city</option>
               <option value="sos">sos</option>
@@ -165,13 +174,13 @@ export function TokensPanel({
               onChange={(event) => setExpiresInDays(event.target.value)}
             />
           </Field>
-          <Button variant="primary" onClick={() => void mint()} disabled={Boolean(busy)}>
-            <KeyRound size={14} /> {busy === 'mint' ? 'Minting…' : 'Mint token'}
+          <Button type="submit" variant="primary" disabled={Boolean(busy)}>
+            <KeyRound size={14} aria-hidden="true" /> {busy === 'mint' ? 'Minting…' : 'Mint token'}
           </Button>
-        </div>
+        </form>
         <div className="px-5 pb-4">
           <ModalError message={error} />
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-dx-muted">
             Only a hash is persisted. Copy the plaintext token when the one-time dialog appears; it cannot be shown
             again. Never put a token in a URL, plugin bundle, source file or log.
           </p>
@@ -213,9 +222,9 @@ export function TokensPanel({
                     <Td>
                       <Pill tone={status === 'active' ? 'ok' : status === 'expired' ? 'warn' : 'bad'}>{status}</Pill>
                     </Td>
-                    <Td className="text-xs text-slate-500">{formatDate(token.createdAt)}</Td>
-                    <Td className="text-xs text-slate-500">{formatDate(token.expiresAt)}</Td>
-                    <Td className="text-xs text-slate-500">{token.lastUsedAt ? formatDate(token.lastUsedAt) : '—'}</Td>
+                    <Td className="text-xs text-dx-muted">{formatDate(token.createdAt)}</Td>
+                    <Td className="text-xs text-dx-muted">{formatDate(token.expiresAt)}</Td>
+                    <Td className="text-xs text-dx-muted">{token.lastUsedAt ? formatDate(token.lastUsedAt) : '—'}</Td>
                     <Td>
                       <SmallButton
                         type="button"
@@ -237,6 +246,7 @@ export function TokensPanel({
       <Modal
         open={Boolean(issued)}
         onClose={() => setIssued(null)}
+        dismissible={false}
         title="Copy this token now"
         footer={
           <>

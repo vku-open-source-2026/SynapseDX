@@ -30,9 +30,12 @@ export const COLLECTIONS = {
   inbox: 'synapsedx_capability_inbox',
   chatRooms: 'synapsedx_capability_chat_rooms',
   chatMessages: 'synapsedx_capability_chat_messages',
-  notificationPrefs: 'synapsedx_capability_notification_prefs',
+  notificationPrefs: 'synapsedx_capability_notification_preferences',
   workspaces: 'synapsedx_capability_workspaces',
   pages: 'synapsedx_capability_pages',
+  formSubmissions: 'synapsedx_capability_form_submissions',
+  datasetSnapshots: 'synapsedx_capability_dataset_snapshots',
+  workspaceApps: 'synapsedx_capability_workspace_apps',
   /** Low-code workspace plugin definitions (draft) and their history. */
   workspacePlugins: 'synapsedx_capability_workspace_plugins',
   workspacePluginSnapshots: 'synapsedx_capability_workspace_plugin_snapshots',
@@ -131,6 +134,7 @@ export interface DatasetRecord {
   /** Optional peer-review lane; publication remains an operator action. */
   reviewStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   reviewSubmittedAt?: string;
+  reviewSubmittedBy?: string;
   reviewedBy?: string;
   reviewedAt?: string;
   reviewNote?: string;
@@ -194,6 +198,9 @@ export interface AuditRecord {
   recordId?: string;
   correlationId: string;
   details?: Record<string, unknown>;
+  /** Cryptographic hash-chain fields for cold-vault tamper detection. */
+  prevHash?: string;
+  entryHash?: string;
 }
 
 export function serviceClient(config: ServiceConfig, timeoutMs?: number): SynapseOneClient {
@@ -606,32 +613,134 @@ export async function claimIdempotency(
  * Audit projection (Tier-1 Base collection, best-effort)
  * ------------------------------------------------------------------------- */
 
+function canonicalizeAuditValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeAuditValue);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) out[key] = canonicalizeAuditValue(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function computeAuditEntryHash(record: Omit<AuditRecord, 'entryHash'>, prevHash: string): string {
+  const payload = canonicalizeAuditValue({
+    prevHash,
+    id: record.id,
+    at: record.at,
+    actor: record.actor,
+    tenant: record.tenant,
+    action: record.action,
+    ...(record.datasetId ? { datasetId: record.datasetId } : {}),
+    ...(record.recordId ? { recordId: record.recordId } : {}),
+    correlationId: record.correlationId,
+    ...(record.details !== undefined ? { details: record.details } : {}),
+  });
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+export function verifyAuditChain(entriesNewestFirst: AuditRecord[]): {
+  verified: boolean;
+  checked: number;
+  legacyCount: number;
+  brokenAt: string | null;
+  headHash: string | null;
+  verifiedAt: string;
+} {
+  const chronological = [...entriesNewestFirst].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+  let expectedPrev = 'GENESIS';
+  let checked = 0;
+  let legacyCount = 0;
+  let brokenAt: string | null = null;
+  let headHash: string | null = null;
+  let seenChain = false;
+
+  for (const row of chronological) {
+    if (!row.entryHash) {
+      if (seenChain) {
+        brokenAt = brokenAt || row.id;
+      } else {
+        legacyCount += 1;
+      }
+      continue;
+    }
+    seenChain = true;
+    const prevHash = row.prevHash || 'GENESIS';
+    if (checked > 0 && prevHash !== expectedPrev) {
+      brokenAt = brokenAt || row.id;
+    }
+    const recomputed = computeAuditEntryHash(row, prevHash);
+    if (recomputed !== row.entryHash) {
+      brokenAt = brokenAt || row.id;
+    }
+    expectedPrev = row.entryHash;
+    headHash = row.entryHash;
+    checked += 1;
+  }
+  return {
+    verified: brokenAt === null,
+    checked,
+    legacyCount,
+    brokenAt,
+    headHash,
+    verifiedAt: new Date().toISOString(),
+  };
+}
+
+const auditWriteQueues = new Map<string, Promise<void>>();
+
 export async function recordAudit(
   client: SynapseOneClient,
   config: ServiceConfig,
-  entry: Omit<AuditRecord, 'id' | 'at'> & { at?: string },
+  entry: Omit<AuditRecord, 'id' | 'at' | 'prevHash' | 'entryHash'> & { at?: string },
 ): Promise<void> {
   if (!config.auditEnabled) return;
-  const record: AuditRecord = {
-    id: randomUUID(),
-    at: entry.at || new Date().toISOString(),
-    ...entry,
-  };
-  try {
-    await client.base.createDocument(COLLECTIONS.audit, { id: record.id, data: record as unknown as Record<string, unknown> });
-  } catch (error) {
-    if (isNotFound(error)) {
-      try {
-        await ensureCollections(client);
-        await client.base.createDocument(COLLECTIONS.audit, { id: record.id, data: record as unknown as Record<string, unknown> });
-        return;
-      } catch (retryError) {
-        console.warn(`[synapsedx] audit write failed: ${(retryError as Error).message}`);
-        return;
-      }
+  const tenant = entry.tenant || 'default';
+  const prevTail = auditWriteQueues.get(tenant) || Promise.resolve();
+  const task = prevTail.catch(() => undefined).then(async () => {
+    let prevHash = 'GENESIS';
+    try {
+      const latest = await queryDocuments<AuditRecord>(client, COLLECTIONS.audit, {
+        where: { tenant },
+        orderBy: { field: 'at', direction: 'desc' },
+        limit: 5,
+      });
+      const hashed = latest.items.find((item) => Boolean(item.data.entryHash));
+      if (hashed?.data.entryHash) prevHash = hashed.data.entryHash;
+    } catch {
+      /* first entry or unavailable lookup falls back to GENESIS */
     }
-    console.warn(`[synapsedx] audit write failed: ${(error as Error).message}`);
-  }
+    const baseRecord: Omit<AuditRecord, 'entryHash'> = {
+      id: randomUUID(),
+      at: entry.at || new Date().toISOString(),
+      ...entry,
+      prevHash,
+    };
+    const record: AuditRecord = {
+      ...baseRecord,
+      entryHash: computeAuditEntryHash(baseRecord, prevHash),
+    };
+    try {
+      await client.base.createDocument(COLLECTIONS.audit, { id: record.id, data: record as unknown as Record<string, unknown> });
+    } catch (error) {
+      if (isNotFound(error)) {
+        try {
+          await ensureCollections(client);
+          await client.base.createDocument(COLLECTIONS.audit, { id: record.id, data: record as unknown as Record<string, unknown> });
+          return;
+        } catch (retryError) {
+          console.warn(`[synapsedx] audit write failed: ${(retryError as Error).message}`);
+          return;
+        }
+      }
+      console.warn(`[synapsedx] audit write failed: ${(error as Error).message}`);
+    }
+  });
+  auditWriteQueues.set(tenant, task);
+  await task;
 }
 
 export function correlationIdOf(req: { synapseDxRequestId?: string; header(name: string): string | undefined }): string {

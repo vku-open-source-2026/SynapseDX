@@ -17,6 +17,7 @@ import { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import { COLLECTIONS, queryDocuments, serviceClient } from '../platform';
+import { recordLineageEdge } from './data-insights';
 import { readContext, writeContext } from './shared';
 import {
   createScoped, deleteScoped, getScoped, listScoped, newId, nowIso, optionalString, requiredString,
@@ -510,6 +511,9 @@ export function registerWarehouseRoutes(app: Express, config: ServiceConfig): vo
       ...reportBody(body),
       visibility: 'private',
     } as any);
+    if (report.datasetId) {
+      await recordLineageEdge(client, principal, { type: 'warehouse_dataset', id: report.datasetId }, { type: 'warehouse_report', id: report.id }, 'warehouse_query');
+    }
     res.status(201).json(report);
   }));
 
@@ -579,12 +583,16 @@ export function registerWarehouseRoutes(app: Express, config: ServiceConfig): vo
   app.post('/v1/capabilities/warehouse/dashboards', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
     const body = (req.body || {}) as Record<string, unknown>;
+    const widgetsList = widgetList(body.widgets);
     const dashboard = await createScoped<WarehouseDashboard>(client, COLLECTIONS.warehouseDashboards, principal, {
       name: requiredString(body.name, 'name', 1, 160),
       description: optionalString(body.description, 'description', 500),
-      widgets: widgetList(body.widgets),
+      widgets: widgetsList,
       visibility: 'private',
     } as any);
+    for (const widget of widgetsList) {
+      await recordLineageEdge(client, principal, { type: 'warehouse_report', id: widget.reportId }, { type: 'warehouse_dashboard', id: dashboard.id }, 'visualized_in');
+    }
     res.status(201).json(dashboard);
   }));
 

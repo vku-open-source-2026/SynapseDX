@@ -134,8 +134,6 @@ describe('BuilderPanel revisions drawer', () => {
 
   it('lists stored revisions and restores one into a new draft', async () => {
     const onChanged = vi.fn();
-    // The restore path is confirm-guarded (jsdom confirm() returns undefined).
-    window.confirm = vi.fn(() => true);
     vi.mocked(api.post).mockImplementation((path: string) => {
       if (String(path).endsWith('/revisions/1/restore')) {
         return Promise.resolve(restoredPayload);
@@ -152,6 +150,8 @@ describe('BuilderPanel revisions drawer', () => {
     expect(screen.getByText(/never rewritten/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Restore revision v1' }));
+    expect(await screen.findByText(/Restore revision v1 as a new draft\?/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore revision' }));
     await waitFor(() => {
       expect(vi.mocked(api.post)).toHaveBeenCalledWith(
         `/v1/capabilities/workspaces/plugins/${PLUGIN_ID}/revisions/1/restore`,
@@ -401,13 +401,15 @@ describe('BuilderPanel page lifecycle and form field tools', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText(/Delete "Ops desk" permanently\?/)).toBeTruthy();
+    const deleteButtons = screen.getAllByRole('button', { name: 'Delete' });
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
     await waitFor(() => {
       expect(vi.mocked(api.del)).toHaveBeenCalledWith(
         `/v1/capabilities/workspaces/plugins/${PLUGIN_ID}`,
         { version: 2 },
       );
     });
-    expect(window.confirm).toHaveBeenCalled();
     expect(onSelected).toHaveBeenCalledWith('');
   });
 

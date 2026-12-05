@@ -18,7 +18,7 @@ export function PublicDatasetsPage() {
     ? {
         kicker: 'Danh mục công khai',
         title: 'Bộ dữ liệu công khai',
-        lead: 'Các bộ dữ liệu đã được duyệt và xuất bản qua SynapseLDS. Chọn một bộ để xem metadata và cách truy cập.',
+        lead: 'Các bộ dữ liệu đã được duyệt và xuất bản trên cổng dữ liệu mở NGSI-LD. Chọn một bộ để xem metadata và cách truy cập.',
         search: 'Tìm theo tên, loại thực thể hoặc mô tả…',
         empty: 'Chưa có bộ dữ liệu công khai nào được xuất bản.',
         error: 'Không tải được danh mục dữ liệu.',
@@ -32,7 +32,7 @@ export function PublicDatasetsPage() {
     : {
         kicker: 'Public catalog',
         title: 'Public datasets',
-        lead: 'Datasets approved and published through SynapseLDS. Open one to inspect its metadata and access path.',
+        lead: 'Datasets approved and published on the NGSI-LD open-data portal. Open one to inspect its metadata and access path.',
         search: 'Search by name, entity type or description…',
         empty: 'No public datasets have been published yet.',
         error: 'The public catalog could not be loaded.',

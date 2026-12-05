@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
 import {
   studioActionError,
   safeActionPath,
@@ -5,8 +7,6 @@ import {
   type StudioAction,
 } from "./studio-actions";
 import { COMMON_SOURCES, commonSource } from "./common-builder";
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 VKU.VIC
 /**
  * Low-code workspace plugin contract for the Tier-2 capabilities service.
  *
@@ -45,8 +45,10 @@ export const WIDGET_TYPES = [
   "action",
 ] as const;
 export const CAPABILITY_MODULES = [
+  "chat",
   "inbox",
   "workspace",
+  "drive",
   "people",
   "projects",
   "tasks",

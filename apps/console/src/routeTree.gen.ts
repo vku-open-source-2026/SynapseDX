@@ -31,6 +31,7 @@ import { Route as AdminTeamRouteImport } from './routes/admin/team'
 import { Route as AdminWarehouseRouteImport } from './routes/admin/warehouse'
 import { Route as AdminWorkflowsRouteImport } from './routes/admin/workflows'
 import { Route as AdminWorkspacesRouteImport } from './routes/admin/workspaces'
+import { Route as FormsFormIdRouteImport } from './routes/forms.$formId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -132,6 +133,11 @@ const AdminWorkspacesRoute = AdminWorkspacesRouteImport.update({
   path: '/workspaces',
   getParentRoute: () => AdminRoute,
 } as any)
+const FormsFormIdRoute = FormsFormIdRouteImport.update({
+  id: '/forms/$formId',
+  path: '/forms/$formId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -153,6 +159,7 @@ export interface FileRoutesByFullPath {
   '/admin/warehouse': typeof AdminWarehouseRoute
   '/admin/workflows': typeof AdminWorkflowsRoute
   '/admin/workspaces': typeof AdminWorkspacesRoute
+  '/forms/$formId': typeof FormsFormIdRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRoutesByTo {
@@ -174,6 +181,7 @@ export interface FileRoutesByTo {
   '/admin/warehouse': typeof AdminWarehouseRoute
   '/admin/workflows': typeof AdminWorkflowsRoute
   '/admin/workspaces': typeof AdminWorkspacesRoute
+  '/forms/$formId': typeof FormsFormIdRoute
   '/admin': typeof AdminIndexRoute
 }
 export interface FileRoutesById {
@@ -197,6 +205,7 @@ export interface FileRoutesById {
   '/admin/warehouse': typeof AdminWarehouseRoute
   '/admin/workflows': typeof AdminWorkflowsRoute
   '/admin/workspaces': typeof AdminWorkspacesRoute
+  '/forms/$formId': typeof FormsFormIdRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRouteTypes {
@@ -221,6 +230,7 @@ export interface FileRouteTypes {
     | '/admin/warehouse'
     | '/admin/workflows'
     | '/admin/workspaces'
+    | '/forms/$formId'
     | '/admin/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -242,6 +252,7 @@ export interface FileRouteTypes {
     | '/admin/warehouse'
     | '/admin/workflows'
     | '/admin/workspaces'
+    | '/forms/$formId'
     | '/admin'
   id:
     | '__root__'
@@ -264,6 +275,7 @@ export interface FileRouteTypes {
     | '/admin/warehouse'
     | '/admin/workflows'
     | '/admin/workspaces'
+    | '/forms/$formId'
     | '/admin/'
   fileRoutesById: FileRoutesById
 }
@@ -275,6 +287,7 @@ export interface RootRouteChildren {
   DocsRoute: typeof DocsRoute
   LoginRoute: typeof LoginRoute
   WorkspaceRoute: typeof WorkspaceRoute
+  FormsFormIdRoute: typeof FormsFormIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -419,6 +432,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminWorkspacesRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/forms/$formId': {
+      id: '/forms/$formId'
+      path: '/forms/$formId'
+      fullPath: '/forms/$formId'
+      preLoaderRoute: typeof FormsFormIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -464,6 +484,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocsRoute: DocsRoute,
   LoginRoute: LoginRoute,
   WorkspaceRoute: WorkspaceRoute,
+  FormsFormIdRoute: FormsFormIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

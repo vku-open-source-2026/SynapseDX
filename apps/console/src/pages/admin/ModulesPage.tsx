@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, ArrowRight, ArrowUpRight, LayoutTemplate, Search, X } from 'lucide-react';
 import { MODULE_CATALOG, CapabilityModule } from '../../components/workspaces/CapabilityModule';
 import { WorkspaceIcon } from '../../components/workspaces/WorkspaceIcon';
@@ -14,7 +14,7 @@ export const MODULE_TABS = MODULE_CATALOG;
 export type ModuleTabId = (typeof MODULE_CATALOG)[number]['id'];
 
 type LaneKey = 'H' | 'P' | 'D' | 'I';
-type TargetApp = 'city' | 'sos' | 'org';
+type TargetApp = 'dx' | 'city' | 'sos' | 'org';
 
 const LANE_ORDER: LaneKey[] = ['H', 'P', 'D', 'I'];
 
@@ -124,36 +124,26 @@ const CORE_LANE_LINKS: CoreLaneLink[] = [
 
 export function ModulesPage() {
   const context = useAuthStore((state) => state.context);
-  // Read ?module= on mount to preselect the H-P-D-I lane (complements the
-  // route-level hash-sync which writes hash from search; hash stays as-is).
   const routeSearch = useSearch({ from: '/admin/modules' }) as unknown as { module?: string };
-  const [active, setActive] = useState(() => window.location.hash.slice(1) || routeSearch.module || '');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const hashId = location.hash.replace(/^#/, '');
+  const active = hashId || routeSearch.module || '';
   const [search, setSearch] = useState('');
   const [laneFilter, setLaneFilter] = useState<LaneKey | null>(null);
-  const [targetApp, setTargetApp] = useState<TargetApp>('city');
+  const [targetApp, setTargetApp] = useState<TargetApp>('dx');
 
   // Apply X-Workspace-App synchronously before child QueryClient fires its initial queries.
   useMemo(() => {
-    setWorkspaceAppHeaderOverride(targetApp === 'org' ? null : targetApp);
+    setWorkspaceAppHeaderOverride(targetApp === 'org' || targetApp === 'dx' ? null : targetApp);
   }, [targetApp]);
 
   useEffect(() => {
     return () => setWorkspaceAppHeaderOverride(null);
   }, []);
-
-  useEffect(() => {
-    if (routeSearch.module && !window.location.hash.slice(1)) {
-      setActive(routeSearch.module);
-    }
-  }, [routeSearch.module]);
-  useEffect(() => {
-    const change = () => setActive(window.location.hash.slice(1));
-    window.addEventListener('hashchange', change);
-    return () => window.removeEventListener('hashchange', change);
-  }, []);
   const entry = MODULE_CATALOG.find((item) => item.id === active);
   const needle = search.trim().toLowerCase();
-  const builderProduct = targetApp === 'org' ? 'city' : targetApp;
+  const builderProduct = targetApp === 'org' ? 'dx' : targetApp;
   const visibleLanes = laneFilter ? [laneFilter] : LANE_ORDER;
 
   return (
@@ -167,15 +157,16 @@ export function ModulesPage() {
             Không gian năng lực H-P-D-I
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-dx-muted">
-            Chuỗi tiến hóa chuyển đổi số 4 không gian Human → Process → Data → Intelligence, kết nối trực tiếp tới SynapseCity &amp; SynapseCity SOS.
+            Chuỗi tiến hóa chuyển đổi số 4 không gian Human → Process → Data → Intelligence (DX-Lab Open-Core), phục vụ DX-Portal và các ứng dụng Tầng 3 đã đăng ký.
           </p>
         </div>
-        <a
-          href={`/workspace?product=${builderProduct}&page=${builderProduct}-common-workspace`}
-          className="flex items-center gap-2 text-sm font-semibold text-indigo-600"
+        <Link
+          to="/workspace"
+          search={{ product: builderProduct, page: builderProduct === 'dx' ? undefined : `${builderProduct}-common-workspace` } as never}
+          className="flex items-center gap-2 text-sm font-semibold text-indigo-600 dark:text-indigo-400"
         >
-          Common workspace <ArrowUpRight size={16} />
-        </a>
+          {builderProduct === 'dx' ? 'DX-Portal & Multitask App' : 'Common workspace'} <ArrowUpRight size={16} aria-hidden="true" />
+        </Link>
       </div>
 
       <section
@@ -189,7 +180,7 @@ export function ModulesPage() {
               key={lane}
               type="button"
               onClick={() => {
-                if (entry) window.location.hash = '';
+                if (entry) void navigate({ to: '/admin/modules', search: {} as never, hash: '' });
                 setLaneFilter((prev) => (prev === lane ? null : lane));
               }}
               className={`relative flex flex-col gap-1 rounded-xl border p-3 text-left transition ${
@@ -222,6 +213,7 @@ export function ModulesPage() {
             value={targetApp}
             onChange={(event) => setTargetApp(event.target.value as TargetApp)}
           >
+            <option value="dx">DX-Portal (Không gian chuẩn hóa H-P-D-I)</option>
             <option value="city">SynapseCity (Dữ liệu không gian chung City)</option>
             <option value="sos">SynapseCity SOS (Dữ liệu không gian chung SOS)</option>
             <option value="org">Toàn tổ chức (Admin cross-app)</option>
@@ -239,26 +231,30 @@ export function ModulesPage() {
             <Button
               variant="ghost"
               onClick={() => {
-                window.location.hash = '';
+                void navigate({ to: '/admin/modules', search: {} as never, hash: '' });
               }}
             >
-              <ArrowLeft size={15} /> Catalog
+              <ArrowLeft size={15} aria-hidden="true" /> Catalog
             </Button>
-            <a
-              href={`/admin/workspaces?product=${builderProduct}#template=${entry.id}`}
-              className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+            <Link
+              to="/admin/workspaces"
+              search={{ product: builderProduct } as never}
+              hash={`template=${entry.id}`}
+              className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
             >
-              <LayoutTemplate size={15} /> Use in page builder
-            </a>
+              <LayoutTemplate size={15} aria-hidden="true" /> Use in page builder
+            </Link>
           </div>
           <nav
             aria-label="H-P-D-I capabilities"
             className="flex gap-1 overflow-x-auto rounded-xl border border-dx-line bg-dx-surface p-2"
           >
             {MODULE_CATALOG.map((item) => (
-              <a
+              <Link
                 key={item.id}
-                href={`#${item.id}`}
+                to="/admin/modules"
+                search={{} as never}
+                hash={item.id}
                 data-action="module-tab"
                 data-id={item.id}
                 aria-current={entry.id === item.id ? 'page' : undefined}
@@ -270,7 +266,7 @@ export function ModulesPage() {
               >
                 <WorkspaceIcon name={item.icon} size={13} />
                 {item.label}
-              </a>
+              </Link>
             ))}
           </nav>
           <Card className="p-5">
@@ -339,20 +335,24 @@ export function ModulesPage() {
                       </div>
                       <p className="mt-2 min-h-10 text-sm text-dx-muted">{item.description}</p>
                       <div className="mt-4 flex items-center justify-between border-t border-dx-line pt-3">
-                        <a
-                          href={`#${item.id}`}
+                        <Link
+                          to="/admin/modules"
+                          search={{} as never}
+                          hash={item.id}
                           data-action="module-tab"
                           data-id={item.id}
-                          className="text-xs font-semibold text-indigo-600"
+                          className="text-xs font-semibold text-indigo-600 dark:text-indigo-400"
                         >
                           Open capability
-                        </a>
-                        <a
-                          href={`/admin/workspaces?product=${builderProduct}#template=${item.id}`}
+                        </Link>
+                        <Link
+                          to="/admin/workspaces"
+                          search={{ product: builderProduct } as never}
+                          hash={`template=${item.id}`}
                           className="text-xs text-dx-muted hover:text-indigo-500"
                         >
                           Use in builder →
-                        </a>
+                        </Link>
                       </div>
                     </Card>
                   ))}

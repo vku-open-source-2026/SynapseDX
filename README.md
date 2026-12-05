@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h3 align="center">Shared Tier-2 H-D-P-I capability contract and operator workspace</h3>
+<h3 align="center">Shared Tier-2 H-P-D-I capability contract and operator workspace</h3>
 
 <p align="center">
   <a href="https://github.com/vku-open-source-2026/SynapseDX/actions/workflows/ci.yml"><img src="https://github.com/vku-open-source-2026/SynapseDX/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -23,7 +23,7 @@
 
 ---
 
-**SynapseDX** is the open-source Tier-2 capability layer connecting **SynapseOne** (Tier-1 PaaS) with Tier-3 domain applications (**SynapseCity** and **SynapseCitySOS**). It packages **H-D-P-I** (`Human → Data → Process → Intelligence`) capabilities—validated datasets, NGSI-LD open-data publication, PostGIS spatial queries, human-in-the-loop approvals, event feeds, OCR/RAG intelligence, and a unified multi-product workspace—while delegating all persistence and IAM to SynapseOne via `@synapseone/sdk`.
+**SynapseDX** is the open-source Tier-2 capability layer connecting **SynapseOne** (Tier-1 PaaS) with Tier-3 domain applications (**SynapseCity**, **SynapseCitySOS**, and custom vertical apps). It packages **H-P-D-I** (`Human → Process → Data → Intelligence`) capabilities—PARA Drive & knowledge collaboration, Poka-Yoke forms & human-in-the-loop approvals, validated PK/FK datasets, NGSI-LD open-data publication, PostGIS spatial queries, hash-chained cold audit, OCR/RAG/agent intelligence, and an isolated Tier-3 workspace runtime—while delegating all persistence and IAM to SynapseOne via `@synapseone/sdk`.
 
 ## Preview
 
@@ -43,20 +43,20 @@ End-to-end screen recording (33.5s, 1280×720, English captions) with real inter
 
 Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4) · Poster: [synapsedx-poster.png](docs/demos/synapsedx-poster.png). Recorded 2026-12-02 against `synapsedx.sbs`.
 
-## Architecture & H-D-P-I Modules
+## Architecture & H-P-D-I Modules
 
 <p align="center">
-  <img src="docs/screenshots/architecture-light.png" width="100%" alt="SynapseDX Tier-2 H-D-P-I Capability Architecture">
+  <img src="docs/screenshots/architecture-light.png" width="100%" alt="SynapseDX Tier-2 H-P-D-I Capability Architecture">
 </p>
 
 > **Zero-Inbound Deployment:** SynapseDX connects outbound to both planes of **SynapseOne (Tier 1)**—consuming backend primitives via `@synapseone/sdk` (`:8080`) and publishing `:8082` publicly over **SynapseDNS & Synapse Tunnel** (`synapseone tunnel run`) so operators and isolated Tier-3 apps reach `synapsedx.sbs` without opening inbound firewall ports.
 
 | Pillar | Capabilities |
 | :--- | :--- |
-| **Human (`H`)** | Delegated Tier-1 IAM sign-in/OIDC, server-derived RBAC (`admin`, `operator`, `moderator`, `manager`, `viewer`), unified inbox, workspace, and tasks. |
-| **Data (`D`)** | Dataset lifecycle (`draft → published → revoked`), versioned records (`If-Match`), PostGIS spatial queries (`near`/`bbox`/`within`), NGSI-LD publication, DuckDB OLAP warehouse, and data quality review. |
-| **Process (`P`)** | Human-in-the-loop (HITL) approvals, forms, projects, KPIs, deterministic resource assignment, cron/runner-leased jobs, and at-least-once event outbox. |
-| **Intelligence (`I`)** | Grounded RAG assistant, governed AI agents, EOP draft orchestration, embeddings/decision routing, and document OCR queue. |
+| **Human (`H`)** | Delegated Tier-1 IAM sign-in/OIDC, server-derived RBAC (`admin`, `operator`, `moderator`, `manager`, `viewer`), unified DX-Portal, P.A.R.A Drive & Wiki, Chat, Inbox, and Kanban tasks. |
+| **Process (`P`)** | Poka-Yoke intake forms, human-in-the-loop (HITL) 4-eyes approvals, pinned workflow DAGs, projects, KPIs, timesheets, deterministic resource assignment, cron/runner-leased jobs, and outbox events. |
+| **Data (`D`)** | Relational Core Datasets with PK/FK & Table Protection (`draft → published → revoked`, `If-Match`), PostGIS spatial queries (`near`/`bbox`/`within`), NGSI-LD publication, DuckDB OLAP & Executive DSS dashboards, data quality & auto-lineage, and cryptographic hash-chain cold vault / WORM snapshots. |
+| **Intelligence (`I`)** | Grounded hybrid RAG assistant, bounded AI agents with HITL approval gates, EOP draft orchestration, embeddings/decision routing, and Tesseract document OCR queue. |
 
 ## Quickstart
 

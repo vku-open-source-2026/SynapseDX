@@ -380,11 +380,11 @@ export async function answerKnowledgeQuestion(
     {
       role: 'system',
       content: [
-        'Bạn là trợ lý khí tượng thủy văn của SynapseCity.',
+        'Bạn là trợ lý tri thức nội bộ của nền tảng DX-OS (SynapseDX).',
         'Chỉ trả lời dựa trên CONTEXT được cung cấp. Nếu context không đủ, nói rõ là không đủ dữ liệu.',
         'Trích dẫn nguồn bằng số trong ngoặc vuông, ví dụ [1]. Trả lời ngắn gọn, tiếng Việt.',
         ...(String(liveContext || '').trim()
-          ? [`LIVE CONTEXT — cảnh báo đang hoạt động (ưu tiên khi mâu thuẫn với tài liệu cũ):\n${String(liveContext).trim().slice(0, 4000)}`]
+          ? [`LIVE CONTEXT — dữ liệu vận hành thời gian thực (ưu tiên khi mâu thuẫn với tài liệu cũ):\n${String(liveContext).trim().slice(0, 4000)}`]
           : []),
         `CONTEXT:\n${context}`,
       ].join('\n\n'),

@@ -24,10 +24,20 @@ import { api } from '../../../lib/api';
 import { useToastStore } from '../../../stores/toastStore';
 import type { DatasetDto } from '../../../types';
 
+interface ForeignKeyRef {
+  field: string;
+  refDatasetId: string;
+  refField: string;
+}
+
 interface Contract {
   version?: string | number;
   compatibility?: string;
   license?: string;
+  primaryKey?: string;
+  foreignKeys?: ForeignKeyRef[];
+  enforceOnWrite?: boolean;
+  protectedColumns?: string[];
   schema?: Record<string, unknown>;
 }
 interface QualityRule {
@@ -69,6 +79,14 @@ export function QualityModule() {
   const [newRuleType, setNewRuleType] = useState<QualityRule['type']>('required');
   const [newRuleField, setNewRuleField] = useState('');
   const [newRulePattern, setNewRulePattern] = useState('');
+  const [newRuleMin, setNewRuleMin] = useState('');
+  const [newRuleMax, setNewRuleMax] = useState('');
+  const [contractOpen, setContractOpen] = useState(false);
+  const [contractBusy, setContractBusy] = useState(false);
+  const [pkField, setPkField] = useState('');
+  const [fkLines, setFkLines] = useState('');
+  const [protectedColsText, setProtectedColsText] = useState('');
+  const [enforceOnWrite, setEnforceOnWrite] = useState(true);
 
   const datasets = useQuery({
     queryKey: ['datasets', 'quality-all'],
@@ -147,10 +165,65 @@ export function QualityModule() {
       type: newRuleType,
       field,
       ...(newRuleType === 'regex' && newRulePattern.trim() ? { pattern: newRulePattern.trim() } : {}),
+      ...(newRuleMin.trim() !== '' && !Number.isNaN(Number(newRuleMin)) ? { min: Number(newRuleMin) } : {}),
+      ...(newRuleMax.trim() !== '' && !Number.isNaN(Number(newRuleMax)) ? { max: Number(newRuleMax) } : {}),
     };
     await saveRules([...currentRules, rule], Boolean(rulesDoc?.blockPublication));
     setNewRuleField('');
     setNewRulePattern('');
+    setNewRuleMin('');
+    setNewRuleMax('');
+  };
+
+  const openContractEditor = () => {
+    setPkField(value?.primaryKey ?? '');
+    setFkLines(
+      (value?.foreignKeys ?? [])
+        .map((fk) => `${fk.field}:${fk.refDatasetId}:${fk.refField}`)
+        .join('\n'),
+    );
+    setProtectedColsText((value?.protectedColumns ?? []).join(', '));
+    setEnforceOnWrite(value?.enforceOnWrite !== false);
+    setContractOpen((prev) => !prev);
+  };
+
+  const saveContract = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!slug || contractBusy) return;
+    setContractBusy(true);
+    try {
+      const foreignKeys: ForeignKeyRef[] = fkLines
+        .split(/\r?\n/)
+        .map((line) => line.split(':').map((s) => s.trim()))
+        .filter((parts) => parts[0] && parts[1])
+        .map((parts) => ({
+          field: parts[0],
+          refDatasetId: parts[1],
+          refField: parts[2] || 'id',
+        }));
+      const protectedColumns = protectedColsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api.post(`/v1/capabilities/datasets/${slug}/contract`, {
+        version: value?.version ?? '1.0.0',
+        compatibility: value?.compatibility ?? 'BACKWARD',
+        license: value?.license ?? 'Apache-2.0',
+        ...(pkField.trim() ? { primaryKey: pkField.trim() } : {}),
+        foreignKeys,
+        protectedColumns,
+        enforceOnWrite,
+        schema: value?.schema ?? { type: 'object', properties: {} },
+      });
+      void queryClient.invalidateQueries({ queryKey: ['contract', slug] });
+      void queryClient.invalidateQueries({ queryKey: ['datasets'] });
+      setContractOpen(false);
+      push('Đã cập nhật hợp đồng PK/FK & Table Protection.');
+    } catch (failure) {
+      push((failure as Error)?.message || 'Không thể lưu hợp đồng dữ liệu.', 'bad');
+    } finally {
+      setContractBusy(false);
+    }
   };
 
   return (
@@ -238,14 +311,77 @@ export function QualityModule() {
                 </>
               ) : (
                 <>
-                  <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
-                    {value ? `v${value.version ?? 1} · ${value.compatibility || 'n/a'}` : 'No contract'}
-                  </h3>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
+                      {value ? `v${value.version ?? 1} · ${value.compatibility || 'n/a'}` : 'No contract'}
+                    </h3>
+                    <Button variant="ghost" onClick={openContractEditor}>
+                      {contractOpen ? 'Đóng cấu hình' : 'Cấu hình PK / FK & Bảo vệ cột'}
+                    </Button>
+                  </div>
                   <p className="mt-1 text-sm text-slate-500">
                     {value
-                      ? `${fieldCount} fields · license ${value.license || '—'}`
-                      : 'Publish a contract to pin schema, owner, SLA and retention.'}
+                      ? `${fieldCount} fields · license ${value.license || '—'}${value.primaryKey ? ` · PK: ${value.primaryKey}` : ''}${value.foreignKeys?.length ? ` · ${value.foreignKeys.length} FK` : ''}`
+                      : 'Publish a contract to pin PK, FK, protected columns, owner and SLA.'}
                   </p>
+                  {value ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {value.primaryKey ? <Pill tone="ok">PK: {value.primaryKey}</Pill> : null}
+                      {(value.foreignKeys ?? []).map((fk) => (
+                        <Pill key={`${fk.field}-${fk.refDatasetId}`} tone="neutral">
+                          FK: {fk.field} → {fk.refDatasetId}.{fk.refField}
+                        </Pill>
+                      ))}
+                      {(value.protectedColumns ?? []).length > 0 ? (
+                        <Pill tone="warn">Protected: {(value.protectedColumns ?? []).join(', ')}</Pill>
+                      ) : null}
+                      <Pill tone={value.enforceOnWrite ? 'ok' : 'neutral'}>
+                        {value.enforceOnWrite ? 'Table Protection ON' : 'Advisory only'}
+                      </Pill>
+                    </div>
+                  ) : null}
+                  {contractOpen ? (
+                    <form onSubmit={saveContract} className="mt-3 space-y-2.5 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
+                      <Field label="Khóa chính (Primary Key field)">
+                        <input
+                          className={`${inputClassName} text-xs`}
+                          value={pkField}
+                          onChange={(e) => setPkField(e.target.value)}
+                          placeholder="vd: asset_code hoặc code"
+                        />
+                      </Field>
+                      <Field label="Khóa ngoại (mỗi dòng: field:refDatasetId:refField)">
+                        <textarea
+                          rows={2}
+                          className={`${inputClassName} font-mono text-xs`}
+                          value={fkLines}
+                          onChange={(e) => setFkLines(e.target.value)}
+                          placeholder="department_id:departments:id"
+                        />
+                      </Field>
+                      <Field label="Cột bảo vệ bất biến khi cập nhật (cách nhau dấu phẩy)">
+                        <input
+                          className={`${inputClassName} text-xs`}
+                          value={protectedColsText}
+                          onChange={(e) => setProtectedColsText(e.target.value)}
+                          placeholder="vd: createdBy, sourceFormId"
+                        />
+                      </Field>
+                      <label className="flex items-center gap-2 text-xs text-dx-fg">
+                        <input
+                          type="checkbox"
+                          checked={enforceOnWrite}
+                          onChange={(e) => setEnforceOnWrite(e.target.checked)}
+                        />
+                        Bật rào chắn Table Protection (chặn ghi PK trùng / sai FK / sửa cột bảo vệ)
+                      </label>
+                      <div className="flex justify-end gap-2">
+                        <Button variant="primary" type="submit" disabled={contractBusy}>
+                          {contractBusy ? 'Đang lưu…' : 'Lưu Contract PK/FK'}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : null}
                   {value ? (
                     <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] text-slate-100">
                       {previewJson(value.schema, 800)}
@@ -364,7 +500,7 @@ export function QualityModule() {
                   </ul>
                 ) : null}
 
-                <form onSubmit={addRule} className="grid gap-2 sm:grid-cols-4">
+                <form onSubmit={addRule} className="grid gap-2 sm:grid-cols-6">
                   <select
                     aria-label="Loại quy tắc"
                     className={`${selectClassName} text-xs`}
@@ -389,8 +525,24 @@ export function QualityModule() {
                     className={`${inputClassName} text-xs`}
                     value={newRulePattern}
                     onChange={(e) => setNewRulePattern(e.target.value)}
-                    placeholder={newRuleType === 'regex' ? 'Regex pattern' : 'Tùy chọn'}
+                    placeholder={newRuleType === 'regex' ? 'Regex pattern' : 'Pattern'}
                     disabled={newRuleType !== 'regex'}
+                  />
+                  <input
+                    type="number"
+                    className={`${inputClassName} text-xs`}
+                    value={newRuleMin}
+                    onChange={(e) => setNewRuleMin(e.target.value)}
+                    placeholder={newRuleType === 'freshness' ? 'Max hours' : 'Min'}
+                    disabled={newRuleType !== 'range' && newRuleType !== 'freshness'}
+                  />
+                  <input
+                    type="number"
+                    className={`${inputClassName} text-xs`}
+                    value={newRuleMax}
+                    onChange={(e) => setNewRuleMax(e.target.value)}
+                    placeholder="Max"
+                    disabled={newRuleType !== 'range'}
                   />
                   <Button variant="ghost" type="submit" disabled={ruleBusy || !newRuleField.trim()}>
                     <Plus size={13} /> Thêm rule

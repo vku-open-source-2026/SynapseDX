@@ -350,11 +350,13 @@ export function ActionEditor({
                 `Step ${i + 1}`,
               )}
               <Button
+                type="button"
+                aria-label={`Remove step ${i + 1}`}
                 onClick={() =>
                   patch({ steps: op.steps?.filter((_, j) => i !== j) })
                 }
               >
-                <Trash2 size={13} />
+                <Trash2 size={13} aria-hidden="true" />
               </Button>
             </div>
           ))}
@@ -728,10 +730,11 @@ export function ActionEditor({
           {(["files", "preview", "result"] as const).map((name) => (
             <button
               key={name}
+              type="button"
               role="tab"
               aria-selected={view === name}
               onClick={() => setView(name)}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${view === name ? "bg-indigo-100 text-indigo-700" : "text-dx-muted"}`}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${view === name ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200" : "text-dx-muted"}`}
             >
               {name}
             </button>
@@ -763,9 +766,10 @@ export function ActionEditor({
                 .map((t) => (
                   <button
                     key={t}
+                    type="button"
                     role="tab"
                     aria-selected={tab === t}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${tab === t ? "bg-indigo-100 text-indigo-700" : "text-dx-muted"}`}
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${tab === t ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200" : "text-dx-muted"}`}
                     onClick={() => setTab(t)}
                   >
                     {t === "function"

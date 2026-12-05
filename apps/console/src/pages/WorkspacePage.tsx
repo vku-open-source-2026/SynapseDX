@@ -21,6 +21,7 @@ import { WorkspaceNavigation } from "../components/workspaces/WorkspaceNavigatio
 import { InstalledPluginsContext } from "../components/workspaces/InstalledPluginsContext";
 import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
+import { DxPortalView } from "../components/workspaces/DxPortalView";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
 import { fetchChatRooms } from "../lib/chatApi";
 import {
@@ -51,7 +52,7 @@ import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
 
 const APPS: Record<
-  "city" | "sos",
+  "dx" | "city" | "sos",
   {
     name: string;
     label: string;
@@ -62,6 +63,16 @@ const APPS: Record<
     description: string;
   }
 > = {
+  dx: {
+    name: "DX-Portal",
+    label: "DX-OS Open-Core · H-P-D-I",
+    icon: APP_WORKSPACE_ICONS.dx,
+    color: "bg-indigo-600",
+    ink: "text-indigo-600",
+    intro: "Một cổng sự thật duy nhất (Single Source of Truth).",
+    description:
+      "Cổng điều hành DX-Portal, Wiki P.A.R.A và ứng dụng đa nhiệm biên dịch từ dữ liệu lõi.",
+  },
   city: {
     name: "SynapseCity",
     label: "Infrastructure operations",
@@ -119,14 +130,15 @@ export function WorkspacePage() {
   useEffect(() => {
     if (session && !context) void fetchContext();
   }, [session?.obtainedAt]);
-  const apps = (access.data?.products || []).filter(
-    (app): app is "city" | "sos" => app === "city" || app === "sos",
+  const productApps = (access.data?.products || []).filter(
+    (item): item is "city" | "sos" => item === "city" || item === "sos",
   );
-  const app: "city" | "sos" =
-    search.product === "city" || search.product === "sos"
+  const apps: Array<"dx" | "city" | "sos"> = ["dx", ...productApps];
+  const app: "dx" | "city" | "sos" =
+    search.product === "city" || search.product === "sos" || search.product === "dx"
       ? search.product
-      : apps[0];
-  const granted = !!app && apps.includes(app);
+      : "dx";
+  const granted = app === "dx" || apps.includes(app);
   const chatSummary = useQuery({
     queryKey: ["chat-rooms", scope],
     queryFn: fetchChatRooms,
@@ -161,8 +173,8 @@ export function WorkspacePage() {
   const selectedModule = isCommon
     ? modules.find((module) => module.id === (search.section || search.module))
     : undefined;
-  const theme = app ? APPS[app] : APPS.city;
-  const go = (product: "city" | "sos", slug?: string, module?: string, replace = false) => {
+  const theme = app ? APPS[app] : APPS.dx;
+  const go = (product: "dx" | "city" | "sos", slug?: string, module?: string, replace = false) => {
     setMobile(false);
     setSwitcher(false);
     void navigate({
@@ -583,6 +595,15 @@ export function WorkspacePage() {
             </div>
           ) : isChatView ? (
             <ChatWorkspace product={app} initialRoomId={search.room} />
+          ) : app === "dx" &&
+            !search.page &&
+            !selectedModule &&
+            !(search.module || search.section) ? (
+            <DxPortalView
+              grantedApps={apps}
+              onSelectApp={(nextApp) => go(nextApp)}
+              onOpenChat={() => go(app, undefined, "chat")}
+            />
           ) : search.page && !page ? (
             <EmptyState
               title="Page unavailable"

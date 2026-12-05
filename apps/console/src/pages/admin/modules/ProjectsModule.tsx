@@ -142,13 +142,21 @@ export function ProjectsModule() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href="#tasks"
+            href={
+              typeof window !== 'undefined' && window.location.pathname.startsWith('/workspace')
+                ? '?section=tasks'
+                : '#tasks'
+            }
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
             Bảng Công việc ↗
           </a>
           <a
-            href="/admin/approvals"
+            href={
+              typeof window !== 'undefined' && window.location.pathname.startsWith('/workspace')
+                ? '?section=forms'
+                : '/admin/approvals'
+            }
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
             Cổng duyệt HITL ↗

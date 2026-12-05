@@ -22,7 +22,8 @@ import {
   queryDocuments,
   recordAudit,
 } from "../platform";
-import { authenticatedReadContext, writeContext } from "./shared";
+import { authenticatedReadContext, readContext, writeContext } from "./shared";
+import { recordLineageEdge } from "./data-insights";
 import { workspaceAccess } from "../workspace-access";
 import { workspaceTenant } from "../workspace-plugins";
 import {
@@ -109,6 +110,12 @@ interface FormRecord {
   version: number;
   schema: Record<string, any>;
   published: boolean;
+  targetDatasetId?: string;
+  requireApproval?: boolean;
+  approverRoles?: string[];
+  processId?: string;
+  public?: boolean;
+  pokaYoke?: Record<string, "vn_phone" | "email" | "non_empty" | "positive_number">;
   versions: Array<{
     version: number;
     schema: Record<string, any>;
@@ -883,6 +890,29 @@ export function registerPeopleProcessRoutes(
     }),
   );
 
+function validatePokaYokeValues(
+  pokaYoke: Record<string, string> | undefined,
+  values: Record<string, any>,
+): string[] {
+  if (!pokaYoke || typeof pokaYoke !== "object") return [];
+  const errors: string[] = [];
+  for (const [field, rule] of Object.entries(pokaYoke)) {
+    const raw = values[field];
+    const text = raw === undefined || raw === null ? "" : String(raw).trim();
+    if (rule === "non_empty" && !text) {
+      errors.push(`${field}: không được để trống (Poka-Yoke)`);
+    } else if (rule === "vn_phone" && text && !/^(0|\+84)[35789]\d{8}$/.test(text.replace(/[\s.-]/g, ""))) {
+      errors.push(`${field}: số điện thoại Việt Nam không hợp lệ (ví dụ 0912345678)`);
+    } else if (rule === "email" && text && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) {
+      errors.push(`${field}: địa chỉ email không hợp lệ`);
+    } else if (rule === "positive_number") {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) errors.push(`${field}: phải là số dương > 0`);
+    }
+  }
+  return errors;
+}
+
   // ================= Forms / processes =================
   app.post(
     "/v1/capabilities/forms",
@@ -897,6 +927,12 @@ export function registerPeopleProcessRoutes(
         version: 1,
         schema,
         published: b.published === true,
+        ...(b.targetDatasetId ? { targetDatasetId: optionalString(b.targetDatasetId, "targetDatasetId", 128) } : {}),
+        ...(b.requireApproval === true ? { requireApproval: true } : {}),
+        ...(Array.isArray(b.approverRoles) ? { approverRoles: stringArray(b.approverRoles, "approverRoles", 20) } : {}),
+        ...(b.processId ? { processId: optionalString(b.processId, "processId", 128) } : {}),
+        ...(b.public === true ? { public: true } : {}),
+        ...(b.pokaYoke && typeof b.pokaYoke === "object" ? { pokaYoke: b.pokaYoke } : {}),
         versions: [],
       } as any)) as unknown as FormRecord;
       res.status(201).json({ form });
@@ -991,8 +1027,163 @@ export function registerPeopleProcessRoutes(
         "form_not_found",
       );
       const values = objectValue((req.body || {}).values, "values", 200_000);
-      const errors = validateFormValues(form.schema, values);
+      const errors = [
+        ...validateFormValues(form.schema, values),
+        ...validatePokaYokeValues(form.pokaYoke, values),
+      ];
       res.json({ valid: errors.length === 0, errors, version: form.version });
+    }),
+  );
+
+  async function processFormSubmission(
+    client: SynapseOneClient,
+    form: FormRecord,
+    principal: CallerPrincipal,
+    values: Record<string, any>,
+    correlationId: string,
+  ) {
+    const errors = [
+      ...validateFormValues(form.schema, values),
+      ...validatePokaYokeValues(form.pokaYoke, values),
+    ];
+    if (errors.length) {
+      throw apiError(422, "form_validation_failed", errors[0], { errors });
+    }
+    const now = nowIso();
+    let targetRecordId: string | undefined;
+    if (form.targetDatasetId) {
+      const dsDoc = await getDocumentOrNull<any>(client, COLLECTIONS.datasets, form.targetDatasetId);
+      if (dsDoc && dsDoc.data.tenant === form.tenant) {
+        targetRecordId = newId();
+        await client.base.createDocument(COLLECTIONS.records, {
+          id: targetRecordId,
+          data: {
+            id: targetRecordId,
+            datasetId: form.targetDatasetId,
+            data: values,
+            published: false,
+            createdAt: now,
+            updatedAt: now,
+            provenance: { formId: form.id, formVersion: form.version, submittedBy: principal.subject },
+          },
+        });
+        await recordLineageEdge(client, principal, { type: "form", id: form.id }, { type: "dataset", id: form.targetDatasetId }, "ingests_form");
+      }
+    }
+    let approvalId: string | undefined;
+    if (form.requireApproval) {
+      approvalId = newId();
+      await client.base.createDocument(COLLECTIONS.approvals, {
+        id: approvalId,
+        data: {
+          id: approvalId,
+          tenant: form.tenant,
+          title: `Form submission: ${form.name}`,
+          module: "forms",
+          action: "form.submit",
+          entityType: "form",
+          entityId: form.id,
+          payload: { values, targetRecordId },
+          requester: principal.subject,
+          approverRoles: form.approverRoles?.length ? form.approverRoles : ["moderator", "manager", "admin"],
+          requiredApprovals: 1,
+          status: "pending",
+          decisions: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+    const submission = await createScoped(client, COLLECTIONS.formSubmissions, principal, {
+      formId: form.id,
+      formVersion: form.version,
+      values,
+      status: approvalId ? "awaiting_approval" : "recorded",
+      ...(targetRecordId ? { datasetId: form.targetDatasetId, recordId: targetRecordId } : {}),
+      ...(approvalId ? { approvalId } : {}),
+    } as any);
+    await recordAudit(client, config, {
+      actor: principal.subject,
+      tenant: principal.tenantKey,
+      action: "process.form.submit",
+      ...(form.targetDatasetId ? { datasetId: form.targetDatasetId } : {}),
+      ...(targetRecordId ? { recordId: targetRecordId } : {}),
+      correlationId,
+      details: { formId: form.id, submissionId: (submission as any).id, approvalId },
+    });
+    return { submission, recordId: targetRecordId, approvalId };
+  }
+
+  app.post(
+    "/v1/capabilities/forms/:id/submit",
+    handler(async (req, res) => {
+      const { principal, client } = await writeContext(req, config);
+      const { record: form } = await getScoped<FormRecord>(
+        client,
+        COLLECTIONS.forms,
+        String(req.params.id),
+        principal,
+        "form_not_found",
+      );
+      const b = (req.body || {}) as Record<string, unknown>;
+      const values = objectValue(b.values ?? b, "values", 200_000);
+      const out = await processFormSubmission(client, form, principal, values, correlationIdOf(req));
+      res.status(201).json(out);
+    }),
+  );
+
+  app.get(
+    "/v1/capabilities/forms/:id/submissions",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      const { record: form } = await getScoped<FormRecord>(
+        client,
+        COLLECTIONS.forms,
+        String(req.params.id),
+        principal,
+        "form_not_found",
+      );
+      const result = await queryDocuments<any>(client, COLLECTIONS.formSubmissions, {
+        where: { tenant: principal.tenantKey, formId: form.id },
+        orderBy: { field: "createdAt", direction: "desc" },
+        limit: 200,
+      });
+      res.json({ items: result.items.map((d) => d.data), total: result.items.length });
+    }),
+  );
+
+  app.get(
+    "/v1/capabilities/forms/:id/public",
+    handler(async (req, res) => {
+      const { client } = await readContext(req, config);
+      const found = await getDocumentOrNull<FormRecord>(client, COLLECTIONS.forms, String(req.params.id));
+      if (!found || !found.data.public || !found.data.published) {
+        throw apiError(404, "form_not_found", "public form not found");
+      }
+      const { id, name, description, version, schema, pokaYoke } = found.data;
+      res.json({ form: { id, name, description, version, schema, ...(pokaYoke ? { pokaYoke } : {}) } });
+    }),
+  );
+
+  app.post(
+    "/v1/capabilities/forms/:id/public-submit",
+    handler(async (req, res) => {
+      const { caller, client } = await readContext(req, config);
+      const found = await getDocumentOrNull<FormRecord>(client, COLLECTIONS.forms, String(req.params.id));
+      if (!found || !found.data.public || !found.data.published) {
+        throw apiError(404, "form_not_found", "public form not found");
+      }
+      const principal: CallerPrincipal = caller.principal || {
+        type: "apikey",
+        subject: "public-intake",
+        tenantKey: found.data.tenant,
+        scopes: ["write"],
+        kind: "anonymous",
+      };
+      const b = (req.body || {}) as Record<string, unknown>;
+      const values = objectValue(b.values ?? b, "values", 200_000);
+      const out = await processFormSubmission(client, found.data, { ...principal, tenantKey: found.data.tenant }, values, correlationIdOf(req));
+      res.status(201).json({ ok: true, submissionId: (out.submission as any).id, approvalId: out.approvalId });
     }),
   );
 
@@ -1144,7 +1335,14 @@ export function registerPeopleProcessRoutes(
           "assignment.candidates",
           100,
         );
-        assignee = staff.length ? staff[0] : undefined;
+        if (staff.length) {
+          const prior = await queryDocuments<ProcessInstanceRecord>(
+            client,
+            COLLECTIONS.processInstances,
+            { where: { tenant: principal.tenantKey, processId: process.id }, limit: 1000 },
+          );
+          assignee = staff[prior.items.length % staff.length];
+        }
       }
       const instance = (await createScoped(
         client,
@@ -1291,7 +1489,16 @@ export function registerPeopleProcessRoutes(
         principal,
         { where, limit: 1000 },
       );
-      res.json({ items, total: items.length });
+      const procs = await listScoped<ProcessRecord>(client, COLLECTIONS.processes, principal, { limit: 500 });
+      const slaMap = new Map(procs.items.map((p) => [p.id, p.slaMinutes]));
+      const nowMs = Date.now();
+      const annotated = items.map((inst) => {
+        const sla = slaMap.get(inst.processId);
+        const createdMs = Date.parse(inst.createdAt);
+        const overdue = Boolean(sla && sla > 0 && inst.status === "running" && Number.isFinite(createdMs) && nowMs - createdMs > sla * 60_000);
+        return { ...inst, overdue, ...(sla ? { slaMinutes: sla } : {}) };
+      });
+      res.json({ items: annotated, total: annotated.length });
     }),
   );
 

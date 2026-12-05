@@ -446,7 +446,28 @@ export function registerHazardRoutes(app: Express, config: ServiceConfig): void 
     res.json({ hazards, total: hazards.length, hours });
   }));
 
+  app.get('/v1/capabilities/feeds/external/today', handler(async (req, res) => {
+    const { client } = await authenticatedReadContext(req, config);
+    const principal = crawlerPrincipal();
+    const hours = Math.min(Math.max(Number((req.query as any).hours || 72), 1), 168);
+    const limit = Math.min(Math.max(Number((req.query as any).limit || 200), 1), 500);
+    const items = await todayHazardRecords(client, principal, hours, limit);
+    res.json({ items, total: items.length, hours, source: 'nchmf+vndms' });
+  }));
+
   app.post('/v1/capabilities/hazards/brief', handler(async (req, res) => {
+    const { client } = await authenticatedReadContext(req, config);
+    const principal = crawlerPrincipal();
+    const body = (req.body || {}) as any;
+    const result = await buildHazardBrief(client, principal, {
+      hours: Number(body.hours ?? 24),
+      limit: Number(body.limit ?? 12),
+      focus: body.focus ? String(body.focus) : undefined,
+    });
+    res.json(result);
+  }));
+
+  app.post('/v1/capabilities/feeds/external/brief', handler(async (req, res) => {
     const { client } = await authenticatedReadContext(req, config);
     const principal = crawlerPrincipal();
     const body = (req.body || {}) as any;

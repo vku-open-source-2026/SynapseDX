@@ -5,25 +5,27 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogOut, ShieldCheck, Copy, Check } from 'lucide-react';
 import { api, getHealth } from '../../lib/api';
+import { formatApiError } from '../../lib/httpClient';
+import { useAdminT } from '../../lib/i18n-context';
 import { can } from '../../lib/rbac';
 import { useAuthStore } from '../../stores/authStore';
 import { useToastStore } from '../../stores/toastStore';
-import { Button, Card, CardHeader, Chip } from '../../components/ui';
-import { ConfirmDialog } from '../../components/ui';
+import { Button, Card, CardHeader, Chip, ConfirmDialog, Pill } from '../../components/ui';
 import { ModalError } from '../../components/Modal';
 import { ApiKeysCard } from './ApiKeysCard';
 
 const ROLE_MODEL = [
-  { role: 'Administrator', text: 'Full control, tenant settings and role visibility.' },
-  { role: 'Operator', text: 'Datasets, records, publication and outbox recovery.' },
-  { role: 'Moderator', text: 'Peer review, approval/rejection and audit review.' },
-  { role: 'Manager', text: 'Read-only dashboards, audit and usage reporting.' },
+  { role: 'Administrator', textVi: 'Toàn quyền, cài đặt tổ chức và quản lý vai trò.', textEn: 'Full control, tenant settings and role visibility.' },
+  { role: 'Operator', textVi: 'Quản lý bộ dữ liệu, bản ghi, xuất bản và sự kiện.', textEn: 'Datasets, records, publication and outbox recovery.' },
+  { role: 'Moderator', textVi: 'Kiểm duyệt chéo, phê duyệt/từ chối và xem kiểm toán.', textEn: 'Peer review, approval/rejection and audit review.' },
+  { role: 'Manager', textVi: 'Xem bảng điều khiển, báo cáo sử dụng và kiểm toán.', textEn: 'Read-only dashboards, audit and usage reporting.' },
 ];
 
 export function SettingsPage() {
   const context = useAuthStore((state) => state.context);
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
+  const t = useAdminT();
   const logout = useAuthStore((state) => state.logout);
   const logoutAll = useAuthStore((state) => state.logoutAll);
 
@@ -53,28 +55,32 @@ export function SettingsPage() {
     }
   }, [settingsQuery.data, loaded]);
 
+  const savedValue = settingsQuery.data?.settings?.requireReview;
+  const dirty = settingsQuery.isSuccess && requireReview !== Boolean(savedValue);
+
   const savePolicy = async () => {
-    if (!settingsQuery.isSuccess) return;
+    if (saving || !settingsQuery.isSuccess || !dirty) return;
     setSaving(true);
     setError(null);
     try {
       const result = await api.patch<{ settings?: { requireReview: boolean } }>('/v1/capabilities/management/settings', { requireReview });
       void queryClient.setQueryData(['management/settings'], { settings: result?.settings ?? { requireReview } });
-      push('Publication policy saved.');
+      push(t('Đã lưu chính sách xuất bản.', 'Publication policy saved.'));
     } catch (failure) {
-      setError((failure as Error)?.message || 'The policy could not be saved.');
+      setError(formatApiError(failure, t('Không thể lưu chính sách.', 'The policy could not be saved.')));
     } finally {
       setSaving(false);
     }
   };
 
   const confirmLogoutAll = async () => {
+    if (logoutAllBusy) return;
     setLogoutAllBusy(true);
     try {
       await logoutAll();
-      push('All sessions revoked.');
+      push(t('Đã đăng xuất toàn bộ phiên làm việc.', 'All sessions signed out.'));
     } catch (failure) {
-      push((failure as Error)?.message || 'The sessions could not be revoked.', 'bad');
+      push(formatApiError(failure, t('Không thể đăng xuất các phiên.', 'The sessions could not be revoked.')), 'bad');
     } finally {
       setLogoutAllBusy(false);
       setLogoutAllOpen(false);
@@ -89,62 +95,97 @@ export function SettingsPage() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Clipboard is best-effort; no user-facing failure.
+      push(t('Trình duyệt từ chối quyền clipboard. Hãy bôi đen và sao chép thủ công.', 'Clipboard access was denied. Copy the tenant ID manually.'), 'warn');
     }
   };
 
   const scopes = context?.auth?.scopes ?? [];
   const email = context?.user?.email || context?.user?.id || '—';
 
+  const healthTitle = healthQuery.isLoading
+    ? t('Đang kiểm tra kết nối…', 'Checking service health…')
+    : healthQuery.isError || healthQuery.data?.status !== 'ok'
+      ? t('Kết nối dịch vụ gián đoạn', 'Service health degraded')
+      : t('Dịch vụ hoạt động bình thường', 'Service health normal');
+
+  const policyTitle = !canReadSettings || settingsQuery.isLoading || settingsQuery.isError
+    ? t('Chính sách xuất bản', 'Publication policy')
+    : requireReview
+      ? t('Bắt buộc kiểm duyệt', 'Review required')
+      : t('Xuất bản trực tiếp', 'Direct publication');
+
   return (
     <div className="space-y-6">
       <section className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader eyebrow="VERIFIED PRINCIPAL" title={email} />
-          <div className="space-y-3 px-5 py-4 text-sm text-slate-600">
-            <p>Roles: {(context?.roles ?? []).join(', ') || 'none'}</p>
+          <CardHeader eyebrow={t('DANH TÍNH ĐÃ XÁC THỰC', 'VERIFIED PRINCIPAL')} title={email} />
+          <div className="space-y-3 px-5 py-4 text-sm text-dx-muted">
+            <p>{t('Vai trò', 'Roles')}: <span className="font-medium text-dx-fg">{(context?.roles ?? []).join(', ') || t('không có', 'none')}</span></p>
             <dl className="grid grid-cols-[110px_1fr] gap-y-2">
-              <dt className="text-slate-400">Tenant</dt>
-              <dd className="flex items-center gap-2 font-mono text-xs">
+              <dt className="text-dx-muted">Tenant</dt>
+              <dd className="flex items-center gap-2 font-mono text-xs text-dx-fg">
                 {context?.tenant || '—'}
                 {context?.tenant ? (
-                  <button type="button" onClick={() => void copyTenant()} aria-label="Copy tenant id" className="rounded p-0.5 text-slate-400 hover:text-slate-700">
-                    {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+                  <button
+                    type="button"
+                    onClick={() => void copyTenant()}
+                    aria-label={t('Sao chép mã tenant', 'Copy tenant id')}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                  >
+                    {copied ? <Check size={14} className="text-emerald-500" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                   </button>
                 ) : null}
               </dd>
-              <dt className="text-slate-400">Account</dt>
-              <dd className="font-mono text-xs">{context?.account || '—'}</dd>
-              <dt className="text-slate-400">Organization</dt>
-              <dd className="font-mono text-xs">{context?.org || '—'}</dd>
-              <dt className="text-slate-400">Credential</dt>
-              <dd className="font-mono text-xs">{context?.auth?.kind || '—'}</dd>
+              <dt className="text-dx-muted">{t('Tài khoản', 'Account')}</dt>
+              <dd className="font-mono text-xs text-dx-fg">{context?.account || '—'}</dd>
+              <dt className="text-dx-muted">{t('Tổ chức', 'Organization')}</dt>
+              <dd className="font-mono text-xs text-dx-fg">{context?.org || '—'}</dd>
+              <dt className="text-dx-muted">{t('Xác thực', 'Credential')}</dt>
+              <dd className="font-mono text-xs text-dx-fg">{context?.auth?.kind || '—'}</dd>
             </dl>
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Scopes</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">Scopes</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {scopes.length ? scopes.map((scope) => <Chip key={scope}>{scope}</Chip>) : <span className="text-xs text-slate-500">Scope-less Tier-1 key</span>}
+                {scopes.length ? scopes.map((scope) => <Chip key={scope}>{scope}</Chip>) : <span className="text-xs text-dx-muted">{t('Phiên người dùng (không giới hạn scope API)', 'User session (no restricted key scopes)')}</span>}
               </div>
             </div>
           </div>
         </Card>
 
         <Card>
-          <CardHeader eyebrow="DEPENDENCIES" title={healthQuery.data?.status === 'ok' ? 'Tier chain healthy' : 'Tier chain degraded'} description="The console reads the public boundary only. Tier-1 details stay behind the capabilities API." />
-          <div className="space-y-3 px-5 py-4 text-sm text-slate-600">
+          <CardHeader
+            eyebrow={t('PHỤ THUỘC HỆ THỐNG', 'DEPENDENCIES')}
+            title={healthTitle}
+            description={t('Bảng điều khiển chỉ đọc qua biên API công khai.', 'The console reads the public boundary only.')}
+          />
+          <div className="space-y-3 px-5 py-4 text-sm text-dx-muted">
             <dl className="grid grid-cols-[110px_1fr] gap-y-2">
-              <dt className="text-slate-400">Gateway</dt>
-              <dd>{healthQuery.data?.status === 'ok'
-                ? <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">OK</span>
-                : <span className="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200">Check</span>}</dd>
-              <dt className="text-slate-400">API base</dt>
-              <dd className="font-mono text-xs">{window.location.origin}</dd>
-              <dt className="text-slate-400">Docs</dt>
-              <dd><a className="text-blue-700 hover:underline" href="https://github.com/vku-open-source-2026/SynapseDX/blob/main/docs/API.md" target="_blank" rel="noreferrer">API reference ↗</a></dd>
+              <dt className="text-dx-muted">Gateway</dt>
+              <dd>
+                {healthQuery.isLoading ? (
+                  <Pill tone="neutral">{t('Đang kiểm tra', 'Checking')}</Pill>
+                ) : !healthQuery.isError && healthQuery.data?.status === 'ok' ? (
+                  <Pill tone="ok">OK</Pill>
+                ) : (
+                  <Pill tone="bad">{t('Cần kiểm tra', 'Check')}</Pill>
+                )}
+              </dd>
+              <dt className="text-dx-muted">API base</dt>
+              <dd className="font-mono text-xs text-dx-fg">{window.location.origin}</dd>
+              <dt className="text-dx-muted">{t('Tài liệu', 'Docs')}</dt>
+              <dd>
+                <a className="text-dx-accent hover:underline" href="https://github.com/vku-open-source-2026/SynapseDX/blob/main/docs/API.md" target="_blank" rel="noreferrer">
+                  {t('Tài liệu tham chiếu API ↗', 'API reference ↗')}
+                </a>
+              </dd>
             </dl>
             <div className="flex flex-wrap gap-2 pt-1">
-              <Button variant="ghost" onClick={() => setLogoutAllOpen(true)}><LogOut size={15} /> Sign out all sessions</Button>
-              <Button variant="ghost" onClick={() => void logout()}><LogOut size={15} /> Sign out</Button>
+              <Button variant="ghost" onClick={() => setLogoutAllOpen(true)}>
+                <LogOut size={15} aria-hidden="true" /> {t('Đăng xuất mọi thiết bị', 'Sign out all sessions')}
+              </Button>
+              <Button variant="ghost" onClick={() => void logout()}>
+                <LogOut size={15} aria-hidden="true" /> {t('Đăng xuất', 'Sign out')}
+              </Button>
             </div>
           </div>
         </Card>
@@ -152,25 +193,28 @@ export function SettingsPage() {
 
       <Card>
         <CardHeader
-          eyebrow="PUBLICATION POLICY"
-          title={requireReview ? 'Review required' : 'Direct publication'}
-          description="When review is required, a public dataset must be approved by a moderator before an operator can publish it."
+          eyebrow={t('CHÍNH SÁCH XUẤT BẢN', 'PUBLICATION POLICY')}
+          title={policyTitle}
+          description={t(
+            'Khi bật bắt buộc kiểm duyệt, mọi bộ dữ liệu công khai phải được kiểm duyệt viên phê duyệt trước khi xuất bản.',
+            'When review is required, a public dataset must be approved by a moderator before an operator can publish it.',
+          )}
         />
         <div className="space-y-3 px-5 py-4">
           {!canReadSettings ? (
-            <p className="text-sm text-slate-500">The policy is unavailable for this role.</p>
+            <p className="text-sm text-dx-muted">{t('Vai trò của bạn không có quyền xem chính sách này.', 'The policy is unavailable for this role.')}</p>
           ) : settingsQuery.isLoading ? (
-            <p className="text-sm text-slate-500">Loading publication policy…</p>
+            <p className="text-sm text-dx-muted">{t('Đang tải chính sách xuất bản…', 'Loading publication policy…')}</p>
           ) : settingsQuery.isError ? (
-            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              Could not load the publication policy: {(settingsQuery.error as Error)?.message}
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
+              {t('Không tải được chính sách xuất bản:', 'Could not load the publication policy:')} {formatApiError(settingsQuery.error)}
               <button type="button" className="ml-2 font-semibold underline" onClick={() => void settingsQuery.refetch()}>
-                Retry
+                {t('Thử lại', 'Retry')}
               </button>
             </div>
           ) : (
             <>
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-dx-line bg-dx-subtle/70 p-3">
                 <input
                   id="require-review"
                   type="checkbox"
@@ -179,17 +223,19 @@ export function SettingsPage() {
                   disabled={!canWrite || saving}
                   onChange={(event) => setRequireReview(event.target.checked)}
                 />
-                <span className="text-sm text-slate-700">
-                  <span className="font-semibold">Require moderator approval before publication</span>
-                  <span className="mt-0.5 block text-xs text-slate-500">
-                    {canWrite ? 'Changes apply to every publication on this tenant.' : 'Your role can view but not change this policy.'}
+                <span className="text-sm text-dx-fg">
+                  <span className="font-semibold">{t('Yêu cầu kiểm duyệt viên phê duyệt trước khi xuất bản', 'Require moderator approval before publication')}</span>
+                  <span className="mt-0.5 block text-xs text-dx-muted">
+                    {canWrite
+                      ? t('Thay đổi áp dụng cho toàn bộ lượt xuất bản của tổ chức này.', 'Changes apply to every publication on this tenant.')
+                      : t('Vai trò của bạn chỉ được xem, không thể thay đổi chính sách.', 'Your role can view but not change this policy.')}
                   </span>
                 </span>
               </label>
               {canWrite ? (
                 <div>
-                  <Button variant="primary" data-action="save-settings" onClick={() => void savePolicy()} disabled={saving}>
-                    {saving ? 'Saving…' : 'Save policy'}
+                  <Button variant="primary" data-action="save-settings" onClick={() => void savePolicy()} disabled={saving || !dirty}>
+                    {saving ? t('Đang lưu…', 'Saving…') : t('Lưu chính sách', 'Save policy')}
                   </Button>
                 </div>
               ) : null}
@@ -202,14 +248,14 @@ export function SettingsPage() {
       {canWrite ? <ApiKeysCard /> : null}
 
       <Card>
-        <CardHeader eyebrow="ROLE MODEL" title="Management roles" />
+        <CardHeader eyebrow={t('MÔ HÌNH VAI TRÒ', 'ROLE MODEL')} title={t('Các vai trò quản trị', 'Management roles')} />
         <div className="grid gap-4 px-5 py-4 sm:grid-cols-2 xl:grid-cols-4">
           {ROLE_MODEL.map((item) => (
-            <div key={item.role} className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-              <p className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <ShieldCheck size={14} className="text-blue-600" /> {item.role}
+            <div key={item.role} className="rounded-2xl border border-dx-line bg-dx-subtle/70 p-4">
+              <p className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
+                <ShieldCheck size={14} className="text-dx-accent" aria-hidden="true" /> {item.role}
               </p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">{item.text}</p>
+              <p className="mt-1 text-xs leading-5 text-dx-muted">{t(item.textVi, item.textEn)}</p>
             </div>
           ))}
         </div>
@@ -217,9 +263,13 @@ export function SettingsPage() {
 
       <ConfirmDialog
         open={logoutAllOpen}
-        title="Sign out all sessions?"
-        message="This revokes every refresh token for the account."
-        label="Sign out all"
+        title={t('Đăng xuất khỏi tất cả thiết bị?', 'Sign out all sessions?')}
+        message={t(
+          'Bạn sẽ bị đăng xuất ngay lập tức khỏi trình duyệt này và toàn bộ các thiết bị đang đăng nhập khác.',
+          'You will be signed out of this browser and all other active devices immediately.',
+        )}
+        label={t('Đăng xuất tất cả', 'Sign out all')}
+        busyLabel={t('Đang đăng xuất…', 'Signing out…')}
         danger
         busy={logoutAllBusy}
         onCancel={() => setLogoutAllOpen(false)}

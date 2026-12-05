@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /**
- * DX admin workflow artifact studio: import/export Tier-1 workflow code,
- * edit the JSON graph, keep revisions and execute through Tier-1. Credentials
+ * DX admin workflow artifact studio: import/export workflow code,
+ * edit the JSON graph, keep revisions and execute. Credentials
  * are scrubbed server-side; the browser never evaluates imported code.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
 import { Workflow } from 'lucide-react';
-import { httpClient } from '../../lib/httpClient';
+import { formatApiError, httpClient } from '../../lib/httpClient';
+import { useAdminT } from '../../lib/i18n-context';
+import { canOpenView } from '../../lib/rbac';
+import { useAuthStore } from '../../stores/authStore';
 import { useToastStore } from '../../stores/toastStore';
-import { Button, Card, CardHeader, EmptyState } from '../../components/ui';
+import { Button, Card, CardHeader, ConfirmDialog, EmptyState } from '../../components/ui';
 import { WorkflowImportPanel } from '../../components/workflows/WorkflowImportPanel';
 import { WorkflowArtifactList } from '../../components/workflows/WorkflowArtifactList';
 import { WorkflowSourceEditor } from '../../components/workflows/WorkflowSourceEditor';
@@ -53,21 +56,20 @@ interface WorkflowReadiness {
   };
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return 'The workflow request failed.';
-}
-
 export function WorkflowsPage() {
+  const context = useAuthStore((state) => state.context);
   const push = useToastStore((state) => state.push);
+  const t = useAdminT();
   const navigate = useNavigate();
   const search = useSearch({ from: '/admin/workflows' });
-  // Deep-link source of truth: read once on mount, then push selections so
-  // the back button walks through previously viewed artifacts.
   const initialArtifactRef = useRef(search.artifact);
+
+  const canManage = canOpenView(context, 'workflows');
+
   const [items, setItems] = useState<WorkflowArtifactSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | undefined>();
   const [artifact, setArtifact] = useState<WorkflowArtifact | null>(null);
   const [source, setSource] = useState('');
@@ -75,37 +77,73 @@ export function WorkflowsPage() {
   const [runResult, setRunResult] = useState<unknown>(null);
   const [listBusy, setListBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [editorError, setEditorError] = useState<string | null>(null);
   const [readiness, setReadiness] = useState<WorkflowReadiness | null>(null);
+  const [readinessWarning, setReadinessWarning] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    label: string;
+    onConfirm: () => void;
+    onCancel?: () => void;
+  } | null>(null);
+
+  const isSourceDirty = Boolean(artifact && source !== formatWorkflowSource(artifact));
 
   const loadList = useCallback(async () => {
+    setListError(null);
     const response = await httpClient.get<WorkflowArtifactPage>(BASE, { params: { limit: 100 } });
     setItems(response.data.items);
     setTotal(response.data.total);
   }, []);
 
+  const fetchInitial = useCallback(async () => {
+    if (!canManage) return;
+    setLoading(true);
+    setListError(null);
+    try {
+      await loadList();
+      const requested = initialArtifactRef.current;
+      if (requested && /^[A-Za-z0-9_-]{8,120}$/.test(requested)) {
+        const res = await httpClient.get<WorkflowArtifact>(`${BASE}/${encodeURIComponent(requested)}`);
+        setSelectedId(requested);
+        setArtifact(res.data);
+        setSource(formatWorkflowSource(res.data));
+      }
+      try {
+        const ready = await httpClient.get<WorkflowReadiness>(`${BASE}/readiness`);
+        setReadiness(ready.data);
+        setReadinessWarning(null);
+      } catch {
+        setReadinessWarning(t('Không kiểm tra được trạng thái sẵn sàng thực thi quy trình.', 'Could not verify workflow execution readiness.'));
+      }
+    } catch (failure) {
+      setListError(formatApiError(failure, t('Không tải được danh sách quy trình.', 'Could not load workflow artifacts.')));
+    } finally {
+      setLoading(false);
+    }
+  }, [canManage, loadList, t]);
+
+  useEffect(() => {
+    void fetchInitial();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage]);
+
   const loadMore = async () => {
     if (listBusy) return;
     setListBusy(true);
-    setError(null);
+    setListError(null);
     try {
       const response = await httpClient.get<WorkflowArtifactPage>(BASE, { params: { limit: 100, offset: items.length } });
       setItems((current) => [...current, ...response.data.items.filter((item) => !current.some((existing) => existing.id === item.id))]);
       setTotal(response.data.total);
     } catch (failure) {
-      setError(`Load more failed: ${messageOf(failure)}`);
+      setListError(formatApiError(failure, t('Không tải thêm được quy trình.', 'Load more failed.')));
     } finally {
       setListBusy(false);
     }
   };
 
-  const isSourceDirty = Boolean(artifact && source !== formatWorkflowSource(artifact));
-  const confirmDiscard = () =>
-    !isSourceDirty || window.confirm("Discard unsaved workflow JSON changes?");
-
-  // Guard router navigations (sidebar links, browser back) against silent
-  // loss of unsaved JSON edits. In-form artifact switches already confirm
-  // via select(); this blocker covers pathname changes only.
   const sourceBlocker = useBlocker({
     withResolver: true,
     shouldBlockFn: ({ current, next }) => {
@@ -113,12 +151,24 @@ export function WorkflowsPage() {
       return current.pathname !== next.pathname;
     },
   });
+
   useEffect(() => {
     if (sourceBlocker.status !== 'blocked') return;
-    if (window.confirm("Discard unsaved workflow JSON changes?")) sourceBlocker.proceed();
-    else sourceBlocker.reset();
-  }, [sourceBlocker]);
-  // Tab close/refresh still needs beforeunload; the TanStack blocker covers in-app routes only.
+    setPendingConfirm({
+      title: t('Bỏ thay đổi chưa lưu?', 'Discard unsaved workflow changes?'),
+      message: t('Bạn có chỉnh sửa JSON chưa lưu. Rời khỏi trang sẽ làm mất các thay đổi này.', 'You have unsaved workflow JSON edits. Leaving will discard them.'),
+      label: t('Bỏ thay đổi', 'Discard changes'),
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sourceBlocker.proceed();
+      },
+      onCancel: () => {
+        setPendingConfirm(null);
+        sourceBlocker.reset();
+      },
+    });
+  }, [sourceBlocker, t]);
+
   useEffect(() => {
     if (!isSourceDirty) return;
     const handler = (event: BeforeUnloadEvent) => {
@@ -128,53 +178,45 @@ export function WorkflowsPage() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [isSourceDirty]);
 
-  const select = useCallback(async (id: string) => {
-    if (!confirmDiscard()) return;
+  const performSelect = useCallback(async (id: string) => {
     setActionBusy(true);
-    setError(null);
+    setEditorError(null);
     try {
       const response = await httpClient.get<WorkflowArtifact>(`${BASE}/${encodeURIComponent(id)}`);
       setSelectedId(id);
       setArtifact(response.data);
       setSource(formatWorkflowSource(response.data));
       setRunResult(null);
+    } catch (failure) {
+      setEditorError(formatApiError(failure, t('Không tải được quy trình.', 'Could not load workflow artifact.')));
     } finally {
       setActionBusy(false);
     }
-  }, [isSourceDirty]);
+  }, [t]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      try {
-        const response = await httpClient.get<WorkflowArtifactPage>(BASE, { params: { limit: 100 } });
-        if (cancelled) return;
-        setItems(response.data.items);
-        setTotal(response.data.total);
-        // Deep-link is read once from the router (validated in the route);
-        // invalid values were already dropped and open nothing.
-        const requested = initialArtifactRef.current;
-        if (requested && /^[A-Za-z0-9_-]{8,120}$/.test(requested)) await select(requested);
-        try {
-          const ready = await httpClient.get<WorkflowReadiness>(`${BASE}/readiness`);
-          if (!cancelled) setReadiness(ready.data);
-        } catch {
-          /* readiness is advisory for the management page */
-        }
-      } catch (failure) {
-        if (!cancelled) setError(`Load failed: ${messageOf(failure)}`);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void run();
-    return () => { cancelled = true; };
-    // Initial mount only: the deep-link is read once, selection writes back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const select = useCallback((id: string) => {
+    if (actionBusy || id === selectedId) return;
+    if (isSourceDirty) {
+      setPendingConfirm({
+        title: t('Bỏ thay đổi chưa lưu?', 'Discard unsaved workflow changes?'),
+        message: t('Bạn có chỉnh sửa chưa lưu ở quy trình hiện tại. Chuyển quy trình sẽ làm mất chúng.', 'You have unsaved edits in the current workflow. Switching will discard them.'),
+        label: t('Bỏ thay đổi và chuyển', 'Discard & switch'),
+        onConfirm: () => {
+          setPendingConfirm(null);
+          void performSelect(id);
+        },
+        onCancel: () => {
+          setPendingConfirm(null);
+          if (selectedId && search.artifact !== selectedId) {
+            void navigate({ to: '/admin/workflows', search: { artifact: selectedId }, replace: true });
+          }
+        },
+      });
+      return;
+    }
+    void performSelect(id);
+  }, [actionBusy, selectedId, isSourceDirty, performSelect, navigate, search.artifact, t]);
 
-  // Selection writes back with push (replace: false) so the back button walks
-  // through previously viewed artifacts instead of skipping them.
   useEffect(() => {
     if (!selectedId || search.artifact === selectedId) return;
     void navigate({
@@ -184,23 +226,32 @@ export function WorkflowsPage() {
     });
   }, [navigate, search.artifact, selectedId]);
 
-  // Back/forward navigation restores the artifact shown for that URL.
   useEffect(() => {
     if (!search.artifact || search.artifact === selectedId) return;
     if (!/^[A-Za-z0-9_-]{8,120}$/.test(search.artifact)) return;
-    void select(search.artifact).catch((failure) => setError(`Load failed: ${messageOf(failure)}`));
+    select(search.artifact);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search.artifact]);
 
+  if (!canManage) {
+    return (
+      <Card className="p-6">
+        <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+          {t('Vai trò hiện tại không có quyền quản trị quy trình.', 'Your role cannot manage workflow artifacts.')}
+        </p>
+      </Card>
+    );
+  }
+
   const importBundle = async (text: string) => {
+    if (actionBusy) return;
     setActionBusy(true);
-    setError(null);
     try {
       let bundle: unknown;
       try {
         bundle = JSON.parse(text);
       } catch {
-        throw new Error('Bundle must be valid JSON.');
+        throw new Error(t('Gói quy trình phải là JSON hợp lệ.', 'Bundle must be valid JSON.'));
       }
       const response = await httpClient.post<WorkflowArtifact>(`${BASE}/import`, bundle);
       await loadList();
@@ -208,18 +259,16 @@ export function WorkflowsPage() {
       setArtifact(response.data);
       setSource(formatWorkflowSource(response.data));
       setRunResult(null);
-      push('Workflow bundle imported.');
-    } catch (failure) {
-      setError(`Import failed: ${messageOf(failure)}`);
-      throw failure;
+      setEditorError(null);
+      push(t('Đã nhập gói quy trình.', 'Workflow bundle imported.'));
     } finally {
       setActionBusy(false);
     }
   };
 
   const importWorkflow = async (workflowId: string, name: string) => {
+    if (actionBusy) return;
     setActionBusy(true);
-    setError(null);
     try {
       const response = await httpClient.post<WorkflowArtifact>(`${BASE}/import`, {
         workflowId,
@@ -231,19 +280,17 @@ export function WorkflowsPage() {
       setArtifact(response.data);
       setSource(formatWorkflowSource(response.data));
       setRunResult(null);
-      push('Tier-1 workflow snapshotted.');
-    } catch (failure) {
-      setError(`Import failed: ${messageOf(failure)}`);
-      throw failure;
+      setEditorError(null);
+      push(t('Đã chụp bản sao quy trình vào tổ chức.', 'Workflow snapshotted into organization.'));
     } finally {
       setActionBusy(false);
     }
   };
 
-  const save = async (activate?: boolean) => {
-    if (!artifact) return;
+  const save = async (activate?: boolean): Promise<boolean> => {
+    if (!artifact || actionBusy) return false;
     setActionBusy(true);
-    setError(null);
+    setEditorError(null);
     try {
       const definition = parseWorkflowSource(source);
       const response = await httpClient.put<WorkflowArtifact>(`${BASE}/${encodeURIComponent(artifact.id)}`, {
@@ -254,19 +301,37 @@ export function WorkflowsPage() {
       setArtifact(response.data);
       setSource(formatWorkflowSource(response.data));
       await loadList();
-      push(activate === undefined ? 'Workflow revision saved.' : activate ? 'Workflow activated.' : 'Workflow deactivated.');
+      push(activate === undefined ? t('Đã lưu phiên bản quy trình.', 'Workflow revision saved.') : activate ? t('Đã kích hoạt quy trình.', 'Workflow activated.') : t('Đã tắt quy trình.', 'Workflow deactivated.'));
+      return true;
     } catch (failure) {
-      setError(`Save failed: ${messageOf(failure)}`);
+      setEditorError(formatApiError(failure, t('Không thể lưu quy trình.', 'Save failed.')));
+      return false;
     } finally {
       setActionBusy(false);
     }
   };
 
   const toggleActive = async () => {
-    if (!artifact) return;
-    if (!confirmDiscard()) return;
+    if (!artifact || actionBusy) return;
+    if (isSourceDirty) {
+      setPendingConfirm({
+        title: t('Bỏ thay đổi chưa lưu trước khi bật/tắt?', 'Discard unsaved edits before toggling?'),
+        message: t('Bật hoặc tắt trạng thái quy trình sẽ tải lại bản đã lưu gần nhất và bỏ qua chỉnh sửa hiện tại.', 'Toggling active state reloads the latest saved revision and discards unsaved edits.'),
+        label: t('Bỏ thay đổi và tiếp tục', 'Discard & continue'),
+        onConfirm: () => {
+          setPendingConfirm(null);
+          void runToggleActive();
+        },
+      });
+      return;
+    }
+    await runToggleActive();
+  };
+
+  const runToggleActive = async () => {
+    if (!artifact || actionBusy) return;
     setActionBusy(true);
-    setError(null);
+    setEditorError(null);
     try {
       const response = await httpClient.put<WorkflowArtifact>(`${BASE}/${encodeURIComponent(artifact.id)}`, {
         version: artifact.version,
@@ -275,18 +340,18 @@ export function WorkflowsPage() {
       setArtifact(response.data);
       setSource(formatWorkflowSource(response.data));
       await loadList();
-      push(response.data.active ? 'Workflow activated.' : 'Workflow deactivated.');
+      push(response.data.active ? t('Đã kích hoạt quy trình.', 'Workflow activated.') : t('Đã tắt quy trình.', 'Workflow deactivated.'));
     } catch (failure) {
-      setError(`Toggle failed: ${messageOf(failure)}`);
+      setEditorError(formatApiError(failure, t('Không đổi được trạng thái quy trình.', 'Toggle failed.')));
     } finally {
       setActionBusy(false);
     }
   };
 
   const download = async () => {
-    if (!artifact) return;
+    if (!artifact || actionBusy) return;
     setActionBusy(true);
-    setError(null);
+    setEditorError(null);
     try {
       const response = await httpClient.get<WorkflowArtifactExport>(
         `${BASE}/${encodeURIComponent(artifact.id)}/export`,
@@ -300,36 +365,64 @@ export function WorkflowsPage() {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      push(response.data.redacted ? 'Exported with redacted credentials.' : 'Workflow exported.', response.data.redacted ? 'warn' : 'ok');
+      push(
+        response.data.redacted
+          ? t('Đã xuất quy trình (đã ẩn thông tin nhạy cảm).', 'Exported with redacted credentials.')
+          : t('Đã xuất quy trình.', 'Workflow exported.'),
+        response.data.redacted ? 'warn' : 'ok',
+      );
     } catch (failure) {
-      setError(`Download failed: ${messageOf(failure)}`);
+      setEditorError(formatApiError(failure, t('Không thể tải xuống quy trình.', 'Download failed.')));
     } finally {
       setActionBusy(false);
     }
   };
 
-  const execute = async () => {
-    if (!artifact) return;
+  const runExecute = async () => {
+    if (!artifact || actionBusy) return;
     setActionBusy(true);
-    setError(null);
+    setEditorError(null);
     try {
       const payload = parseExecutePayload(executePayload);
       const response = await httpClient.post<{ execution: unknown }>(`${BASE}/${encodeURIComponent(artifact.id)}/execute`, { payload });
       setRunResult(response.data.execution);
-      push('Execution requested from Tier-1.');
+      push(t('Đã gửi yêu cầu chạy quy trình.', 'Workflow execution started.'));
       const refreshed = await httpClient.get<WorkflowArtifact>(`${BASE}/${encodeURIComponent(artifact.id)}`);
       setArtifact(refreshed.data);
     } catch (failure) {
-      setError(`Execute failed: ${messageOf(failure)}`);
+      setEditorError(formatApiError(failure, t('Không thể chạy quy trình.', 'Execute failed.')));
     } finally {
       setActionBusy(false);
     }
   };
 
+  const execute = () => {
+    if (!artifact || actionBusy) return;
+    if (isSourceDirty) {
+      setPendingConfirm({
+        title: t('Chỉnh sửa chưa được lưu', 'Unsaved workflow edits'),
+        message: t(
+          'Bạn có thay đổi JSON chưa lưu. Lưu phiên bản mới trước rồi mới chạy để đảm bảo chạy đúng định nghĩa mới nhất?',
+          'You have unsaved workflow edits. Save a new revision first so the latest changes run, or cancel to keep editing.',
+        ),
+        label: t('Lưu & Chạy ngay', 'Save & Execute'),
+        onConfirm: () => {
+          setPendingConfirm(null);
+          void (async () => {
+            const ok = await save();
+            if (ok) await runExecute();
+          })();
+        },
+      });
+      return;
+    }
+    void runExecute();
+  };
+
   const reconcile = async () => {
-    if (!artifact) return;
+    if (!artifact || actionBusy) return;
     setActionBusy(true);
-    setError(null);
+    setEditorError(null);
     try {
       const response = await httpClient.post<WorkflowArtifact>(
         `${BASE}/${encodeURIComponent(artifact.id)}/reconcile`,
@@ -338,9 +431,9 @@ export function WorkflowsPage() {
       setArtifact(response.data);
       setSource(formatWorkflowSource(response.data));
       await loadList();
-      push('Artifact reconciled from the Tier-1 workflow.');
+      push(t('Đã đồng bộ lại quy trình từ máy chủ thực thi.', 'Artifact reconciled.'));
     } catch (failure) {
-      setError(`Reconcile failed: ${messageOf(failure)}`);
+      setEditorError(formatApiError(failure, t('Không thể đồng bộ lại quy trình.', 'Reconcile failed.')));
     } finally {
       setActionBusy(false);
     }
@@ -350,13 +443,21 @@ export function WorkflowsPage() {
     <div className="space-y-5">
       <Card>
         <CardHeader
-          eyebrow="Workflow capability"
-          title="Workflow artifacts"
-          description="Manage exported Tier-1 workflow graphs and code from DX. Execution, queueing and tenant authorization stay in SynapseOne."
+          eyebrow={t('NĂNG LỰC QUY TRÌNH', 'WORKFLOW CAPABILITY')}
+          title={t('Quy trình tự động hóa', 'Workflow artifacts')}
+          description={t(
+            'Quản lý đồ thị và mã xử lý quy trình thuộc tổ chức. Mọi thông tin đăng nhập bí mật được lọc ở máy chủ.',
+            'Manage exported workflow graphs and code. Execution, queueing and tenant authorization are enforced server-side.',
+          )}
         />
+        {readinessWarning ? (
+          <p role="alert" className="mx-5 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+            {readinessWarning}
+          </p>
+        ) : null}
         {readiness && !readiness.pluginFormsCanSubmit ? (
           <div className="mx-5 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
-            <span className="font-semibold">Plugin form execution is gated. </span>
+            <span className="font-semibold">{t('Chạy quy trình từ biểu mẫu đang tạm khóa. ', 'Form workflow execution is currently gated. ')}</span>
             {readiness.workflowExecution.requirement}.{' '}
             {readiness.workflowTechnicalIdentity && !readiness.workflowTechnicalIdentity.ready
               ? `${readiness.workflowTechnicalIdentity.requirement}. `
@@ -364,7 +465,7 @@ export function WorkflowsPage() {
             {readiness.workflowCredentialDestinationProtection && !readiness.workflowCredentialDestinationProtection.ready
               ? `${readiness.workflowCredentialDestinationProtection.requirement}. `
               : ''}
-            Plugin workflow submissions fail closed with HTTP 503; management import/export stays available.
+            {t('Việc nhập/xuất và chỉnh sửa cấu hình vẫn hoạt động bình thường.', 'Management import/export and editing stay available.')}
           </div>
         ) : null}
         <WorkflowImportPanel
@@ -372,31 +473,37 @@ export function WorkflowsPage() {
           onImportBundle={importBundle}
           onImportWorkflow={importWorkflow}
         />
-        {error ? (
-          <p role="alert" className="mx-5 mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
-            {error}
-          </p>
-        ) : null}
       </Card>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <Card className="overflow-hidden">
           <CardHeader
-            eyebrow="Saved artifacts"
-            title="Organization workflows"
-            description="Tenant-scoped; owners and DX admins can edit. Members use published plugins."
+            eyebrow={t('DANH SÁCH ĐÃ LƯU', 'SAVED ARTIFACTS')}
+            title={t('Quy trình của tổ chức', 'Organization workflows')}
+            description={t('Phạm vi theo tổ chức; quản trị viên có thể chỉnh sửa và kích hoạt.', 'Tenant-scoped; administrators can edit and activate workflows.')}
           />
-          <WorkflowArtifactList
-            items={items}
-            total={total}
-            loading={loading}
-            selectedId={selectedId}
-            onSelect={(id) => { void select(id).catch((failure) => setError(`Load failed: ${messageOf(failure)}`)); }}
-          />
+          {listError ? (
+            <div className="px-5 py-8">
+              <EmptyState
+                title={t('Không tải được danh sách quy trình', 'Workflows could not be loaded')}
+                message={listError}
+                action={<Button variant="primary" onClick={() => void fetchInitial()}>{t('Thử lại', 'Retry')}</Button>}
+              />
+            </div>
+          ) : (
+            <WorkflowArtifactList
+              items={items}
+              total={total}
+              loading={loading}
+              disabled={actionBusy}
+              selectedId={selectedId}
+              onSelect={select}
+            />
+          )}
           {items.length < total ? (
-            <div className="flex justify-center border-t border-slate-100 px-5 py-3">
+            <div className="flex justify-center border-t border-dx-line px-5 py-3">
               <Button variant="ghost" onClick={() => void loadMore()} disabled={listBusy}>
-                {listBusy ? 'Loading…' : `Load ${Math.min(100, total - items.length)} more of ${total}`}
+                {listBusy ? t('Đang tải…', 'Loading…') : t(`Tải thêm ${Math.min(100, total - items.length)} / ${total}`, `Load ${Math.min(100, total - items.length)} more of ${total}`)}
               </Button>
             </div>
           ) : null}
@@ -407,28 +514,43 @@ export function WorkflowsPage() {
             <WorkflowSourceEditor
               artifact={artifact}
               source={source}
+              dirty={isSourceDirty}
               onSourceChange={setSource}
               executePayload={executePayload}
               onExecutePayloadChange={setExecutePayload}
               runResult={runResult}
               busy={actionBusy}
+              error={editorError}
+              executionReady={readiness?.workflowExecution?.ready}
               onSave={() => void save()}
               onDownload={() => void download()}
-              onExecute={() => void execute()}
+              onExecute={execute}
               onReconcile={() => void reconcile()}
               onToggleActive={() => void toggleActive()}
             />
           ) : (
             <div className="p-5">
               <EmptyState
-                icon={<Workflow size={28} />}
-                title="Select a workflow artifact"
-                message="Choose an artifact on the left to view its exported graph, download it, save a revision or execute it through Tier-1."
+                icon={<Workflow size={28} aria-hidden="true" />}
+                title={t('Chọn một quy trình', 'Select a workflow artifact')}
+                message={t('Chọn một quy trình bên trái để xem sơ đồ, chỉnh sửa, lưu phiên bản hoặc chạy thử.', 'Choose an artifact on the left to view its graph, download it, save a revision or execute it.')}
               />
             </div>
           )}
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        message={pendingConfirm?.message}
+        label={pendingConfirm?.label}
+        onCancel={() => {
+          pendingConfirm?.onCancel?.();
+          setPendingConfirm(null);
+        }}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+      />
     </div>
   );
 }

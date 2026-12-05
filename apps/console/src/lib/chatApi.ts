@@ -4,12 +4,14 @@
 import { api } from './api';
 import { loadSession } from './httpClient';
 
-export type ChatRoomKind = 'dm' | 'group' | 'sos_campaign';
+export type ChatRoomKind = 'dm' | 'group' | 'topic' | 'campaign' | 'sos_campaign';
 export type SharedResourceKind =
   | 'file'
   | 'link'
   | 'synapse_link'
   | 'table'
+  | 'resource_table'
+  | 'task_table'
   | 'sos_resources'
   | 'sos_tasks'
   | 'dataset_table';
@@ -119,7 +121,7 @@ export function fetchChatRooms() {
 }
 
 export function createChatRoom(payload: {
-  kind: 'dm' | 'group';
+  kind: 'dm' | 'group' | 'topic' | 'campaign';
   name?: string;
   description?: string;
   memberSubjects: string[];

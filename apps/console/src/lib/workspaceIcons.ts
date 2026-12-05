@@ -160,7 +160,8 @@ export function workspaceIconLabel(name: string): string {
   );
 }
 
-export const APP_WORKSPACE_ICONS: Record<"city" | "sos", WorkspaceIconName> = {
+export const APP_WORKSPACE_ICONS: Record<"dx" | "city" | "sos", WorkspaceIconName> = {
+  dx: "layers",
   city: "building-2",
   sos: "siren",
 };
@@ -169,6 +170,7 @@ const SHARED_SECTION_ICONS: Record<string, WorkspaceIconName> = {
   chat: "message-square",
   inbox: "inbox",
   workspace: "book-open",
+  drive: "folder-open",
   tasks: "clipboard-check",
   reports: "bar-chart",
   quality: "shield-check",
@@ -243,8 +245,11 @@ const PAGE_ICONS: Record<string, WorkspaceIconName> = {
 
 function sectionIcon(
   id: string,
-  product: "city" | "sos",
+  product: "dx" | "city" | "sos",
 ): WorkspaceIconName {
+  if (product === "dx") {
+    return SHARED_SECTION_ICONS[id] ?? "layout-grid";
+  }
   return (
     PRODUCT_SECTION_ICONS[product][id] ??
     SHARED_SECTION_ICONS[id] ??
@@ -252,11 +257,11 @@ function sectionIcon(
   );
 }
 
-function pageIcon(slug: string, product: "city" | "sos"): WorkspaceIconName {
+function pageIcon(slug: string, product: "dx" | "city" | "sos"): WorkspaceIconName {
   if (PAGE_ICONS[slug]) return PAGE_ICONS[slug];
   if (slug.endsWith("-common-workspace")) return "compass";
   if (slug.includes("overview")) {
-    return product === "sos" ? "siren" : "building-2";
+    return product === "sos" ? "siren" : product === "dx" ? "layers" : "building-2";
   }
   if (/(incident|emergency|hazard)/.test(slug)) return "triangle-alert";
   if (/(report|analytic)/.test(slug)) return "bar-chart";
@@ -279,7 +284,8 @@ export function defaultWorkspaceIcon(
   itemKey: string,
   product?: string,
 ): WorkspaceIconName {
-  const normalizedProduct: "city" | "sos" = product === "sos" ? "sos" : "city";
+  const normalizedProduct: "dx" | "city" | "sos" =
+    product === "sos" ? "sos" : product === "dx" ? "dx" : "city";
   const separator = itemKey.indexOf(":");
   const kind = separator === -1 ? "section" : itemKey.slice(0, separator);
   const id = separator === -1 ? itemKey : itemKey.slice(separator + 1);

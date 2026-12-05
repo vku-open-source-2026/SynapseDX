@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-/** Import a portable workflow bundle or snapshot an existing Tier-1 workflow. */
+/** Import a portable workflow bundle or snapshot an existing workflow. */
 import { useRef, useState } from 'react';
 import { FileJson, Upload } from 'lucide-react';
-import { Button, inputClassName } from '../ui';
+import { formatApiError } from '../../lib/httpClient';
+import { useAdminT } from '../../lib/i18n-context';
+import { Button, Field, inputClassName } from '../ui';
 
 export function WorkflowImportPanel({
   busy,
@@ -14,6 +16,7 @@ export function WorkflowImportPanel({
   onImportBundle: (text: string) => Promise<void>;
   onImportWorkflow: (workflowId: string, name: string) => Promise<void>;
 }) {
+  const t = useAdminT();
   const [bundleText, setBundleText] = useState('');
   const [workflowId, setWorkflowId] = useState('');
   const [name, setName] = useState('');
@@ -23,21 +26,21 @@ export function WorkflowImportPanel({
   const importBundle = async () => {
     setError(null);
     if (!bundleText.trim()) {
-      setError('Choose a bundle file or paste the exported JSON first.');
+      setError(t('Hãy chọn tệp hoặc dán JSON quy trình trước.', 'Choose a bundle file or paste the exported JSON first.'));
       return;
     }
     try {
       await onImportBundle(bundleText);
       setBundleText('');
     } catch (failure) {
-      setError((failure as Error).message || 'The workflow bundle could not be imported.');
+      setError(formatApiError(failure, t('Không thể nhập gói quy trình.', 'The workflow bundle could not be imported.')));
     }
   };
 
   const importWorkflow = async () => {
     setError(null);
     if (!workflowId.trim()) {
-      setError('A Tier-1 workflow id is required.');
+      setError(t('Mã quy trình là bắt buộc.', 'A workflow ID is required.'));
       return;
     }
     try {
@@ -45,7 +48,7 @@ export function WorkflowImportPanel({
       setWorkflowId('');
       setName('');
     } catch (failure) {
-      setError((failure as Error).message || 'The Tier-1 workflow could not be snapshotted.');
+      setError(formatApiError(failure, t('Không thể chụp bản sao quy trình.', 'The workflow could not be snapshotted.')));
     }
   };
 
@@ -55,70 +58,83 @@ export function WorkflowImportPanel({
     try {
       setBundleText(await file.text());
     } catch {
-      setError('The selected file could not be read.');
+      setError(t('Không đọc được tệp đã chọn.', 'The selected file could not be read.'));
     }
   };
 
   return (
-    <div className="grid gap-4 border-t border-slate-100 px-5 py-4 dark:border-[#1f2c40] lg:grid-cols-2">
+    <div className="grid gap-4 border-t border-dx-line px-5 py-4 lg:grid-cols-2">
       <div className="space-y-2">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-          <FileJson size={16} />
-          Import exported bundle
+        <div className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
+          <FileJson size={16} aria-hidden="true" />
+          {t('Nhập gói quy trình JSON', 'Import exported bundle')}
         </div>
-        <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-          Accepts <code>synapsedx-workflow-artifact</code> v1 JSON. Credentials are scrubbed
-          server-side; the artifact is created as a saved DX-managed workflow.
+        <p className="text-xs leading-5 text-dx-muted">
+          {t(
+            'Hỗ trợ JSON chuẩn synapsedx-workflow-artifact v1. Thông tin bí mật được lọc ở máy chủ.',
+            'Accepts synapsedx-workflow-artifact v1 JSON. Credentials are scrubbed server-side.',
+          )}
         </p>
         <input
           ref={fileRef}
           type="file"
           accept="application/json,.json"
           className="hidden"
-          onChange={(event) => { void pickFile(event.target.files?.[0]); }}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            void pickFile(file);
+          }}
         />
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={() => fileRef.current?.click()} disabled={busy}>
-            <Upload size={14} /> Choose file
+            <Upload size={14} aria-hidden="true" /> {t('Chọn tệp JSON', 'Choose file')}
           </Button>
           <Button type="button" variant="primary" onClick={() => void importBundle()} disabled={busy || !bundleText.trim()}>
-            Import bundle
+            {t('Nhập gói JSON', 'Import bundle')}
           </Button>
         </div>
-        <textarea
-          value={bundleText}
-          onChange={(event) => setBundleText(event.target.value)}
-          className={`${inputClassName} min-h-[92px] font-mono text-xs`}
-          placeholder='{"format":"synapsedx-workflow-artifact","formatVersion":1,"workflow":{...}}'
-          spellCheck={false}
-        />
+        <Field label={t('Nội dung gói quy trình (JSON)', 'Workflow bundle JSON')}>
+          <textarea
+            value={bundleText}
+            onChange={(event) => setBundleText(event.target.value)}
+            className={`${inputClassName} min-h-[92px] font-mono text-xs`}
+            placeholder='{"format":"synapsedx-workflow-artifact","formatVersion":1,"workflow":{...}}'
+            spellCheck={false}
+          />
+        </Field>
       </div>
 
       <div className="space-y-2">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-          <Upload size={16} />
-          Snapshot a Tier-1 workflow
+        <div className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
+          <Upload size={16} aria-hidden="true" />
+          {t('Chụp bản sao từ quy trình có sẵn', 'Snapshot existing workflow')}
         </div>
-        <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-          Reads the current graph with the caller&apos;s credential, then clones it into a new
-          organization technical-identity workflow with owner-only access. The legacy
-          workflow is never modified or re-stamped.
+        <p className="text-xs leading-5 text-dx-muted">
+          {t(
+            'Đọc đồ thị hiện tại và nhân bản thành quy trình riêng thuộc phạm vi tổ chức. Quy trình gốc không bị thay đổi.',
+            'Reads the current graph and clones it into a protected organization-owned workflow without modifying the original.',
+          )}
         </p>
-        <input
-          value={workflowId}
-          onChange={(event) => setWorkflowId(event.target.value)}
-          className={inputClassName}
-          placeholder="Tier-1 workflow id"
-          spellCheck={false}
-        />
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          className={inputClassName}
-          placeholder="Artifact name (optional)"
-        />
+        <Field label={t('Mã quy trình gốc', 'Source workflow ID')} required>
+          <input
+            value={workflowId}
+            onChange={(event) => setWorkflowId(event.target.value)}
+            className={inputClassName}
+            placeholder="wf_123456"
+            spellCheck={false}
+          />
+        </Field>
+        <Field label={t('Tên quy trình mới (tùy chọn)', 'Artifact name (optional)')}>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className={inputClassName}
+            placeholder={t('Ví dụ: Luồng xử lý sự cố', 'e.g. Incident triage flow')}
+          />
+        </Field>
         <Button type="button" onClick={() => void importWorkflow()} disabled={busy || !workflowId.trim()}>
-          Import existing workflow
+          {t('Chụp bản sao quy trình', 'Snapshot workflow')}
         </Button>
       </div>
 

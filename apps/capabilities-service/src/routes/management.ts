@@ -912,6 +912,7 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
       ...found.data,
       reviewStatus: 'pending',
       reviewSubmittedAt: now,
+      reviewSubmittedBy: verified.subject,
       reviewedBy: undefined,
       reviewedAt: undefined,
       reviewNote: note,
@@ -935,6 +936,10 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
     requireModerator(verified);
     if (context.dataset.reviewStatus !== 'pending') {
       throw apiError(409, 'review_not_pending', 'this dataset is not awaiting review');
+    }
+    const submitter = context.dataset.reviewSubmittedBy || context.dataset.owner;
+    if (submitter && submitter === verified.subject) {
+      throw apiError(403, 'self_approval_forbidden', 'the dataset owner or review submitter cannot approve their own publication');
     }
     const note = reviewBody(req).note;
     const reviewedAt = new Date().toISOString();
@@ -961,6 +966,10 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
     requireModerator(verified);
     if (context.dataset.reviewStatus !== 'pending') {
       throw apiError(409, 'review_not_pending', 'this dataset is not awaiting review');
+    }
+    const submitter = context.dataset.reviewSubmittedBy || context.dataset.owner;
+    if (submitter && submitter === verified.subject) {
+      throw apiError(403, 'self_approval_forbidden', 'the dataset owner or review submitter cannot approve their own publication');
     }
     const note = requireReviewerNote(reviewBody(req).note, 'reject');
     const reviewedAt = new Date().toISOString();

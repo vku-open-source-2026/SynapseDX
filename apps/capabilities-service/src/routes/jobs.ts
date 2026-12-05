@@ -119,20 +119,44 @@ function parseSchedule(body: Record<string, unknown>, existing?: JobSchedule): J
   return { everySeconds };
 }
 
-function workflowDefinition(job: { name: string; schedule: JobSchedule }, workflowId: string) {
+function workflowDefinition(config: ServiceConfig, job: { id: string; name: string; schedule: JobSchedule }, workflowId: string) {
   const parameters = job.schedule.cron
     ? { cronExpression: job.schedule.cron }
     : { rule: { interval: [{ field: 'seconds', secondsInterval: job.schedule.everySeconds }] } };
+  let triggerUrl = `${config.publicUrl.replace(/\/$/, '')}/v1/capabilities/jobs/${encodeURIComponent(job.id)}/trigger`;
+  let allowedOrigins: string[] = [];
+  try {
+    allowedOrigins = [new URL(config.publicUrl).origin];
+  } catch {
+    allowedOrigins = [];
+  }
   return {
-    nodes: [{
-      id: `schedule-${workflowId}`,
-      name: 'Schedule',
-      type: 'n8n-nodes-base.cron',
-      typeVersion: 1,
-      position: [200, 300],
-      parameters,
-    }],
-    connections: {},
+    nodes: [
+      {
+        id: `schedule-${workflowId}`,
+        name: 'Schedule',
+        type: 'n8n-nodes-base.cron',
+        typeVersion: 1,
+        position: [200, 300],
+        parameters,
+      },
+      {
+        id: `trigger-${workflowId}`,
+        name: 'Trigger job',
+        type: 'n8n-nodes-base.httpRequest',
+        typeVersion: 4.2,
+        position: [460, 300],
+        parameters: {
+          url: triggerUrl,
+          method: 'POST',
+          timeoutMs: 30000,
+          ...(allowedOrigins.length ? { allowedOrigins } : {}),
+        },
+      },
+    ],
+    connections: {
+      Schedule: { main: [[{ node: 'Trigger job', type: 'main', index: 0 }]] },
+    },
   };
 }
 
@@ -371,7 +395,7 @@ export function registerJobRoutes(app: Express, config: ServiceConfig): void {
       const id = String(body.id || name).trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || randomUUID();
       const now = new Date().toISOString();
       if (executor === 'workflow') {
-        const created = await client.workflow.createWorkflow(name, workflowDefinition({ name, schedule }, randomUUID()));
+        const created = await client.workflow.createWorkflow(name, workflowDefinition(config, { id, name, schedule }, randomUUID()));
         workflowId = workflowIdOf(created);
         if (!workflowId) throw apiError(503, 'dependency_unavailable', 'SynapseOne did not return a workflow id', { dependency: 'synapseone-workflow' });
       }
@@ -453,7 +477,7 @@ export function registerJobRoutes(app: Express, config: ServiceConfig): void {
       else if (body.schedule !== undefined || (body.enabled === true && !job.enabled)) updated.nextRunAt = nextRunAt(schedule);
       else updated.nextRunAt = job.nextRunAt;
     } else if (body.schedule !== undefined) {
-      await client.workflow.updateWorkflow(job.workflowId, { definition: workflowDefinition(updated, job.workflowId) });
+      await client.workflow.updateWorkflow(job.workflowId, { definition: workflowDefinition(config, updated, job.workflowId) });
     }
     if (job.executor === 'workflow' && updated.enabled !== job.enabled) {
       if (updated.enabled) await client.workflow.activateWorkflow(updated.workflowId);
@@ -549,6 +573,36 @@ export function registerJobRoutes(app: Express, config: ServiceConfig): void {
     }
     const runs = await runProjection(client, job.workflowId, pagination.limit, pagination.offset);
     res.json({ items: runs, limit: pagination.limit, offset: pagination.offset, nextCursor: null });
+  }));
+
+  app.post('/v1/capabilities/jobs/:id/trigger', handler(async (req, res) => {
+    const { principal, client } = await writeContext(req, config);
+    const id = String(req.params.id);
+    const job = await loadJob(client, id);
+    if (!canAccessJob(job, principal)) throw apiError(404, 'job_not_found', 'job not found');
+    const now = new Date().toISOString();
+    await ensureCollections(client);
+    const run: JobRunRecord = {
+      id: randomUUID(),
+      jobId: id,
+      tenant: job.tenant || principal.tenantKey,
+      kind: job.kind,
+      status: 'succeeded',
+      attempt: 1,
+      triggeredBy: 'schedule',
+      scheduledFor: now,
+      startedAt: now,
+      finishedAt: now,
+      createdAt: now,
+      updatedAt: now,
+      summary: { triggeredVia: 'workflow_http', payload: job.payload || null },
+    };
+    await client.base.createDocument(COLLECTIONS.jobRuns, { id: run.id, data: run as unknown as Record<string, unknown> });
+    await recordAudit(client, config, {
+      actor: principal.subject, tenant: principal.tenantKey, action: 'job.trigger',
+      datasetId: job.datasetId, correlationId: correlationIdOf(req), details: { id, runId: run.id },
+    });
+    res.status(202).json({ ok: true, runId: run.id, jobId: id, triggeredAt: now });
   }));
 
   app.post('/v1/capabilities/jobs/:id/run', handler(async (req, res) => {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useLocation } from '@tanstack/react-router';
+import { Link, useLocation } from '@tanstack/react-router';
 import { RadioTower } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getHealth } from '../lib/api';
@@ -40,22 +40,36 @@ function HealthPill() {
   });
   const unhealthy = (data?.dependencies ?? []).filter((dependency) => dependency.status !== 'ok');
   if (isLoading) {
-    return <span className="hidden whitespace-nowrap text-xs text-dx-muted sm:block">{h.checking}</span>;
+    return (
+      <>
+        <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-slate-400 sm:hidden" aria-label={h.checking} />
+        <span className="hidden whitespace-nowrap text-xs text-dx-muted sm:block">{h.checking}</span>
+      </>
+    );
   }
   const degraded = isError || unhealthy.length > 0 || data?.status !== 'ok';
+  const unhealthyNames = unhealthy.map((d) => d.name).filter(Boolean).join(', ');
+  const statusTitle = degraded
+    ? unhealthyNames
+      ? `${h.degradedTitle}: ${unhealthyNames}`
+      : h.degradedTitle
+    : h.healthyTitle;
+
   return (
-    <span
+    <Link
+      to="/admin/settings"
+      title={statusTitle}
+      aria-label={statusTitle}
       className={cn(
-        'hidden items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold sm:inline-flex',
+        'inline-flex items-center gap-2 whitespace-nowrap rounded-full border p-1.5 text-xs font-semibold transition-opacity hover:opacity-85 sm:px-3 sm:py-1',
         degraded
           ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
           : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300',
       )}
-      title={degraded ? h.degradedTitle : h.healthyTitle}
     >
       <RadioTower size={14} aria-hidden="true" />
-      {degraded ? h.degraded : h.healthy}
-    </span>
+      <span className="hidden sm:inline">{degraded ? h.degraded : h.healthy}</span>
+    </Link>
   );
 }
 

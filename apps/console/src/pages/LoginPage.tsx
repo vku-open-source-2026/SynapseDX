@@ -8,11 +8,9 @@ import { PublicFooter } from '../components/PublicFooter';
 import { useAuthStore } from '../stores/authStore';
 import { toast } from '../stores/toastStore';
 import { Toaster } from '../components/Toaster';
-import { Field, inputClassName } from '../components/ui';
-import { PRIMARY_BTN } from '../components/public-styles';
+import { Button, Field, inputClassName } from '../components/ui';
 import { useI18n, fill } from '../lib/i18n-context';
 import { resolveLoginTarget } from '../lib/landing';
-import { cn } from '../lib/utils';
 
 const POINT_ICONS = [Layers, ShieldCheck, ScrollText];
 
@@ -35,10 +33,8 @@ export function LoginPage() {
   const emailId = useId();
   const passwordId = useId();
   const orgId = useId();
+  const errorId = useId();
 
-  // Already signed in? Never show a second login form. Verify the stored
-  // session with the capability service and continue to the role's landing
-  // page (or the explicit same-origin redirect).
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
@@ -60,14 +56,9 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-    // The context object is intentionally not a dependency: this effect runs
-    // once per stored session and the explicit fetch above handles staleness.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, search?.redirect]);
 
-  // While the stored session is being verified, render a small status panel
-  // instead of the credential form (prevents a flash of "login" for an
-  // already-authenticated user).
   if (session && (checkingSession || status === 'loading')) {
     return (
       <div className="flex min-h-full flex-col bg-dx-bg text-dx-fg">
@@ -75,12 +66,10 @@ export function LoginPage() {
         <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-4 py-16">
           <div className="w-full max-w-md rounded-2xl border border-dx-line bg-dx-surface p-8 text-center shadow-sm">
             <Loader2 size={28} className="mx-auto animate-spin text-dx-accent" aria-hidden="true" />
-            <h1 className="mt-4 text-lg font-semibold tracking-tight">Continuing your session</h1>
-            <p className="mt-1 text-sm text-dx-muted">
-              Verifying your saved sign-in with the capability service before opening the right workspace.
-            </p>
+            <h1 className="mt-4 text-lg font-semibold tracking-tight">{t.verifyingTitle}</h1>
+            <p className="mt-1 text-sm text-dx-muted">{t.verifyingText}</p>
             <Link to="/" className="mt-4 inline-block text-sm font-semibold text-dx-accent hover:underline">
-              Back to the public catalog
+              {t.back}
             </Link>
           </div>
         </main>
@@ -96,15 +85,11 @@ export function LoginPage() {
         <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-4 py-16">
           <div className="w-full max-w-md rounded-2xl border border-dx-line bg-dx-surface p-8 text-center shadow-sm">
             <ShieldCheck size={28} className="mx-auto text-amber-500" aria-hidden="true" />
-            <h1 className="mt-4 text-lg font-semibold tracking-tight">Your session could not be verified</h1>
-            <p className="mt-1 text-sm text-dx-muted">
-              The capability service is unreachable right now. Your saved sign-in was kept, so you can retry instead
-              of typing your password again.
-            </p>
+            <h1 className="mt-4 text-lg font-semibold tracking-tight">{t.unavailableTitle}</h1>
+            <p className="mt-1 text-sm text-dx-muted">{t.unavailableText}</p>
             <div className="mt-5 flex justify-center gap-2">
-              <button
-                type="button"
-                className={PRIMARY_BTN}
+              <Button
+                variant="primary"
                 onClick={() => {
                   void (async () => {
                     const current = await fetchContext();
@@ -114,15 +99,14 @@ export function LoginPage() {
                   })();
                 }}
               >
-                Retry verification
-              </button>
-              <button
-                type="button"
-                className="rounded-xl border border-dx-line px-4 py-2 text-sm font-semibold text-dx-fg hover:bg-dx-subtle"
+                {t.retryVerification}
+              </Button>
+              <Button
+                variant="ghost"
                 onClick={() => void useAuthStore.getState().logout()}
               >
-                Sign out
-              </button>
+                {t.signOut}
+              </Button>
             </div>
           </div>
         </main>
@@ -158,7 +142,7 @@ export function LoginPage() {
       <main className="mx-auto grid w-full max-w-6xl flex-1 gap-10 px-4 py-12 sm:px-6 lg:grid-cols-2 lg:items-center lg:py-20">
         <div className="hidden min-w-0 lg:block">
           <p className="text-sm font-medium text-dx-accent">{m.home.tierLine}</p>
-          <h1 className="mt-3 max-w-lg text-4xl font-semibold leading-[1.15] tracking-tight text-balance">{m.home.title}</h1>
+          <p className="mt-3 max-w-lg text-4xl font-semibold leading-[1.15] tracking-tight text-balance">{m.home.title}</p>
           <p className="mt-5 max-w-md leading-relaxed text-dx-muted text-pretty">{t.lead}</p>
           <ul className="mt-8 max-w-md divide-y divide-dx-line border-y border-dx-line">
             {t.points.map((point, index) => {
@@ -184,7 +168,7 @@ export function LoginPage() {
                 <KeyRound size={20} aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-lg font-semibold tracking-tight text-dx-fg">{t.formTitle}</h2>
+                <h1 className="text-lg font-semibold tracking-tight text-dx-fg">{t.formTitle}</h1>
                 <p className="text-sm text-dx-muted">{t.formLead}</p>
               </div>
             </div>
@@ -200,6 +184,8 @@ export function LoginPage() {
                   placeholder="operator@example.com"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? errorId : undefined}
                   required
                 />
               </Field>
@@ -213,6 +199,8 @@ export function LoginPage() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? errorId : undefined}
                   required
                 />
               </Field>
@@ -232,6 +220,7 @@ export function LoginPage() {
 
             {error ? (
               <p
+                id={errorId}
                 role="alert"
                 className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300"
               >
@@ -239,10 +228,10 @@ export function LoginPage() {
               </p>
             ) : null}
 
-            <button type="submit" className={cn(PRIMARY_BTN, 'mt-6 w-full')} disabled={submitting}>
+            <Button type="submit" variant="primary" className="mt-6 w-full justify-center py-2.5" disabled={submitting}>
               {submitting ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
               {t.submit}
-            </button>
+            </Button>
             <p className="mt-5 text-center text-sm text-dx-muted">
               {t.noAccount}{' '}
               <Link to="/" className="font-semibold text-dx-accent hover:underline">

@@ -26,6 +26,8 @@ import {
 } from '../platform';
 import { WriteContext, authenticatedReadContext, writeContext } from './shared';
 
+export type ParaCategory = 'projects' | 'areas' | 'resources' | 'archive';
+
 export interface FileRecord {
   id: string;
   tenant: string;
@@ -40,6 +42,15 @@ export interface FileRecord {
   ocsBucket?: string;
   datasetId?: string;
   recordId?: string;
+  /** P.A.R.A taxonomy bucket (DX-Lab Drive discipline). */
+  para?: ParaCategory;
+  folderPath?: string;
+  tags?: string[];
+  /** Cold-vault WORM legal lock prevents overwrite or deletion. */
+  immutable?: boolean;
+  legalHoldReason?: string;
+  lockedAt?: string;
+  lockedBy?: string;
   /** Explicitly public release/media objects may be read without a credential. */
   public?: boolean;
   createdAt: string;
@@ -55,6 +66,13 @@ export interface FileView {
   owner: string;
   datasetId?: string;
   recordId?: string;
+  para?: ParaCategory;
+  folderPath?: string;
+  tags?: string[];
+  immutable?: boolean;
+  legalHoldReason?: string;
+  lockedAt?: string;
+  lockedBy?: string;
   public?: boolean;
   downloadUrl: string;
   publicUrl?: string;
@@ -110,6 +128,26 @@ function checksumOf(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+function parseParaCategory(raw: unknown): ParaCategory | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const val = String(raw).trim().toLowerCase();
+  if (val === 'projects' || val === 'areas' || val === 'resources' || val === 'archive') return val;
+  throw apiError(400, 'invalid_request', 'para must be one of projects|areas|resources|archive');
+}
+
+function sanitizeFolderPath(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const cleaned = String(raw).trim().replace(/^\/+|\/+$/g, '').slice(0, 160);
+  if (!cleaned) return undefined;
+  if (/\.\./.test(cleaned)) throw apiError(400, 'invalid_request', 'folderPath must not contain ..');
+  return cleaned;
+}
+
+function sanitizeTags(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return [...new Set(raw.map((item) => String(item).trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
+}
+
 function view(record: FileRecord): FileView {
   return {
     id: record.id,
@@ -120,6 +158,10 @@ function view(record: FileRecord): FileView {
     ...(record.checksumSha256 ? { checksumSha256: record.checksumSha256 } : {}),
     ...(record.datasetId ? { datasetId: record.datasetId } : {}),
     ...(record.recordId ? { recordId: record.recordId } : {}),
+    ...(record.para ? { para: record.para } : {}),
+    ...(record.folderPath ? { folderPath: record.folderPath } : {}),
+    ...(record.tags?.length ? { tags: record.tags } : {}),
+    ...(record.immutable ? { immutable: true, ...(record.legalHoldReason ? { legalHoldReason: record.legalHoldReason } : {}), ...(record.lockedAt ? { lockedAt: record.lockedAt } : {}), ...(record.lockedBy ? { lockedBy: record.lockedBy } : {}) } : {}),
     ...(record.public ? { public: true, publicUrl: publicUrl(record.id) } : {}),
     downloadUrl: `/v1/capabilities/files/${encodeURIComponent(record.id)}/content`,
     createdAt: record.createdAt,
@@ -364,9 +406,15 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
     const { principal, client } = await authenticatedReadContext(req, config);
     const pagination = parsePagination(req, config.maxPageSize);
     const prefix = String(req.query.prefix || '').trim().slice(0, 200);
-    const where = prefix
-      ? [{ field: 'tenant', op: 'eq', value: principal.tenantKey }, { field: 'filename', op: 'startsWith', value: prefix }]
-      : { tenant: principal.tenantKey };
+    const para = parseParaCategory(req.query.para);
+    const folder = sanitizeFolderPath(req.query.folder);
+    const immutableOnly = req.query.immutable === 'true';
+    const filters: Array<Record<string, unknown>> = [{ field: 'tenant', op: 'eq', value: principal.tenantKey }];
+    if (prefix) filters.push({ field: 'filename', op: 'startsWith', value: prefix });
+    if (para) filters.push({ field: 'para', op: 'eq', value: para });
+    if (folder) filters.push({ field: 'folderPath', op: 'eq', value: folder });
+    if (immutableOnly) filters.push({ field: 'immutable', op: 'eq', value: true });
+    const where = filters.length === 1 ? { tenant: principal.tenantKey } : filters;
     const result = await queryDocuments<FileRecord>(client, COLLECTIONS.files, {
       where: where as any,
       orderBy: { field: 'createdAt', direction: 'desc' },
@@ -438,6 +486,11 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
       const release = await reserveQuota(client, config, principal.tenantKey, size);
       const id = requestedId || randomUUID();
       const now = new Date().toISOString();
+      const para = parseParaCategory(body.para);
+      const folderPath = sanitizeFolderPath(body.folderPath);
+      const tags = sanitizeTags(body.tags);
+      const immutable = body.immutable === true;
+      const legalHoldReason = immutable ? String(body.legalHoldReason || 'WORM legal archive').trim().slice(0, 300) : undefined;
       const record: FileRecord = {
         id,
         tenant: principal.tenantKey,
@@ -451,6 +504,10 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
         ocsBucket: config.filesBucket,
         ...(body.datasetId ? { datasetId: String(body.datasetId) } : {}),
         ...(body.recordId ? { recordId: String(body.recordId) } : {}),
+        ...(para ? { para } : {}),
+        ...(folderPath ? { folderPath } : {}),
+        ...(tags?.length ? { tags } : {}),
+        ...(immutable ? { immutable: true, legalHoldReason, lockedAt: now, lockedBy: principal.subject } : {}),
         ...(isPublic ? { public: true } : {}),
         createdAt: now,
         updatedAt: now,
@@ -543,6 +600,9 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
     const { principal, client } = await writeContext(req, config);
     const found = await loadFile(client, String(req.params.id), { principal });
     const record = found.data;
+    if (record.immutable) {
+      throw apiError(409, 'file_immutable_worm', 'this file is locked under WORM retention and cannot be overwritten');
+    }
     const body = req.body;
     if (!Buffer.isBuffer(body) || body.length === 0) {
       throw apiError(400, 'field_required', 'a non-empty binary body is required');
@@ -735,9 +795,66 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
     });
   }));
 
+  app.patch('/v1/capabilities/files/:id', handler(async (req, res) => {
+    const { principal, client } = await writeContext(req, config);
+    const found = await loadFile(client, String(req.params.id), { principal });
+    if (found.data.immutable) {
+      throw apiError(409, 'file_immutable_worm', 'this file is locked under WORM retention and cannot be modified');
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const para = body.para === undefined ? found.data.para : parseParaCategory(body.para);
+    const folderPath = body.folderPath === undefined ? found.data.folderPath : sanitizeFolderPath(body.folderPath);
+    const tags = body.tags === undefined ? found.data.tags : sanitizeTags(body.tags);
+    const updated: FileRecord = {
+      ...found.data,
+      para,
+      folderPath,
+      tags,
+      updatedAt: new Date().toISOString(),
+    };
+    await client.base.updateDocument(COLLECTIONS.files, found.data.id, {
+      data: updated as unknown as Record<string, unknown>,
+      ...(found.version ? { ifVersion: found.version } : {}),
+    });
+    res.json(view(updated));
+  }));
+
+  app.post('/v1/capabilities/files/:id/lock', handler(async (req, res) => {
+    const { principal, client } = await writeContext(req, config);
+    const found = await loadFile(client, String(req.params.id), { principal });
+    const body = (req.body || {}) as Record<string, unknown>;
+    const reason = String(body.reason || body.legalHoldReason || 'WORM legal hold & read-only virtual data room').trim().slice(0, 300);
+    if (found.data.immutable) {
+      res.json(view(found.data));
+      return;
+    }
+    const now = new Date().toISOString();
+    const updated: FileRecord = {
+      ...found.data,
+      para: found.data.para === 'archive' ? 'archive' : (found.data.para || 'archive'),
+      immutable: true,
+      legalHoldReason: reason,
+      lockedAt: now,
+      lockedBy: principal.subject,
+      updatedAt: now,
+    };
+    await client.base.updateDocument(COLLECTIONS.files, found.data.id, {
+      data: updated as unknown as Record<string, unknown>,
+      ...(found.version ? { ifVersion: found.version } : {}),
+    });
+    await recordAudit(client, config, {
+      actor: principal.subject, tenant: principal.tenantKey, action: 'file.lock_worm',
+      datasetId: updated.datasetId, correlationId: correlationIdOf(req), details: { id: updated.id, reason, checksumSha256: updated.checksumSha256 },
+    });
+    res.json(view(updated));
+  }));
+
   app.delete('/v1/capabilities/files/:id', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
     const found = await loadFile(client, String(req.params.id), { principal });
+    if (found.data.immutable) {
+      throw apiError(409, 'file_immutable_worm', 'this file is locked under WORM retention and cannot be deleted');
+    }
     try {
       if (found.data.ocsBucket) {
         await client.ocs.deleteObject(found.data.ocsBucket, found.data.storageKey);

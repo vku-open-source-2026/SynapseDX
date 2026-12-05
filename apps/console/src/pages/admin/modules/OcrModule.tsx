@@ -11,6 +11,7 @@
  *    - Biên bản sự cố -> Redact PII, open City Incident/Maintenance & index into RAG
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck,
@@ -32,7 +33,7 @@ import {
   Database,
 } from 'lucide-react';
 import { api } from '../../../lib/api';
-import { httpClient } from '../../../lib/httpClient';
+import { formatApiError, httpClient } from '../../../lib/httpClient';
 import { statusLabel, statusTone } from '../../../lib/format';
 import {
   OCR_DEMO_PRESETS,
@@ -51,6 +52,7 @@ import {
   EmptyState,
   Field,
   Pill,
+  Skeleton,
   TableShell,
   Thead,
   Th,
@@ -163,6 +165,8 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
   const [selectedTasksByJob, setSelectedTasksByJob] = useState<Record<string, Record<string, boolean>>>({});
   const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
   const [executedBadges, setExecutedBadges] = useState<Record<string, string[]>>({});
+  const [pendingRedactJob, setPendingRedactJob] = useState<OcrJob | null>(null);
+  const [pendingRagConfirm, setPendingRagConfirm] = useState<{ job: OcrJob; analysis: OcrBusinessAnalysis } | null>(null);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['ocr-jobs'] });
@@ -385,14 +389,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
     }
   };
 
-  /** Index document content into RAG Knowledge Base for AI Assistant Q&A. */
-  const handleIndexRag = async (job: OcrJob, analysis: OcrBusinessAnalysis) => {
-    if (analysis.piiFindings.length > 0 && !job.redacted) {
-      const proceed = window.confirm(
-        `Phát hiện ${analysis.piiFindings.length} thông tin nhạy cảm (SĐT/CCCD/Email) chưa ẩn PII. Nạp trực tiếp vào RAG hay nên bấm "Redact PII" trước?`,
-      );
-      if (!proceed) return;
-    }
+  const executeIndexRag = async (job: OcrJob, analysis: OcrBusinessAnalysis) => {
     const key = `rag:${job.id}`;
     setActionBusyKey(key);
     try {
@@ -406,10 +403,19 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
       addBadge(job.id, `Đã nạp RAG (${res.chunks ?? 1} chunks)`);
       push(`Đã lập chỉ mục vào Kho tri thức AI (${res.chunks ?? 1} đoạn). Có thể hỏi Trợ lý AI ngay.`);
     } catch (failure) {
-      push((failure as Error)?.message || 'Không thể nạp vào kho tri thức RAG.', 'bad');
+      push(formatApiError(failure, 'Không thể nạp vào kho tri thức RAG.'), 'bad');
     } finally {
       setActionBusyKey(null);
     }
+  };
+
+  /** Index document content into RAG Knowledge Base for AI Assistant Q&A. */
+  const handleIndexRag = async (job: OcrJob, analysis: OcrBusinessAnalysis) => {
+    if (analysis.piiFindings.length > 0 && !job.redacted) {
+      setPendingRagConfirm({ job, analysis });
+      return;
+    }
+    await executeIndexRag(job, analysis);
   };
 
   const analyzedItems = useMemo(
@@ -464,13 +470,25 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                 { id: 'text', label: '2. Dán văn bản / Bảng kê' },
                 { id: 'image', label: '3. Tải ảnh quét (Tesseract)' },
               ] as const
-            ).map((tab) => (
+            ).map((tab, idx, allTabs) => (
               <button
                 key={tab.id}
+                id={`ocr-tab-${tab.id}`}
                 type="button"
                 role="tab"
                 aria-selected={ingestTab === tab.id}
+                aria-controls="ocr-ingest-panel"
+                tabIndex={ingestTab === tab.id ? 0 : -1}
                 onClick={() => setIngestTab(tab.id)}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowRight') {
+                    event.preventDefault();
+                    setIngestTab(allTabs[(idx + 1) % allTabs.length].id);
+                  } else if (event.key === 'ArrowLeft') {
+                    event.preventDefault();
+                    setIngestTab(allTabs[(idx - 1 + allTabs.length) % allTabs.length].id);
+                  }
+                }}
                 className={
                   ingestTab === tab.id
                     ? 'rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white'
@@ -486,6 +504,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
           </span>
         </div>
 
+        <div id="ocr-ingest-panel" role="tabpanel" aria-labelledby={`ocr-tab-${ingestTab}`}>
         {ingestTab === 'presets' ? (
           <div className="grid gap-3 md:grid-cols-2">
             {OCR_DEMO_PRESETS.map((preset) => (
@@ -581,14 +600,15 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
               {scanBusy ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} Read image
             </Button>
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-dx-muted">
             PNG, JPEG, TIFF, BMP, WebP or GIF. Lines shaped like “Label: value” become fields (Vietnamese and English).
           </p>
         </form>
+        </div>
       </Card>
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="Lọc hồ sơ OCR" className="flex flex-wrap items-center gap-1.5">
         {(
           [
             { id: 'all', label: `Tất cả (${analyzedItems.length})` },
@@ -602,6 +622,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
           <button
             key={pill.id}
             type="button"
+            aria-pressed={filterKind === pill.id}
             onClick={() => setFilterKind(pill.id)}
             className={
               filterKind === pill.id
@@ -615,7 +636,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
       </div>
 
       {jobs.isLoading ? (
-        <div className="h-32 animate-pulse rounded-2xl bg-slate-100" />
+        <Skeleton className="h-32 w-full rounded-2xl" />
       ) : jobs.isError ? (
         <EmptyState
           title="OCR jobs could not be loaded"
@@ -660,16 +681,10 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                       disabled={redact.isPending || job.redacted}
                       onClick={() => {
                         if (job.redacted) return;
-                        if (
-                          !window.confirm(
-                            'Redact PII across every page and extracted field? This permanently replaces the text and cannot be undone.',
-                          )
-                        )
-                          return;
-                        redact.mutate(job.id);
+                        setPendingRedactJob(job);
                       }}
                     >
-                      <ShieldCheck size={15} /> {job.redacted ? 'PII redacted' : 'Redact PII'}
+                      <ShieldCheck size={15} aria-hidden="true" /> {job.redacted ? 'PII redacted' : 'Redact PII'}
                     </Button>
                   </div>
                 }
@@ -796,7 +811,8 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                             <li key={t.id} className="flex items-start gap-2.5 px-3 py-2 text-xs">
                               <input
                                 type="checkbox"
-                                className="mt-0.5 rounded border-slate-300"
+                                aria-label={t.title}
+                                className="mt-0.5 rounded border-dx-line"
                                 checked={checked}
                                 onChange={(e) =>
                                   setSelectedTasksByJob((prev) => ({
@@ -923,23 +939,24 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                       >
                         Mở Sổ Ngân sách City ↗
                       </Button>
-                      <a
-                        href={`/workspace?product=${encodeURIComponent(product)}&page=${encodeURIComponent(product)}-common-workspace&section=forms`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-dx-subtle"
+                      <Link
+                        to="/workspace"
+                        search={{ product, page: `${product}-common-workspace`, section: 'forms' } as never}
+                        className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-dx-subtle dark:text-indigo-400"
                       >
-                        Xem Cổng duyệt HITL ({product === 'sos' ? 'SOS' : 'City'}) <ArrowUpRight size={13} />
-                      </a>
+                        Xem Cổng duyệt HITL <ArrowUpRight size={13} aria-hidden="true" />
+                      </Link>
                     </div>
                   </div>
                 ) : null}
 
-                {/* Case C: Bảng kê mua sắm -> Register Assets in City Asset Registry */}
+                {/* Case C: Bảng kê mua sắm -> Register Assets / Core Dataset */}
                 {analysis.kind === 'procurement_assets' ? (
                   <div className="space-y-3 rounded-xl border border-teal-200/80 bg-white p-3.5 dark:border-teal-900/50 dark:bg-dx-surface">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
                         <PackagePlus size={14} className="text-teal-600" />
-                        Danh sách {analysis.parsedAssets.length} thiết bị sẵn sàng nhập Danh mục Tài sản City
+                        Danh sách {analysis.parsedAssets.length} thiết bị bóc tách sẵn sàng duyệt nhập kho
                       </span>
                       {analysis.invoiceSummary.grandTotal > 0 ? (
                         <span className="font-mono text-xs font-semibold text-dx-fg">
@@ -1077,16 +1094,24 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         <ClipboardList size={14} /> Tạo Task xử lý
                       </Button>
                     ) : null}
-                    <a
-                      href={
-                        embedded
-                          ? `/workspace?product=${encodeURIComponent(product)}&page=${encodeURIComponent(product)}-common-workspace&section=assistant`
-                          : '#assistant'
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
-                    >
-                      <Sparkles size={13} className="text-indigo-500" /> Hỏi Trợ lý AI
-                    </a>
+                    {embedded ? (
+                      <Link
+                        to="/workspace"
+                        search={{ product, page: `${product}-common-workspace`, section: 'assistant' } as never}
+                        className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+                      >
+                        <Sparkles size={13} className="text-indigo-500" aria-hidden="true" /> Hỏi Trợ lý AI
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/admin/modules"
+                        search={{} as never}
+                        hash="assistant"
+                        className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+                      >
+                        <Sparkles size={13} className="text-indigo-500" aria-hidden="true" /> Hỏi Trợ lý AI
+                      </Link>
+                    )}
                   </div>
 
                   <details className="text-xs text-dx-muted">
@@ -1107,14 +1132,16 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
       <Modal
         open={Boolean(approve)}
         onClose={() => setApprove(null)}
+        dismissible={!approveBusy}
         title={approve ? `Approve ${approve.fieldName}` : 'Approve field'}
         eyebrow="OCR"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setApprove(null)} disabled={approveBusy}>
+            <Button type="button" variant="ghost" onClick={() => setApprove(null)} disabled={approveBusy}>
               Cancel
             </Button>
             <Button
+              type="button"
               variant="primary"
               onClick={() => void submitApprove()}
               disabled={approveBusy || !approveValue.trim()}
@@ -1134,6 +1161,42 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
           />
         </Field>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingRedactJob)}
+        title="Ẩn toàn bộ dữ liệu PII trong hồ sơ OCR?"
+        message="Thao tác này thay thế vĩnh viễn SĐT, CCCD và Email trên mọi trang và trường dữ liệu đã bóc tách, không thể hoàn tác."
+        label="Redact PII"
+        danger
+        busy={redact.isPending}
+        onCancel={() => setPendingRedactJob(null)}
+        onConfirm={() => {
+          if (!pendingRedactJob) return;
+          const job = pendingRedactJob;
+          setPendingRedactJob(null);
+          redact.mutate(job.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingRagConfirm)}
+        title="Phát hiện thông tin nhạy cảm (PII) chưa ẩn"
+        message={
+          pendingRagConfirm
+            ? `Tài liệu "${pendingRagConfirm.analysis.documentTitle}" chứa ${pendingRagConfirm.analysis.piiFindings.length} trường PII (SĐT/CCCD/Email). Nên bấm "Redact PII" trước, hoặc xác nhận để nạp trực tiếp vào kho tri thức RAG.`
+            : ''
+        }
+        label="Vẫn nạp vào RAG"
+        danger
+        busy={Boolean(pendingRagConfirm && actionBusyKey === `rag:${pendingRagConfirm.job.id}`)}
+        onCancel={() => setPendingRagConfirm(null)}
+        onConfirm={() => {
+          if (!pendingRagConfirm) return;
+          const target = pendingRagConfirm;
+          setPendingRagConfirm(null);
+          void executeIndexRag(target.job, target.analysis);
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(reject)}

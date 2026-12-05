@@ -63,29 +63,34 @@ type TeamsTab = 'chat' | 'resources' | 'tasks' | 'shared';
 
 const LINK_PRESETS = [
   {
-    label: 'SOS · Bảng tài nguyên phân bổ',
+    label: 'DX-Portal · Hộp thư & Nhiệm vụ dùng chung',
+    kind: 'synapse_link',
+    url: '/workspace?product=dx',
+  },
+  {
+    label: 'DX · Kho tài liệu P.A.R.A Drive',
+    kind: 'synapse_link',
+    url: '/workspace?product=dx&section=drive',
+  },
+  {
+    label: 'DX · Biểu mẫu thu thập & Phê duyệt HITL',
+    kind: 'synapse_link',
+    url: '/workspace?product=dx&section=forms',
+  },
+  {
+    label: 'DX · Bảng điều khiển Executive DSS & Báo cáo',
+    kind: 'synapse_link',
+    url: '/workspace?product=dx&section=reports',
+  },
+  {
+    label: 'Chiến dịch · Bảng tài nguyên phân bổ',
     kind: 'sos_resources',
     url: '/workspace?product=sos&page=sos-resource-registry',
   },
   {
-    label: 'SOS · Bảng công việc & nhiệm vụ (EOP / Dispatch / SITREP)',
+    label: 'Chiến dịch · Bảng công việc & nhiệm vụ (EOP / Dispatch)',
     kind: 'sos_tasks',
     url: '/workspace?product=sos&page=sos-eop-console',
-  },
-  {
-    label: 'SOS · Trung tâm điều phối 4 mắt (Dispatch)',
-    kind: 'synapse_link',
-    url: '/workspace?product=sos&page=sos-dispatch-board',
-  },
-  {
-    label: 'City · Hàng đợi sự cố (Incident Desk)',
-    kind: 'synapse_link',
-    url: '/workspace?product=city&page=city-incident-desk',
-  },
-  {
-    label: 'City · Xưởng bảo trì (Work Orders)',
-    kind: 'synapse_link',
-    url: '/workspace?product=city&page=city-maintenance-workshop',
   },
 ];
 
@@ -542,13 +547,13 @@ export function ChatWorkspace({
   product = 'city',
   initialRoomId,
 }: {
-  product?: 'city' | 'sos';
+  product?: 'dx' | 'city' | 'sos';
   initialRoomId?: string;
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
-  const [filterKind, setFilterKind] = useState<'all' | 'dm' | 'group' | 'sos_campaign'>('all');
+  const [filterKind, setFilterKind] = useState<'all' | 'dm' | 'group' | 'topic' | 'campaign' | 'sos_campaign'>('all');
   const [searchText, setSearchText] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string>(initialRoomId || '');
   const [activeTab, setActiveTab] = useState<TeamsTab>('chat');
@@ -1028,8 +1033,8 @@ export function ChatWorkspace({
     const sections: Array<{ key: string; title: string; list: ChatRoom[] }> = [
       {
         key: 'sos',
-        title: 'Chiến dịch SOS',
-        list: filteredRooms.filter((r) => r.kind === 'sos_campaign'),
+        title: 'Chiến dịch & Chủ đề',
+        list: filteredRooms.filter((r) => r.kind === 'sos_campaign' || r.kind === 'campaign' || r.kind === 'topic'),
       },
       {
         key: 'group',
@@ -1078,7 +1083,7 @@ export function ChatWorkspace({
           <div className="flex items-center gap-2">
             <h1 className="text-[17px] font-bold tracking-tight text-dx-fg">Chat</h1>
             <span
-              title={streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ SynapseStream…'}
+              title={streamConnected ? 'Kênh thời gian thực · Đang kết nối' : 'Đang đồng bộ kênh thời gian thực…'}
               className={cn(
                 'h-2 w-2 rounded-full',
                 streamConnected ? 'animate-pulse bg-emerald-500' : 'bg-amber-400',
@@ -1124,7 +1129,7 @@ export function ChatWorkspace({
             {(
               [
                 { id: 'all', label: 'Tất cả' },
-                { id: 'sos_campaign', label: 'SOS' },
+                { id: 'topic', label: 'Chủ đề' },
                 { id: 'group', label: 'Nhóm' },
                 { id: 'dm', label: '1-1' },
               ] as const

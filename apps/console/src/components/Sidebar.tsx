@@ -21,6 +21,7 @@ import {
   LogOut,
   Globe,
   BookOpen,
+  FolderOpen,
   LayoutTemplate,
   Workflow,
   Briefcase,
@@ -107,6 +108,16 @@ export function Sidebar() {
       /* Navigation still works when browser storage is unavailable. */
     }
   }, [collapsed]);
+
+  useEffect(() => {
+    if (!isMobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isMobileOpen]);
+
   const labelClass = collapsed ? "lg:sr-only" : undefined;
   const secondaryClass = cn(
     SECONDARY_LINK,
@@ -118,23 +129,29 @@ export function Sidebar() {
   const intelligenceItems = [
     {
       href: "/admin/modules#assistant",
-      hash: "#assistant",
-      label: "RAG Assistant",
+      hash: "assistant",
+      label: m.shell.intelligence.assistant,
       icon: BrainCircuit,
     },
     {
       href: "/admin/modules#agents",
-      hash: "#agents",
-      label: "AI Agents",
+      hash: "agents",
+      label: m.shell.intelligence.agents,
       icon: Sparkles,
     },
     {
       href: "/admin/modules#ocr",
-      hash: "#ocr",
-      label: "OCR Queue",
+      hash: "ocr",
+      label: m.shell.intelligence.ocr,
       icon: ScanText,
     },
   ];
+  const currentHash = location.hash.replace(/^#/, "");
+  const isIntelligenceHashActive =
+    location.pathname === "/admin/modules" &&
+    (intelligenceItems.some((item) => item.hash === currentHash) ||
+      currentHash === "drive");
+
   const orderedSections: Array<
     | { kind: "nav"; group: NavGroup; items: NavItem[] }
     | { kind: "intelligence"; group: "I" }
@@ -165,7 +182,7 @@ export function Sidebar() {
     <p
       className={cn(
         "px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/90",
-        index > 0 ? "mt-3 pt-2 border-t border-slate-800/80 dark:border-[#1a2638]" : "pt-0.5",
+        index > 0 ? "mt-3 border-t border-slate-800/80 pt-2 dark:border-[#1a2638]" : "pt-0.5",
         collapsed && "lg:sr-only",
       )}
     >
@@ -180,6 +197,7 @@ export function Sidebar() {
         onClick={() => setIsMobileOpen((value) => !value)}
         aria-label={m.shell.toggleNav}
         aria-expanded={isMobileOpen}
+        aria-controls="admin-sidebar"
         className="fixed left-3 top-3.5 z-[60] inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white shadow-lg lg:hidden"
       >
         {isMobileOpen ? (
@@ -193,15 +211,17 @@ export function Sidebar() {
         id="admin-sidebar"
         data-collapsed={collapsed}
         className={cn(
-          "fixed inset-y-0 left-0 z-[55] flex w-[264px] shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-[width,transform] duration-200 motion-reduce:transition-none dark:border-[#1a2638] dark:bg-[#0b1322]",
-          "lg:static lg:z-auto lg:flex lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-[55] flex w-[264px] shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-[width,transform,visibility] duration-200 motion-reduce:transition-none dark:border-[#1a2638] dark:bg-[#0b1322]",
+          "lg:visible lg:pointer-events-auto lg:static lg:z-auto lg:flex lg:translate-x-0",
           collapsed ? "lg:w-[72px]" : "lg:w-[264px]",
-          isMobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+          isMobileOpen
+            ? "visible pointer-events-auto translate-x-0"
+            : "invisible pointer-events-none -translate-x-full lg:translate-x-0",
         )}
       >
         <div
           className={cn(
-            "flex h-16 shrink-0 items-center border-b border-slate-800 px-5 dark:border-[#1a2638]",
+            "flex h-16 shrink-0 items-center border-b border-slate-800 pl-14 pr-5 dark:border-[#1a2638] lg:pl-5",
             collapsed && "lg:px-[18px]",
           )}
         >
@@ -224,11 +244,13 @@ export function Sidebar() {
             )}
           >
             {collapsed ? (
-              <PanelLeftOpen size={18} />
+              <PanelLeftOpen size={18} aria-hidden="true" />
             ) : (
-              <PanelLeftClose size={18} />
+              <PanelLeftClose size={18} aria-hidden="true" />
             )}
-            <span className={labelClass}>{m.shell.collapseNav}</span>
+            <span className={labelClass}>
+              {collapsed ? m.shell.expandNav : m.shell.collapseNav}
+            </span>
           </button>
         </div>
 
@@ -245,16 +267,17 @@ export function Sidebar() {
                     const Icon = shortcut.icon;
                     const active =
                       location.pathname === "/admin/modules" &&
-                      location.hash === shortcut.hash;
+                      currentHash === shortcut.hash;
                     return (
                       <Link
                         key={shortcut.href}
                         to="/admin/modules"
                         search={{ module: undefined }}
-                        hash={shortcut.hash.replace(/^#/, "")}
+                        hash={shortcut.hash}
                         onClick={() => setIsMobileOpen(false)}
                         title={shortcut.label}
                         aria-label={shortcut.label}
+                        aria-current={active ? "page" : undefined}
                         className={cn(
                           "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
                           collapsed && "lg:justify-center lg:px-0",
@@ -263,7 +286,7 @@ export function Sidebar() {
                             : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
                         )}
                       >
-                        <Icon size={15} className="shrink-0" />
+                        <Icon size={15} className="shrink-0" aria-hidden="true" />
                         <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
                           {shortcut.label}
                         </span>
@@ -277,50 +300,65 @@ export function Sidebar() {
                       item.view === "overview"
                         ? location.pathname === "/admin" ||
                           location.pathname === "/admin/"
-                        : location.pathname.startsWith(to);
-                    const content = (
-                      <>
-                        <Icon size={16} className="shrink-0" />
+                        : item.view === "modules"
+                          ? location.pathname.startsWith(to) && !isIntelligenceHashActive
+                          : location.pathname.startsWith(to);
+                    const label = m.shell.nav[item.view] ?? item.label;
+                    return (
+                      <Link
+                        key={item.view}
+                        to={to}
+                        onClick={() => setIsMobileOpen(false)}
+                        title={label}
+                        aria-label={label}
+                        data-nav={item.view}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
+                          collapsed && "lg:justify-center lg:px-0",
+                          active
+                            ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
+                            : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                        )}
+                      >
+                        <Icon size={16} className="shrink-0" aria-hidden="true" />
                         <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
-                          {m.shell.nav[item.view] ?? item.label}
+                          {label}
                         </span>
-                      </>
-                    );
-                    const className = cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
-                      collapsed && "lg:justify-center lg:px-0",
-                      active
-                        ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
-                        : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
-                    );
-                    return item.href ? (
-                      <Link
-                        key={item.view}
-                        to={to}
-                        onClick={() => setIsMobileOpen(false)}
-                        title={m.shell.nav[item.view] ?? item.label}
-                        aria-label={m.shell.nav[item.view] ?? item.label}
-                        data-nav={item.view}
-                        aria-current={active ? "page" : undefined}
-                        className={className}
-                      >
-                        {content}
-                      </Link>
-                    ) : (
-                      <Link
-                        key={item.view}
-                        to={to}
-                        onClick={() => setIsMobileOpen(false)}
-                        title={m.shell.nav[item.view] ?? item.label}
-                        aria-label={m.shell.nav[item.view] ?? item.label}
-                        data-nav={item.view}
-                        aria-current={active ? "page" : undefined}
-                        className={className}
-                      >
-                        {content}
                       </Link>
                     );
                   })}
+              {section.kind === "nav" &&
+                section.group === "H" &&
+                showIntelligenceShortcuts && (
+                  <Link
+                    to="/admin/modules"
+                    search={{ module: undefined }}
+                    hash="drive"
+                    onClick={() => setIsMobileOpen(false)}
+                    title="P.A.R.A Drive"
+                    aria-label="P.A.R.A Drive"
+                    aria-current={
+                      location.pathname === "/admin/modules" &&
+                      currentHash === "drive"
+                        ? "page"
+                        : undefined
+                    }
+                    className={cn(
+                      "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
+                      collapsed && "lg:justify-center lg:px-0",
+                      location.pathname === "/admin/modules" &&
+                        currentHash === "drive"
+                        ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
+                        : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                    )}
+                  >
+                    <FolderOpen size={15} className="shrink-0" aria-hidden="true" />
+                    <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
+                      P.A.R.A Drive
+                    </span>
+                  </Link>
+                )}
             </div>
           ))}
           <div className="mt-3 border-t border-slate-800 pt-3 dark:border-[#1a2638]">

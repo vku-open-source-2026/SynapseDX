@@ -9,6 +9,7 @@ import { handler } from "../http";
 import { callCommon } from "../common-builder";
 import { parseCsv, mapCsv, validateTabularSchema, tableExpression, csvCell } from "../tabular";
 import { loadFile, readFileBytes, saveGeneratedFile } from "./files";
+import { recordLineageEdge } from "./data-insights";
 import { authenticatedReadContext, writeContext } from "./shared";
 
 export function registerTabularFileRoutes(app: Express, config: ServiceConfig): void {
@@ -63,6 +64,9 @@ export function registerTabularFileRoutes(app: Express, config: ServiceConfig): 
           skipped++;
         } else errors.push({ row: row?.row || offset + 2, message: String(error.message || error.code) });
       }
+    }
+    if (imported > 0) {
+      await recordLineageEdge(client, principal, { type: "file", id: found.data.id }, { type: "dataset", id: body.datasetId }, "imported_csv");
     }
     res.json({ totalRows: mapped.total, processedRows: end - offset, imported, skipped, invalid: errors.length, errors: errors.slice(0, 200), offset, ...(end < mapped.total ? { nextOffset: end } : {}), checksumSha256: found.data.checksumSha256, filename: found.data.filename });
   }));

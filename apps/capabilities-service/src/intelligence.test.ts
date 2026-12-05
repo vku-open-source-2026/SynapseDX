@@ -58,7 +58,7 @@ test('OCR queues low-confidence fields and writes approved records with provenan
   }
 });
 
-test('agents deny unknown tools and report execution as unavailable instead of synthetic success (#44, #79)', async () => {
+test('agents deny unknown tools, enforce HITL pause/resume on high risk, and execute bounded low-risk runs (#44, #79)', async () => {
   const harness = await startHarness();
   try {
     const agent = await api(harness, '/v1/capabilities/agents', {
@@ -75,17 +75,48 @@ test('agents deny unknown tools and report execution as unavailable instead of s
     assert.equal(denied.status, 403);
     assert.equal(denied.body.error.code, 'tool_not_allowed');
 
-    const unavailable = await api(harness, `/v1/capabilities/agents/${agentId}/runs`, {
+    const paused = await api(harness, `/v1/capabilities/agents/${agentId}/runs`, {
       method: 'POST', token: 'user-token',
       body: {
         input: { incident: 'INC-1', password: 'super-secret' },
         toolCalls: [{ tool: 'read_dataset', args: { token: 'abc', dataset: 'incidents' } }],
       },
     });
-    assert.equal(unavailable.status, 501, JSON.stringify(unavailable.body));
-    assert.equal(unavailable.body.error.code, 'not_implemented');
-    assert.equal((harness.fake.collections.get(COLLECTIONS.agentRuns)?.size || 0), 0);
-    assert.equal((harness.fake.collections.get(COLLECTIONS.approvals)?.size || 0), 0);
+    assert.equal(paused.status, 202, JSON.stringify(paused.body));
+    assert.equal(paused.body.status, 'paused');
+    assert.equal(paused.body.run.input.password, '[REDACTED]');
+    assert.equal(paused.body.run.toolCalls[0].args.token, '[REDACTED]');
+    assert.ok(paused.body.approvalId);
+
+    const blockedPending = await api(harness, `/v1/capabilities/agent-runs/${paused.body.run.id}/resume`, {
+      method: 'POST', token: 'user-token',
+    });
+    assert.equal(blockedPending.status, 409);
+    assert.equal(blockedPending.body.error.code, 'approval_required');
+
+    const decided = await api(harness, `/v1/capabilities/approvals/${paused.body.approvalId}/decide`, {
+      method: 'POST', token: 'moderator-token', body: { decision: 'approve', note: 'Approved bounded run' },
+    });
+    assert.equal(decided.status, 200, JSON.stringify(decided.body));
+    assert.equal(decided.body.approval.status, 'approved');
+
+    const resumed = await api(harness, `/v1/capabilities/agent-runs/${paused.body.run.id}/resume`, {
+      method: 'POST', token: 'user-token',
+    });
+    assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+    assert.equal(resumed.body.run.status, 'completed');
+
+    const lowAgent = await api(harness, '/v1/capabilities/agents', {
+      method: 'POST', token: 'user-token',
+      body: { name: 'Lookup agent', model: 'tier1/inference', promptVersion: 'v1', tools: ['read_dataset'], riskTier: 'low' },
+    });
+    assert.equal(lowAgent.status, 201);
+    const direct = await api(harness, `/v1/capabilities/agents/${lowAgent.body.agent.id}/runs`, {
+      method: 'POST', token: 'user-token',
+      body: { input: { topic: 'datasets' }, toolCalls: [{ tool: 'read_dataset', args: {} }] },
+    });
+    assert.equal(direct.status, 201);
+    assert.equal(direct.body.run.status, 'completed');
 
     const kill = await api(harness, `/v1/capabilities/agents/${agentId}/kill-switch`, {
       method: 'POST', token: 'user-token', body: { enabled: true },

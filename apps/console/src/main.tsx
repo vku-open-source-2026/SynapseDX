@@ -56,3 +56,11 @@ ReactDOM.createRoot(rootElement).render(
     </ThemeProvider>
   </React.StrictMode>,
 );
+
+if (
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator &&
+  import.meta.env.PROD
+) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}

@@ -3,8 +3,9 @@
 /** People lane: directory linked to verified IAM subjects and KPI progress. */
 import { useMemo, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CheckCircle2, Plus, Search, Sparkles, Users } from 'lucide-react';
-import { Card, EmptyState, Field, Pill, TableShell, Thead, Th, Td, Tr, CardHeader, Button, inputClassName, selectClassName } from '../../../components/ui';
+import { CalendarDays, CheckCircle2, Clock, Plus, Search, Send, Sparkles, Users } from 'lucide-react';
+import { Card, EmptyState, Field, Pill, SmallButton, TableShell, Thead, Th, Td, Tr, CardHeader, Button, inputClassName, selectClassName } from '../../../components/ui';
+import { formatApiError } from '../../../lib/httpClient';
 import { Modal } from '../../../components/Modal';
 import { ScheduleTimeline } from '../../../components/ScheduleTimeline';
 import { api } from '../../../lib/api';
@@ -27,6 +28,14 @@ interface Kpi {
   progress?: number;
   latestValue?: number | null;
   target?: number;
+}
+interface TimesheetItem {
+  id: string;
+  personId: string;
+  period: string;
+  status: string;
+  entries?: Array<{ date: string; hours: number; note?: string }>;
+  approvalId?: string;
 }
 interface TaskHistoryEntry {
   at: string;
@@ -105,6 +114,29 @@ export function PeopleModule() {
   const [kpiUnit, setKpiUnit] = useState('%');
   const [kpiCreateBusy, setKpiCreateBusy] = useState(false);
 
+  const [createPersonOpen, setCreatePersonOpen] = useState(false);
+  const [personSubject, setPersonSubject] = useState('');
+  const [personName, setPersonName] = useState('');
+  const [personEmail, setPersonEmail] = useState('');
+  const [personTitle, setPersonTitle] = useState('');
+  const [personManager, setPersonManager] = useState('');
+  const [personBusy, setPersonBusy] = useState(false);
+
+  const [createTsOpen, setCreateTsOpen] = useState(false);
+  const [tsPersonId, setTsPersonId] = useState('');
+  const [tsPeriod, setTsPeriod] = useState('2026-12');
+  const [tsDate, setTsDate] = useState('2026-12-05');
+  const [tsHours, setTsHours] = useState('8');
+  const [tsNote, setTsNote] = useState('');
+  const [tsBusy, setTsBusy] = useState(false);
+  const [tsActionBusyId, setTsActionBusyId] = useState<string | null>(null);
+
+  const timesheets = useQuery({
+    queryKey: ['timesheets'],
+    queryFn: () => api.get<{ items?: TimesheetItem[] }>('/v1/capabilities/timesheets'),
+    retry: false,
+  });
+
   const personRows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (people.data?.items ?? [])
@@ -123,16 +155,27 @@ export function PeopleModule() {
     retry: false,
     staleTime: 30_000,
   });
-  // SynapseCity operators (city-users) — same directory the assign dropdowns use.
-  const cityOperators = useQuery({
-    queryKey: ['people-city-operators'],
+  // Organization member directory (domain-agnostic Tier-2 directory).
+  const orgMembersQuery = useQuery({
+    queryKey: ['people-org-directory'],
     queryFn: () =>
-      api.get<{ items: CityUserRecord[] }>(
-        '/v1/capabilities/datasets/city-users/records?limit=200',
+      api.get<{ members?: Array<{ subject: string; email?: string; displayName?: string; roles?: string[] }> }>(
+        '/v1/capabilities/chat/directory',
       ),
     retry: false,
     staleTime: 60_000,
   });
+  const cityOperators = useMemo(
+    () => ({
+      data: {
+        items: (orgMembersQuery.data?.members ?? []).map((m) => ({
+          id: m.subject,
+          data: { id: m.subject, name: m.displayName || m.email || m.subject, email: m.email, role: m.roles?.[0] },
+        })) as CityUserRecord[],
+      },
+    }),
+    [orgMembersQuery.data],
+  );
   const [scheduleMember, setScheduleMember] = useState('all');
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -176,6 +219,80 @@ export function PeopleModule() {
     }
   };
 
+  const handleCreatePerson = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!personSubject.trim() || !personName.trim() || personBusy) return;
+    setPersonBusy(true);
+    try {
+      await api.post('/v1/capabilities/people', {
+        subject: personSubject.trim(),
+        name: personName.trim(),
+        ...(personEmail.trim() ? { email: personEmail.trim() } : {}),
+        ...(personTitle.trim() ? { title: personTitle.trim() } : {}),
+        ...(personManager.trim() ? { manager: personManager.trim() } : {}),
+      });
+      void queryClient.invalidateQueries({ queryKey: ['people'] });
+      push(`Đã thêm nhân sự "${personName.trim()}".`);
+      setPersonSubject('');
+      setPersonName('');
+      setPersonEmail('');
+      setPersonTitle('');
+      setCreatePersonOpen(false);
+    } catch (failure) {
+      push(formatApiError(failure, 'Không thể tạo hồ sơ nhân sự.'), 'bad');
+    } finally {
+      setPersonBusy(false);
+    }
+  };
+
+  const handleCreateTimesheet = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const targetPersonId = tsPersonId || personRows[0]?.id || '';
+    if (!targetPersonId || !tsPeriod.trim() || tsBusy) return;
+    setTsBusy(true);
+    try {
+      await api.post('/v1/capabilities/timesheets', {
+        personId: targetPersonId,
+        period: tsPeriod.trim(),
+        entries: [{ date: tsDate, hours: Number(tsHours) || 8, ...(tsNote.trim() ? { note: tsNote.trim() } : {}) }],
+      });
+      void queryClient.invalidateQueries({ queryKey: ['timesheets'] });
+      push(`Đã tạo bảng chấm công kỳ ${tsPeriod.trim()}.`);
+      setCreateTsOpen(false);
+      setTsNote('');
+    } catch (failure) {
+      push(formatApiError(failure, 'Không thể tạo bảng chấm công.'), 'bad');
+    } finally {
+      setTsBusy(false);
+    }
+  };
+
+  const handleSubmitTimesheet = async (id: string) => {
+    setTsActionBusyId(id);
+    try {
+      await api.post(`/v1/capabilities/timesheets/${encodeURIComponent(id)}/submit`, {});
+      void queryClient.invalidateQueries({ queryKey: ['timesheets'] });
+      push('Đã gửi bảng chấm công qua cổng duyệt HITL.');
+    } catch (failure) {
+      push(formatApiError(failure, 'Không thể gửi duyệt timesheet.'), 'bad');
+    } finally {
+      setTsActionBusyId(null);
+    }
+  };
+
+  const handleDecideTimesheet = async (id: string, decision: 'approve' | 'reject') => {
+    setTsActionBusyId(id);
+    try {
+      await api.post(`/v1/capabilities/timesheets/${encodeURIComponent(id)}/decide`, { decision });
+      void queryClient.invalidateQueries({ queryKey: ['timesheets'] });
+      push(decision === 'approve' ? 'Đã phê duyệt timesheet.' : 'Đã từ chối timesheet.');
+    } catch (failure) {
+      push(formatApiError(failure, 'Không thể quyết định timesheet.'), 'bad');
+    } finally {
+      setTsActionBusyId(null);
+    }
+  };
+
   return (
     <section className="space-y-4">
       <div>
@@ -206,7 +323,15 @@ export function PeopleModule() {
       ) : null}
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="overflow-hidden">
-          <CardHeader eyebrow="DIRECTORY" title="People" />
+          <CardHeader
+            eyebrow="DIRECTORY"
+            title="People"
+            actions={
+              <Button variant="ghost" onClick={() => setCreatePersonOpen(true)}>
+                <Plus size={13} /> Thêm nhân sự
+              </Button>
+            }
+          />
           {people.isLoading ? (
             <div className="grid gap-3 px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
           ) : personRows.length === 0 ? (
@@ -537,6 +662,132 @@ export function PeopleModule() {
             <Button variant="primary" type="submit" disabled={kpiCreateBusy || !kpiName.trim()}>
               {kpiCreateBusy ? 'Đang tạo…' : 'Tạo KPI'}
             </Button>
+          </div>
+        </form>
+      </Modal>
+      <Card className="overflow-hidden">
+        <CardHeader
+          eyebrow="TIMESHEETS · HITL APPROVAL"
+          title="Chấm công & Phê duyệt giờ công"
+          description="Nhân sự khai báo chấm công hàng tháng và gửi duyệt HITL (tách bạch người nộp và người duyệt)."
+          actions={
+            <Button variant="primary" disabled={personRows.length === 0} onClick={() => setCreateTsOpen(true)}>
+              <Plus size={13} /> Khai báo chấm công
+            </Button>
+          }
+        />
+        {timesheets.isLoading ? (
+          <div className="px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
+        ) : (timesheets.data?.items ?? []).length === 0 ? (
+          <div className="px-5 py-6 text-xs text-slate-500">
+            Chưa có bảng chấm công nào. Bấm &ldquo;Khai báo chấm công&rdquo; để bắt đầu.
+          </div>
+        ) : (
+          <TableShell>
+            <Thead>
+              <Th>Nhân sự</Th>
+              <Th>Kỳ (Period)</Th>
+              <Th>Tổng giờ</Th>
+              <Th>Trạng thái</Th>
+              <Th>Thao tác</Th>
+            </Thead>
+            <tbody>
+              {(timesheets.data?.items ?? []).slice(0, 20).map((ts) => {
+                const person = (people.data?.items ?? []).find((p) => p.id === ts.personId);
+                const totalHours = (ts.entries ?? []).reduce((s, e) => s + (Number(e.hours) || 0), 0);
+                return (
+                  <Tr key={ts.id}>
+                    <Td className="font-medium text-xs">{person?.name || ts.personId}</Td>
+                    <Td className="font-mono text-xs">{ts.period}</Td>
+                    <Td className="font-mono text-xs"><Clock size={11} className="mr-1 inline" />{totalHours}h ({ts.entries?.length ?? 0} dòng)</Td>
+                    <Td>
+                      <Pill tone={ts.status === 'approved' ? 'ok' : ts.status === 'submitted' ? 'warn' : ts.status === 'rejected' ? 'bad' : 'neutral'}>
+                        {ts.status}
+                      </Pill>
+                    </Td>
+                    <Td>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ts.status === 'draft' || ts.status === 'rejected' ? (
+                          <SmallButton variant="primary" disabled={tsActionBusyId === ts.id} onClick={() => void handleSubmitTimesheet(ts.id)}>
+                            <Send size={11} /> Gửi duyệt HITL
+                          </SmallButton>
+                        ) : null}
+                        {ts.status === 'submitted' ? (
+                          <>
+                            <SmallButton variant="ok" disabled={tsActionBusyId === ts.id} onClick={() => void handleDecideTimesheet(ts.id, 'approve')}>
+                              Phê duyệt
+                            </SmallButton>
+                            <SmallButton variant="danger" disabled={tsActionBusyId === ts.id} onClick={() => void handleDecideTimesheet(ts.id, 'reject')}>
+                              Từ chối
+                            </SmallButton>
+                          </>
+                        ) : null}
+                      </div>
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </tbody>
+          </TableShell>
+        )}
+      </Card>
+
+      <Modal open={createPersonOpen} onClose={() => setCreatePersonOpen(false)} dismissible={!personBusy} title="Thêm nhân sự vào danh bạ" eyebrow="PEOPLE DIRECTORY">
+        <form onSubmit={handleCreatePerson} className="grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="IAM Subject / ID" required>
+              <input className={inputClassName} value={personSubject} onChange={(e) => setPersonSubject(e.target.value)} placeholder="user-123" required autoFocus />
+            </Field>
+            <Field label="Họ và tên" required>
+              <input className={inputClassName} value={personName} onChange={(e) => setPersonName(e.target.value)} placeholder="Nguyễn Văn A" required />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Email">
+              <input className={inputClassName} value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} placeholder="a@vku.udn.vn" />
+            </Field>
+            <Field label="Chức danh">
+              <input className={inputClassName} value={personTitle} onChange={(e) => setPersonTitle(e.target.value)} placeholder="Kỹ sư vận hành" />
+            </Field>
+            <Field label="Quản lý trực tiếp (Subject)">
+              <input className={inputClassName} value={personManager} onChange={(e) => setPersonManager(e.target.value)} placeholder="manager-subject" />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={personBusy} onClick={() => setCreatePersonOpen(false)}>Hủy</Button>
+            <Button type="submit" variant="primary" disabled={personBusy || !personSubject.trim() || !personName.trim()}>Lưu nhân sự</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={createTsOpen} onClose={() => setCreateTsOpen(false)} dismissible={!tsBusy} title="Khai báo bảng chấm công" eyebrow="TIMESHEET">
+        <form onSubmit={handleCreateTimesheet} className="grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Nhân sự" required>
+              <select className={selectClassName} value={tsPersonId || personRows[0]?.id || ''} onChange={(e) => setTsPersonId(e.target.value)}>
+                {personRows.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.subject})</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Kỳ chấm công (YYYY-MM)" required>
+              <input className={inputClassName} value={tsPeriod} onChange={(e) => setTsPeriod(e.target.value)} placeholder="2026-12" required />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Ngày công" required>
+              <input type="date" className={inputClassName} value={tsDate} onChange={(e) => setTsDate(e.target.value)} required />
+            </Field>
+            <Field label="Số giờ (0–24)" required>
+              <input type="number" min="1" max="24" step="0.5" className={inputClassName} value={tsHours} onChange={(e) => setTsHours(e.target.value)} required />
+            </Field>
+            <Field label="Ghi chú công việc">
+              <input className={inputClassName} value={tsNote} onChange={(e) => setTsNote(e.target.value)} placeholder="Trực vận hành" />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={tsBusy} onClick={() => setCreateTsOpen(false)}>Hủy</Button>
+            <Button type="submit" variant="primary" disabled={tsBusy}>Lưu nháp Timesheet</Button>
           </div>
         </form>
       </Modal>

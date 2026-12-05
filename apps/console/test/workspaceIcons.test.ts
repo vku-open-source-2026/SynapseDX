@@ -80,6 +80,7 @@ describe("workspace icon defaults", () => {
       "layout-dashboard",
     );
     expect(APP_WORKSPACE_ICONS).toEqual({
+      dx: "layers",
       city: "building-2",
       sos: "siren",
     });

@@ -56,14 +56,14 @@ describe('rbac helpers', () => {
     expect(roleLabel(null)).toBe('Public');
   });
 
-  it('groupedNavigationFor orders lanes in H-D-P-I sequence without changing navigationFor', () => {
+  it('groupedNavigationFor orders lanes in H-P-D-I sequence without changing navigationFor', () => {
     const groups = groupedNavigationFor(admin);
-    expect(groups.map((section) => section.group)).toEqual(['control', 'H', 'D', 'P', 'studio']);
+    expect(groups.map((section) => section.group)).toEqual(['control', 'H', 'P', 'D', 'studio']);
     expect(groups.map((section) => section.items.map((item) => item.view))).toEqual([
       ['overview', 'modules'],
       ['team'],
-      ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],
       ['approvals', 'workflows'],
+      ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],
       ['workspaces', 'settings'],
     ]);
     expect(navigationFor(admin).find((item) => item.view === 'team')?.group).toBe('H');

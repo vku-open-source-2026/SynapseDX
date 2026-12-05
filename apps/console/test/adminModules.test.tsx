@@ -58,18 +58,18 @@ describe('admin module query errors (#86)', () => {
   });
 });
 
-describe('agents runtime honesty (#79)', () => {
+describe('agents bounded runtime & HITL gate', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
   });
 
-  it('renders the unconfigured-runtime panel instead of a traces/status/cost lane', async () => {
+  it('renders the bounded runtime trace & HITL approval panel', async () => {
     vi.mocked(api.get).mockImplementation((path: string) => {
       if (path === '/v1/capabilities/agents') {
         return Promise.resolve({
           items: [
-            { id: 'agent-1', name: 'Harvest agent', model: 'llama', riskTier: 'low', tools: ['dataset.read'] },
+            { id: 'agent-1', name: 'Harvest agent', model: 'dx-bounded-v1', riskTier: 'medium', tools: ['rag.query'] },
           ],
         });
       }
@@ -78,24 +78,15 @@ describe('agents runtime honesty (#79)', () => {
 
     renderWithQueries(<AgentsModule />);
 
-    // The registry (a real governance surface) still loads.
     expect(await screen.findByText('Harvest agent')).toBeTruthy();
-    // The runtime panel states the deployment fact honestly.
     expect(
-      screen.getByText('Agent runtime is not configured on this deployment'),
+      screen.getByText('Nhật ký phiên chạy Agent & Cổng duyệt HITL'),
     ).toBeTruthy();
-    expect(screen.getByText(/501 not_implemented/)).toBeTruthy();
-    expect(screen.getByText(/capability_unavailable/)).toBeTruthy();
-    // The dead lanes and the promises they carried are gone.
-    expect(screen.queryByText('Recent traces')).toBeNull();
-    expect(screen.queryByText('Cost')).toBeNull();
-    expect(
-      screen.queryByText(/high-risk runs pause for HITL/i),
-    ).toBeNull();
-    // No runs/traces request is issued at all: no run can exist.
+    expect(screen.getByText('Chạy Agent')).toBeTruthy();
     const calls = vi
       .mocked(api.get)
       .mock.calls.map(([path]) => String(path));
-    expect(calls).toEqual(['/v1/capabilities/agents']);
+    expect(calls).toContain('/v1/capabilities/agents');
+    expect(calls).toContain('/v1/capabilities/agent-runs');
   });
 });

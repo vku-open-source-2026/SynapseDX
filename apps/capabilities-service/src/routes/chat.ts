@@ -34,12 +34,14 @@ import { loadDataset } from '../publication';
 import { authenticatedReadContext, canReadRecords, writeContext } from './shared';
 import { newId, nowIso, optionalString, requiredString, stringArray } from './module-helpers';
 
-export type ChatRoomKind = 'dm' | 'group' | 'sos_campaign';
+export type ChatRoomKind = 'dm' | 'group' | 'topic' | 'campaign' | 'sos_campaign';
 export type SharedResourceKind =
   | 'file'
   | 'link'
   | 'synapse_link'
   | 'table'
+  | 'resource_table'
+  | 'task_table'
   | 'sos_resources'
   | 'sos_tasks'
   | 'dataset_table';
@@ -794,8 +796,8 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
       await ensureChatCollectionsExist(client);
       const body = (req.body || {}) as Record<string, unknown>;
       const kind = (String(body.kind || 'group') as ChatRoomKind);
-      if (!['dm', 'group'].includes(kind)) {
-        throw apiError(400, 'invalid_request', 'kind must be dm or group');
+      if (!['dm', 'group', 'topic', 'campaign'].includes(kind)) {
+        throw apiError(400, 'invalid_request', 'kind must be dm, group, topic, or campaign');
       }
       const orgKey = orgKeyOf(principal);
       const selfSub = String(principal.userId || principal.subject);
@@ -870,7 +872,7 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
         id: newId(),
         orgKey,
         tenant: orgKey,
-        kind: 'group',
+        kind,
         name,
         ...(description ? { description } : {}),
         createdBy: selfSub,
@@ -1021,6 +1023,62 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
       });
 
       res.status(201).json({ room, introMessage: introMsg, created: true });
+    }),
+  );
+
+  app.post(
+    '/v1/capabilities/chat/rooms/from-campaign',
+    handler(async (req, res) => {
+      const { caller, principal, client } = await writeContext(req, config);
+      await ensureChatCollectionsExist(client);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const campaignId = requiredString(body.campaignId ?? body.entityId, 'campaignId', 1, 160);
+      const title = requiredString(body.title ?? body.name, 'title', 1, 140);
+      const description = optionalString(body.description, 'description', 500);
+      const orgKey = orgKeyOf(principal);
+      const selfSub = String(principal.userId || principal.subject);
+      const existing = await queryDocuments<ChatRoomRecord>(client, COLLECTIONS.chatRooms, {
+        where: { orgKey, emergencyEventId: campaignId },
+        limit: 1,
+      });
+      if (existing.items[0]) {
+        return res.json({ room: existing.items[0].data, created: false });
+      }
+      const directory = await resolveOrgDirectory(config, client, principal, caller.credential);
+      const extraSubs = stringArray(body.memberSubjects, 'memberSubjects', 100);
+      const memberSubjects = [...new Set([selfSub, ...extraSubs, ...directory.slice(0, 30).map((m) => m.subject)])];
+      const memberProfiles: Record<string, ChatMemberInfo> = {};
+      for (const s of memberSubjects) {
+        memberProfiles[s] = directory.find((m) => m.subject === s) || { subject: s, displayName: s };
+      }
+      const now = nowIso();
+      const sharedResources: ChatSharedResource[] = Array.isArray(body.sharedResources)
+        ? body.sharedResources.slice(0, 10).map((item) => sanitizeAttachment(item)).filter((item): item is ChatSharedResource => Boolean(item)).map((item) => ({ ...item, pinnedBy: selfSub, pinnedAt: now }))
+        : [];
+      const room: ChatRoomRecord = {
+        id: newId(),
+        orgKey,
+        tenant: orgKey,
+        kind: 'campaign',
+        name: title,
+        ...(description ? { description } : {}),
+        createdBy: selfSub,
+        createdAt: now,
+        updatedAt: now,
+        memberSubjects,
+        memberProfiles,
+        emergencyEventId: campaignId,
+        sharedResources,
+        lastMessageAt: now,
+        lastMessagePreview: `Khởi tạo phòng điều phối ${title}`,
+        lastReadAtByUser: { [selfSub]: now },
+      };
+      await client.base.createDocument(COLLECTIONS.chatRooms, {
+        id: room.id,
+        data: room as unknown as Record<string, unknown>,
+      });
+      await publishChatStreamEvent(client, orgKey, room.id, 'chat.room_created', { room });
+      res.status(201).json({ room, created: true });
     }),
   );
 

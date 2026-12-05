@@ -1,10 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
 import { ChartWidget } from "./ChartWidget";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { fieldInput } from "../../lib/studioActionRuntime";
 import { BoundField } from "./BoundField";
 import { KanbanView, TimelineView, MarkdownView } from "./CollectionViews";
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 VKU.VIC
 /**
  * The only renderer for declarative workspace widgets. Text is always a React
  * text node (never HTML), tables only read declared columns and forms submit

@@ -14,6 +14,7 @@ import {
   Workflow,
   CheckCircle2,
 } from "lucide-react";
+import { useAdminT } from "../../lib/i18n-context";
 import { cn } from "../../lib/utils";
 import { StructuredValue, SemanticBadge } from "../workspaces/StructuredFieldView";
 
@@ -42,47 +43,47 @@ type NodeTheme = {
   edgeColor: string;
 };
 
-function classifyNodeTheme(node: VisualWorkflowNode): NodeTheme {
-  const t = String(node.type || "").toLowerCase();
+function classifyNodeTheme(node: VisualWorkflowNode, t: (vi: string, en: string) => string): NodeTheme {
+  const typeLower = String(node.type || "").toLowerCase();
   const n = String(node.name || "").toLowerCase();
 
-  if (t.includes("cron") || t.includes("webhook") || t.includes("trigger")) {
+  if (typeLower.includes("cron") || typeLower.includes("webhook") || typeLower.includes("trigger")) {
     return {
       key: "trigger",
-      categoryLabel: t.includes("cron") ? "Lịch Cron" : "Trigger",
-      icon: t.includes("cron") ? Clock : Play,
+      categoryLabel: typeLower.includes("cron") ? t("Lịch Cron", "Cron Schedule") : t("Kích hoạt", "Trigger"),
+      icon: typeLower.includes("cron") ? Clock : Play,
       headerGrad: "from-amber-500 to-orange-500",
       border: "border-amber-300 dark:border-amber-700/80",
       bg: "bg-amber-50/70 dark:bg-amber-950/30",
       badge: "bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200",
-      edgeColor: "#f59e0b",
+      edgeColor: "#b45309",
     };
   }
-  if (t.includes("decision") || n.includes("decision engine") || n.includes("ai")) {
+  if (typeLower.includes("decision") || n.includes("decision engine") || n.includes("ai")) {
     return {
       key: "decision",
-      categoryLabel: "Synapse Decision Engine",
+      categoryLabel: "Decision Engine",
       icon: Sparkles,
       headerGrad: "from-violet-600 via-fuchsia-500 to-pink-500",
       border: "border-violet-300 dark:border-violet-700/80",
       bg: "bg-violet-50/70 dark:bg-violet-950/35",
       badge: "bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-200",
-      edgeColor: "#8b5cf6",
+      edgeColor: "#6d28d9",
     };
   }
-  if (t === "if" || t.endsWith(".if") || t.includes("switch")) {
+  if (typeLower === "if" || typeLower.endsWith(".if") || typeLower.includes("switch")) {
     return {
       key: "condition",
-      categoryLabel: "Rẽ nhánh điều kiện",
+      categoryLabel: t("Rẽ nhánh điều kiện", "Condition"),
       icon: GitBranch,
       headerGrad: "from-teal-500 to-cyan-500",
       border: "border-teal-300 dark:border-teal-700/80",
       bg: "bg-teal-50/70 dark:bg-teal-950/30",
       badge: "bg-teal-100 text-teal-800 dark:bg-teal-900/70 dark:text-teal-200",
-      edgeColor: "#14b8a6",
+      edgeColor: "#0f766e",
     };
   }
-  if (t.includes("httprequest") || t.includes("http")) {
+  if (typeLower.includes("httprequest") || typeLower.includes("http")) {
     return {
       key: "http",
       categoryLabel: "HTTP API",
@@ -91,43 +92,43 @@ function classifyNodeTheme(node: VisualWorkflowNode): NodeTheme {
       border: "border-sky-300 dark:border-sky-700/80",
       bg: "bg-sky-50/70 dark:bg-sky-950/30",
       badge: "bg-sky-100 text-sky-800 dark:bg-sky-900/70 dark:text-sky-200",
-      edgeColor: "#0ea5e9",
+      edgeColor: "#0369a1",
     };
   }
-  if (t.includes("human") || t.includes("wait") || t.includes("approval") || n.includes("hitl")) {
+  if (typeLower.includes("human") || typeLower.includes("wait") || typeLower.includes("approval") || n.includes("hitl")) {
     return {
       key: "hitl",
-      categoryLabel: "Duyệt HITL",
+      categoryLabel: t("Duyệt con người", "Human Approval"),
       icon: UserCheck,
       headerGrad: "from-rose-500 to-pink-500",
       border: "border-rose-300 dark:border-rose-700/80",
       bg: "bg-rose-50/70 dark:bg-rose-950/30",
       badge: "bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200",
-      edgeColor: "#f43f5e",
+      edgeColor: "#be123c",
     };
   }
-  if (t === "code" || t.endsWith(".code")) {
+  if (typeLower === "code" || typeLower.endsWith(".code")) {
     if (n.includes("summarize") || n.includes("no pending") || n.includes("output") || n.includes("done")) {
       return {
         key: "output",
-        categoryLabel: "Kết quả / Tóm tắt",
+        categoryLabel: t("Kết quả / Tóm tắt", "Result / Summary"),
         icon: CheckCircle2,
         headerGrad: "from-emerald-500 to-teal-500",
         border: "border-emerald-300 dark:border-emerald-700/80",
         bg: "bg-emerald-50/70 dark:bg-emerald-950/30",
         badge: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/70 dark:text-emerald-200",
-        edgeColor: "#10b981",
+        edgeColor: "#047857",
       };
     }
     return {
       key: "code",
-      categoryLabel: "Xử lý Logic (JS)",
+      categoryLabel: t("Xử lý Logic (JS)", "Script (JS)"),
       icon: Code2,
-      headerGrad: "from-indigo-500 to-blue-500",
-      border: "border-indigo-300 dark:border-indigo-700/80",
-      bg: "bg-indigo-50/70 dark:bg-indigo-950/30",
-      badge: "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/70 dark:text-indigo-200",
-      edgeColor: "#6366f1",
+      headerGrad: "from-blue-500 to-cyan-500",
+      border: "border-blue-300 dark:border-blue-700/80",
+      bg: "bg-blue-50/70 dark:bg-blue-950/30",
+      badge: "bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200",
+      edgeColor: "#1d4ed8",
     };
   }
 
@@ -136,14 +137,14 @@ function classifyNodeTheme(node: VisualWorkflowNode): NodeTheme {
     categoryLabel: node.type || "Node",
     icon: Workflow,
     headerGrad: "from-slate-500 to-slate-600",
-    border: "border-slate-300 dark:border-slate-700",
-    bg: "bg-slate-50/70 dark:bg-slate-900/40",
-    badge: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200",
-    edgeColor: "#64748b",
+    border: "border-dx-line",
+    bg: "bg-dx-subtle/70",
+    badge: "bg-dx-subtle text-dx-fg",
+    edgeColor: "#475569",
   };
 }
 
-function summarizeNodeParams(node: VisualWorkflowNode): string[] {
+function summarizeNodeParams(node: VisualWorkflowNode, t: (vi: string, en: string) => string): string[] {
   const params = node.parameters || {};
   const lines: string[] = [];
 
@@ -162,15 +163,15 @@ function summarizeNodeParams(node: VisualWorkflowNode): string[] {
   }
   if (params.options && typeof params.options === "object") {
     const keys = Object.keys(params.options as Record<string, unknown>);
-    if (keys.length) lines.push(`Nhánh: ${keys.join(" / ")}`);
+    if (keys.length) lines.push(`${t("Nhánh", "Branches")}: ${keys.join(" / ")}`);
   }
   if (params.conditions && typeof params.conditions === "object") {
-    lines.push("Kiểm tra điều kiện rẽ nhánh");
+    lines.push(t("Kiểm tra điều kiện rẽ nhánh", "Evaluates branch conditions"));
   }
   const code = params.code ?? params.jsCode;
   if (typeof code === "string" && code.trim()) {
     const lineCount = code.split("\n").length;
-    lines.push(`${lineCount} dòng JavaScript`);
+    lines.push(`${lineCount} ${t("dòng JavaScript", "JavaScript lines")}`);
   }
   return lines;
 }
@@ -178,6 +179,7 @@ function summarizeNodeParams(node: VisualWorkflowNode): string[] {
 function parseGraphEdges(
   nodes: VisualWorkflowNode[],
   connections: Record<string, unknown> | undefined,
+  t: (vi: string, en: string) => string,
 ): GraphEdge[] {
   const edges: GraphEdge[] = [];
   if (!connections || typeof connections !== "object") return edges;
@@ -202,14 +204,14 @@ function parseGraphEdges(
         let label: string | undefined;
         if (main.length > 1) {
           if (sourceType.includes("if")) {
-            label = portIndex === 0 ? "Đúng" : "Sai";
+            label = portIndex === 0 ? t("Đúng", "True") : t("Sai", "False");
           } else if (sourceType.includes("decision")) {
             const opts = Object.keys(
               (sourceNode?.parameters?.options as Record<string, unknown>) || {},
             );
-            label = opts[portIndex] || `Nhánh ${portIndex + 1}`;
+            label = opts[portIndex] || `${t("Nhánh", "Branch")} ${portIndex + 1}`;
           } else {
-            label = `Out ${portIndex + 1}`;
+            label = `${t("Đầu ra", "Out")} ${portIndex + 1}`;
           }
         }
         edges.push({ from: sourceName, to: targetName, portIndex, label });
@@ -259,7 +261,6 @@ function buildStageLayers(
     }
   }
 
-  // Fallback for disconnected nodes or cycles
   let maxLayer = 0;
   for (const val of layer.values()) maxLayer = Math.max(maxLayer, val);
   for (const node of nodes) {
@@ -287,20 +288,22 @@ export function WorkflowGraphVisualizer({
   nodes: VisualWorkflowNode[];
   connections?: Record<string, unknown>;
 }) {
+  const t = useAdminT();
   const [selectedName, setSelectedName] = useState<string | null>(
     nodes[0]?.name ?? null,
   );
   const [compactZoom, setCompactZoom] = useState(false);
 
   const edges = useMemo(
-    () => parseGraphEdges(nodes, connections),
+    () => parseGraphEdges(nodes, connections, t),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [nodes, connections],
   );
   const layers = useMemo(() => buildStageLayers(nodes, edges), [nodes, edges]);
 
   const layout = useMemo(() => {
-    const NODE_W = 224;
-    const NODE_H = 112;
+    const NODE_W = 228;
+    const NODE_H = 118;
     const COL_GAP = 64;
     const ROW_GAP = 24;
     const PAD_X = 24;
@@ -325,7 +328,7 @@ export function WorkflowGraphVisualizer({
 
   const selectedNode =
     nodes.find((n) => n.name === selectedName) ?? nodes[0] ?? null;
-  const selectedTheme = selectedNode ? classifyNodeTheme(selectedNode) : null;
+  const selectedTheme = selectedNode ? classifyNodeTheme(selectedNode, t) : null;
   const incomingEdges = selectedNode
     ? edges.filter((e) => e.to === selectedNode.name)
     : [];
@@ -336,7 +339,7 @@ export function WorkflowGraphVisualizer({
   if (!nodes.length) {
     return (
       <div className="rounded-2xl border border-dashed border-dx-line p-6 text-center text-sm text-dx-muted">
-        Workflow chưa có node nào.
+        {t("Workflow chưa có node nào.", "No nodes in this workflow yet.")}
       </div>
     );
   }
@@ -345,22 +348,23 @@ export function WorkflowGraphVisualizer({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dx-line bg-gradient-to-r from-amber-50/70 via-sky-50/60 to-emerald-50/70 px-3.5 py-2.5 dark:from-amber-950/25 dark:via-sky-950/25 dark:to-emerald-950/25">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-dx-fg">
-          <Workflow size={15} className="text-teal-600" />
-          <span>Sơ đồ luồng thực thi</span>
-          <span className="rounded-full bg-white/90 px-2 py-0.5 font-mono text-[11px] text-dx-muted dark:bg-slate-900">
-            {nodes.length} nodes · {edges.length} kết nối · {layers.length} bước
+          <Workflow size={15} className="text-teal-600" aria-hidden="true" />
+          <span>{t("Sơ đồ luồng thực thi", "Execution flow graph")}</span>
+          <span className="rounded-full bg-dx-surface/90 px-2 py-0.5 font-mono text-[11px] text-dx-muted">
+            {nodes.length} nodes · {edges.length} {t("kết nối", "edges")} · {layers.length} {t("bước", "stages")}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
           <button
             type="button"
+            aria-pressed={compactZoom}
             onClick={() => setCompactZoom((z) => !z)}
-            className="rounded-full border border-dx-line bg-white/90 px-2.5 py-0.5 text-dx-fg hover:bg-white dark:bg-slate-900"
+            className="min-h-6 rounded-full border border-dx-line bg-dx-surface px-2.5 py-1 text-dx-fg hover:bg-dx-subtle"
           >
-            {compactZoom ? "Thu phóng: 80%" : "Thu phóng: 100%"}
+            {compactZoom ? t("Thu phóng: 80%", "Zoom: 80%") : t("Thu phóng: 100%", "Zoom: 100%")}
           </button>
           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-            Trigger
+            {t("Kích hoạt", "Trigger")}
           </span>
           <span className="rounded-full bg-sky-100 px-2 py-0.5 text-sky-800 dark:bg-sky-900/60 dark:text-sky-200">
             HTTP API
@@ -369,18 +373,17 @@ export function WorkflowGraphVisualizer({
             Decision AI
           </span>
           <span className="rounded-full bg-teal-100 px-2 py-0.5 text-teal-800 dark:bg-teal-900/60 dark:text-teal-200">
-            Điều kiện
+            {t("Điều kiện", "Condition")}
           </span>
-          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200">
+          <span className="rounded-full bg-blue-100 px-2 py-0.5 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200">
             Script
           </span>
           <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
-            Kết quả
+            {t("Kết quả", "Result")}
           </span>
         </div>
       </div>
 
-      {/* Interactive 2D DAG Canvas with SVG Bezier edges & arrowheads */}
       <div className="overflow-auto rounded-2xl border border-dx-line bg-dx-subtle/40 p-4">
         <div
           className="relative origin-top-left transition-transform"
@@ -398,11 +401,11 @@ export function WorkflowGraphVisualizer({
           >
             <defs>
               {[
-                { id: "wf-main", color: "#14b8a6" },
-                { id: "wf-true", color: "#10b981" },
-                { id: "wf-false", color: "#f43f5e" },
-                { id: "wf-ai", color: "#8b5cf6" },
-                { id: "wf-loop", color: "#f59e0b" },
+                { id: "wf-main", color: "#0f766e" },
+                { id: "wf-true", color: "#047857" },
+                { id: "wf-false", color: "#be123c" },
+                { id: "wf-ai", color: "#6d28d9" },
+                { id: "wf-loop", color: "#b45309" },
               ].map((m) => (
                 <marker
                   key={m.id}
@@ -423,9 +426,9 @@ export function WorkflowGraphVisualizer({
               const toPos = layout.positions.get(edge.to);
               if (!fromPos || !toPos) return null;
               const isBack = fromPos.col >= toPos.col;
-              const isFalse = edge.label === "Sai" || /reject|error|fail/i.test(edge.label || "");
-              const isTrue = edge.label === "Đúng" || /approve/i.test(edge.label || "");
-              const sourceTheme = classifyNodeTheme(nodes.find((n) => n.name === edge.from) || { name: "", type: "" });
+              const isFalse = edge.label === "Sai" || edge.label === "False" || /reject|error|fail/i.test(edge.label || "");
+              const isTrue = edge.label === "Đúng" || edge.label === "True" || /approve/i.test(edge.label || "");
+              const sourceTheme = classifyNodeTheme(nodes.find((n) => n.name === edge.from) || { name: "", type: "" }, t);
               const markerId = isBack
                 ? "wf-loop"
                 : isFalse
@@ -436,14 +439,14 @@ export function WorkflowGraphVisualizer({
                       ? "wf-ai"
                       : "wf-main";
               const stroke = isBack
-                ? "#f59e0b"
+                ? "#b45309"
                 : isFalse
-                  ? "#f43f5e"
+                  ? "#be123c"
                   : isTrue
-                    ? "#10b981"
+                    ? "#047857"
                     : sourceTheme.key === "decision"
-                      ? "#8b5cf6"
-                      : "#14b8a6";
+                      ? "#6d28d9"
+                      : "#0f766e";
 
               let d: string;
               let labelX: number;
@@ -467,7 +470,7 @@ export function WorkflowGraphVisualizer({
                 labelX = (startX + endX) / 2;
                 labelY = (startY + endY) / 2 - 6;
               }
-              const tag = isBack ? (edge.label ? `↺ ${edge.label}` : "↺ Lặp lại") : edge.label;
+              const tag = isBack ? (edge.label ? `↺ ${edge.label}` : t("↺ Lặp lại", "↺ Loop")) : edge.label;
               return (
                 <g key={`${edge.from}-${edge.to}-${idx}`}>
                   <path
@@ -477,25 +480,25 @@ export function WorkflowGraphVisualizer({
                     strokeWidth={2}
                     strokeDasharray={isBack || isFalse ? "5 3" : undefined}
                     markerEnd={`url(#${markerId})`}
-                    opacity={selectedName === edge.from || selectedName === edge.to ? 1 : 0.72}
+                    opacity={selectedName === edge.from || selectedName === edge.to ? 1 : 0.78}
                   />
                   {tag ? (
                     <g>
                       <rect
-                        x={labelX - tag.length * 3.2 - 6}
-                        y={labelY - 8}
-                        width={tag.length * 6.4 + 12}
-                        height={16}
-                        rx={8}
+                        x={labelX - tag.length * 3.6 - 8}
+                        y={labelY - 9}
+                        width={tag.length * 7.2 + 16}
+                        height={18}
+                        rx={9}
                         fill="var(--color-dx-surface, #ffffff)"
                         stroke={stroke}
-                        strokeWidth={0.9}
+                        strokeWidth={1}
                       />
                       <text
                         x={labelX}
-                        y={labelY + 3}
+                        y={labelY + 3.5}
                         textAnchor="middle"
-                        fontSize={9}
+                        fontSize={11}
                         fontWeight={700}
                         fill={stroke}
                       >
@@ -512,16 +515,17 @@ export function WorkflowGraphVisualizer({
             stageNodes.map((node) => {
               const pos = layout.positions.get(node.name);
               if (!pos) return null;
-              const theme = classifyNodeTheme(node);
+              const theme = classifyNodeTheme(node, t);
               const Icon = theme.icon;
               const active = selectedNode?.name === node.name;
-              const summary = summarizeNodeParams(node);
+              const summary = summarizeNodeParams(node, t);
               const outEdges = edges.filter((e) => e.from === node.name);
 
               return (
                 <button
                   key={node.name}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setSelectedName(node.name)}
                   style={{
                     position: "absolute",
@@ -534,51 +538,51 @@ export function WorkflowGraphVisualizer({
                     "group flex flex-col overflow-hidden rounded-xl border text-left transition-all",
                     theme.border,
                     theme.bg,
-                    active ? "ring-2 ring-teal-500 shadow-md z-10" : "hover:shadow-sm",
+                    active ? "z-10 shadow-md ring-2 ring-teal-500" : "hover:shadow-sm",
                   )}
                 >
-                  <div className={cn("h-1.5 w-full shrink-0 bg-gradient-to-r", theme.headerGrad)} />
-                  <div className="flex flex-1 flex-col justify-between p-2.5">
-                    <div className="flex items-start gap-2">
+                  <span className={cn("block h-1.5 w-full shrink-0 bg-gradient-to-r", theme.headerGrad)} />
+                  <span className="flex flex-1 flex-col justify-between p-2.5">
+                    <span className="flex items-start gap-2">
                       <span
                         className={cn(
                           "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-xs",
                           theme.headerGrad,
                         )}
                       >
-                        <Icon size={13} />
+                        <Icon size={13} aria-hidden="true" />
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-1">
                           <span
                             className={cn(
-                              "inline-block truncate rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider",
+                              "inline-block truncate rounded px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider",
                               theme.badge,
                             )}
                           >
                             {theme.categoryLabel}
                           </span>
-                          <span className="shrink-0 font-mono text-[9px] text-dx-muted">
+                          <span className="shrink-0 font-mono text-[11px] text-dx-muted">
                             #{stageIdx + 1}
                           </span>
-                        </div>
-                        <h4 className="mt-1 truncate text-xs font-bold text-dx-fg">
+                        </span>
+                        <span className="mt-1 block truncate text-xs font-bold text-dx-fg">
                           {node.name}
-                        </h4>
-                      </div>
-                    </div>
+                        </span>
+                      </span>
+                    </span>
 
                     {summary.length > 0 ? (
-                      <p className="truncate font-mono text-[10px] text-dx-muted" title={summary[0]}>
+                      <span className="block truncate font-mono text-[11px] text-dx-muted" title={summary[0]}>
                         {summary[0]}
-                      </p>
+                      </span>
                     ) : outEdges.length > 0 ? (
-                      <p className="flex items-center gap-1 truncate text-[9px] text-dx-muted">
-                        <ArrowRight size={9} />
+                      <span className="flex items-center gap-1 truncate text-[11px] text-dx-muted">
+                        <ArrowRight size={10} aria-hidden="true" />
                         {outEdges.map((e) => e.to).join(", ")}
-                      </p>
+                      </span>
                     ) : null}
-                  </div>
+                  </span>
                 </button>
               );
             }),
@@ -586,7 +590,6 @@ export function WorkflowGraphVisualizer({
         </div>
       </div>
 
-      {/* Selected node details panel */}
       {selectedNode && selectedTheme ? (
         <div
           className={cn(
@@ -603,16 +606,16 @@ export function WorkflowGraphVisualizer({
                   selectedTheme.headerGrad,
                 )}
               >
-                <selectedTheme.icon size={16} />
+                <selectedTheme.icon size={16} aria-hidden="true" />
               </span>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-bold text-dx-fg">
+                  <h3 className="text-sm font-bold text-dx-fg">
                     {selectedNode.name}
-                  </h4>
+                  </h3>
                   <span
                     className={cn(
-                      "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
+                      "rounded-full px-2 py-0.5 text-[11px] font-bold uppercase",
                       selectedTheme.badge,
                     )}
                   >
@@ -620,7 +623,7 @@ export function WorkflowGraphVisualizer({
                   </span>
                 </div>
                 <p className="font-mono text-[11px] text-dx-muted">
-                  type: {selectedNode.type}
+                  {t("Loại", "Type")}: {selectedNode.type}
                 </p>
               </div>
             </div>
@@ -628,12 +631,12 @@ export function WorkflowGraphVisualizer({
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
               {incomingEdges.length > 0 ? (
                 <span className="rounded-lg border border-dx-line bg-dx-surface px-2 py-1 text-dx-muted">
-                  Nhận từ: <strong className="text-dx-fg">{incomingEdges.map((e) => e.from).join(", ")}</strong>
+                  {t("Nhận từ:", "From:")} <strong className="text-dx-fg">{incomingEdges.map((e) => e.from).join(", ")}</strong>
                 </span>
               ) : null}
               {outgoingEdges.length > 0 ? (
                 <span className="rounded-lg border border-dx-line bg-dx-surface px-2 py-1 text-dx-muted">
-                  Đi tới:{" "}
+                  {t("Đi tới:", "To:")}{" "}
                   <strong className="text-dx-fg">
                     {outgoingEdges
                       .map((e) => (e.label ? `[${e.label}] ${e.to}` : e.to))
@@ -654,8 +657,8 @@ export function WorkflowGraphVisualizer({
                 ) {
                   return (
                     <div key={pKey} className="sm:col-span-2">
-                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-                        Logic JavaScript ({pKey})
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
+                        JavaScript ({pKey})
                       </p>
                       <pre className="max-h-48 overflow-auto rounded-xl border border-dx-line bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
                         {pVal}
@@ -671,7 +674,7 @@ export function WorkflowGraphVisualizer({
                       typeof pVal === "object" && pVal !== null ? "sm:col-span-2" : "",
                     )}
                   >
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
                       {pKey}
                     </p>
                     <div className="mt-1">
@@ -683,7 +686,7 @@ export function WorkflowGraphVisualizer({
             </div>
           ) : (
             <p className="mt-3 text-xs italic text-dx-muted">
-              Node này không có tham số cấu hình thêm.
+              {t("Node này không có tham số cấu hình thêm.", "This node has no additional parameters.")}
             </p>
           )}
         </div>
@@ -699,10 +702,11 @@ export interface ProcessStepNode {
 }
 
 export function ProcessFlowVisualizer({ nodes }: { nodes: ProcessStepNode[] }) {
+  const t = useAdminT();
   if (!nodes.length) {
     return (
       <p className="rounded-xl border border-dashed border-dx-line p-4 text-center text-sm text-dx-muted">
-        Quy trình chưa có bước nào.
+        {t("Quy trình chưa có bước nào.", "No steps in this process yet.")}
       </p>
     );
   }
@@ -733,7 +737,7 @@ export function ProcessFlowVisualizer({ nodes }: { nodes: ProcessStepNode[] }) {
                 : {
                     border: "border-sky-300 dark:border-sky-700",
                     bg: "bg-sky-50/70 dark:bg-sky-950/30",
-                    bar: "from-sky-500 to-indigo-500",
+                    bar: "from-sky-500 to-blue-500",
                     Icon: Workflow,
                   };
             const configObj =
@@ -761,11 +765,11 @@ export function ProcessFlowVisualizer({ nodes }: { nodes: ProcessStepNode[] }) {
                           palette.bar,
                         )}
                       >
-                        <palette.Icon size={13} />
+                        <palette.Icon size={13} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
-                        <p className="font-mono text-[10px] font-bold uppercase text-dx-muted">
-                          Bước {index + 1}
+                        <p className="font-mono text-[11px] font-bold uppercase text-dx-muted">
+                          {t("Bước", "Step")} {index + 1}
                         </p>
                         <p className="truncate text-xs font-bold text-dx-fg">
                           {node.id}
@@ -792,7 +796,7 @@ export function ProcessFlowVisualizer({ nodes }: { nodes: ProcessStepNode[] }) {
                   </div>
                 </div>
                 {index < nodes.length - 1 ? (
-                  <ArrowRight size={16} className="shrink-0 text-teal-500" />
+                  <ArrowRight size={16} className="shrink-0 text-teal-500" aria-hidden="true" />
                 ) : null}
               </div>
             );

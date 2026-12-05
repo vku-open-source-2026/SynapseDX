@@ -2416,7 +2416,7 @@ describe("workspace plugin routes", () => {
     assert.equal(members.body.error.code, "admin_required");
   });
 
-  test("agent-lane forms report capability_unavailable instead of a submit promise (#79)", async () => {
+  test("agent-lane forms execute bounded runs and enforce HITL when riskTier != low (#79)", async () => {
     // Test-only: forward the common capability calls to this harness.
     harness.config.publicUrl = harness.base;
     const widgets = materializeActions<WorkspaceWidget>([
@@ -2511,18 +2511,16 @@ describe("workspace plugin routes", () => {
       (resource: any) => resource.key === "commonAgents",
     );
     assert.deepEqual(agentsResource.actions, ["create", "execute"]);
-    assert.deepEqual(agentsResource.unavailableActions, ["execute"]);
+    assert.equal(agentsResource.unavailableActions, undefined);
     const runsResource = city.resources.find(
       (resource: any) => resource.key === "commonAgentRuns",
     );
-    assert.deepEqual(runsResource.unavailableActions, ["execute"]);
+    assert.equal(runsResource.unavailableActions, undefined);
     const tasksResource = city.resources.find(
       (resource: any) => resource.key === "commonTasks",
     );
     assert.equal(tasksResource.unavailableActions, undefined);
 
-    // The honest preview: run/resume forms are read-only with the capability
-    // gap named; the registry form and ordinary common writes stay submittable.
     const visible = await admin(
       "GET",
       "/v1/capabilities/workspaces/installed",
@@ -2533,12 +2531,12 @@ describe("workspace plugin routes", () => {
     const byId = new Map<string, any>(
       visible.body.items[0].widgets.map((widget: any) => [widget.id, widget]),
     );
-    assert.equal(byId.get("agent-run").canSubmit, false);
-    assert.equal(byId.get("agent-run").canSubmitReason, "capability_unavailable");
-    assert.equal(byId.get("agent-resume").canSubmit, false);
+    assert.equal(byId.get("agent-run").canSubmit, true);
+    assert.equal(byId.get("agent-run").canSubmitReason, "capability_ready");
+    assert.equal(byId.get("agent-resume").canSubmit, true);
     assert.equal(
       byId.get("agent-resume").canSubmitReason,
-      "capability_unavailable",
+      "capability_ready",
     );
     assert.equal(byId.get("agent-register").canSubmit, true);
     assert.equal(
@@ -2548,9 +2546,6 @@ describe("workspace plugin routes", () => {
     assert.equal(byId.get("task").canSubmit, true);
     assert.equal(byId.get("task").canSubmitReason, "capability_ready");
 
-    // The actual run attempt is refused with the capability gap, never a
-    // synthetic success or cost. The agent is registered through the same
-    // app context the form uses (the common lane is app-scoped).
     const agent = await api(harness, "/v1/capabilities/agents", {
       method: "POST",
       token: "member-token",
@@ -2575,11 +2570,11 @@ describe("workspace plugin routes", () => {
       },
       "member-token",
     );
-    assert.equal(executed.status, 501, JSON.stringify(executed.body));
-    assert.equal(executed.body.error.code, "not_implemented");
+    assert.equal(executed.status, 200, JSON.stringify(executed.body));
+    assert.equal(executed.body.result.run.status, "completed");
     assert.equal(
       harness.fake.collections.get(COLLECTIONS.agentRuns)?.size || 0,
-      0,
+      1,
     );
   });
 

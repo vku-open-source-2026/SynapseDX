@@ -20,10 +20,73 @@ import {
 import {
   extractRecordGeometry, removeRecordGeo, syncRecordGeo, syncRecordsGeoBatch,
 } from '../spatial';
+import { validateFormValues } from '../form-schema';
 import {
   accessibleDataset, canReadRecordDrafts, expectedVersion, publishedRowFilter, readContext,
   requireVersionMatch, setVersionHeaders, writeContext,
 } from './shared';
+
+async function enforceDatasetContractOnWrite(
+  client: import('@synapseone/sdk').SynapseOneClient,
+  datasetId: string,
+  data: Record<string, unknown>,
+  options: { excludeRecordId?: string; existingData?: Record<string, unknown> } = {},
+): Promise<void> {
+  const contracts = await queryDocuments<any>(client, COLLECTIONS.contracts, {
+    where: { datasetId }, orderBy: { field: 'version', direction: 'desc' }, limit: 1,
+  });
+  const contract = contracts.items[0]?.data;
+  if (!contract || !contract.enforceOnWrite) return;
+
+  if (contract.schema && typeof contract.schema === 'object') {
+    const errors = validateFormValues({ type: 'object', properties: {}, ...contract.schema }, data as Record<string, any>);
+    if (errors.length) {
+      throw apiError(422, 'contract_validation_failed', errors[0], { errors, contractVersion: contract.version });
+    }
+  }
+
+  if (options.existingData && Array.isArray(contract.protectedColumns)) {
+    for (const col of contract.protectedColumns) {
+      const key = String(col);
+      if (key in options.existingData && JSON.stringify(options.existingData[key]) !== JSON.stringify(data[key])) {
+        throw apiError(403, 'protected_column_immutable', `protected column '${key}' cannot be modified once committed`, { field: key });
+      }
+    }
+  }
+
+  if (contract.primaryKey && data[contract.primaryKey] !== undefined && data[contract.primaryKey] !== null && data[contract.primaryKey] !== '') {
+    const pkVal = String(data[contract.primaryKey]);
+    const peers = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+      where: { datasetId }, limit: 1000,
+    });
+    const clash = peers.items.find((item) => item.id !== options.excludeRecordId && String(item.data.data?.[contract.primaryKey]) === pkVal);
+    if (clash) {
+      throw apiError(409, 'duplicate_primary_key', `primary key '${contract.primaryKey}' value '${pkVal}' already exists`, {
+        field: contract.primaryKey, value: pkVal,
+      });
+    }
+  }
+
+  if (Array.isArray(contract.foreignKeys)) {
+    for (const fk of contract.foreignKeys) {
+      const rawVal = data[fk.field];
+      if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+      const needle = String(rawVal);
+      const targetField = fk.targetField || 'id';
+      const targets = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+        where: { datasetId: fk.targetDatasetId }, limit: 1000,
+      });
+      const found = targets.items.some((item) =>
+        targetField === 'id' ? item.id === needle : String(item.data.data?.[targetField] ?? '') === needle,
+      );
+      if (!found) {
+        throw apiError(422, 'foreign_key_violation', `foreign key '${fk.field}' references missing ${fk.targetDatasetId}.${targetField} '${needle}'`, {
+          field: fk.field, targetDatasetId: fk.targetDatasetId, targetField, value: needle,
+        });
+      }
+    }
+  }
+}
 
 export interface RecordResponse {
   id: string;
@@ -396,6 +459,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
+    await enforceDatasetContractOnWrite(client, datasetId, data);
     const extracted = dataset.geo ? extractRecordGeometry(data, dataset.geo.field) : {};
     if (extracted.error) throw apiError(400, 'invalid_geometry', extracted.error);
     const publish = publishFlag(body);

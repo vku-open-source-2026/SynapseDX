@@ -60,6 +60,18 @@ export class ApiError extends Error {
   }
 }
 
+export function formatApiError(
+  error: unknown,
+  fallback = 'The request failed. Please try again.',
+): string {
+  const message =
+    error instanceof Error && error.message ? error.message : fallback;
+  if (error instanceof ApiError && error.requestId) {
+    return `${message} (Request ID: ${error.requestId})`;
+  }
+  return message;
+}
+
 function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   const axiosError = error as AxiosError<{
@@ -67,7 +79,7 @@ function normalizeError(error: unknown): ApiError {
   }>;
   const response = axiosError?.response;
   if (!response) {
-    return new ApiError(0, 'network_error', 'the control plane is unreachable');
+    return new ApiError(0, 'network_error', 'Cannot reach the server. Check your connection and try again.');
   }
   const envelope = response.data?.error;
   return new ApiError(

@@ -18,7 +18,9 @@ import {
 import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
 import { assertRecipientBinding, readNotificationPreference } from './notifications';
-import { canReadRecords, authenticatedReadContext, readableRecordsWhere, readContext, writeContext } from './shared';
+import { validateFormSchema } from '../form-schema';
+import { readContext, writeContext } from './shared';
+import { canReadRecords, authenticatedReadContext, readableRecordsWhere } from './shared';
 import {
   createScoped, getScoped, listScoped, newId, nowIso, objectValue, optionalString,
   requiredString, stringArray, updateScoped,
@@ -29,6 +31,10 @@ interface ContractRecord {
   datasetId: string; version: number; schema: Record<string, any>; semanticTypes: Record<string, string>;
   owner?: string; sla?: string; retentionDays?: number; license?: string;
   compatibility: 'backward' | 'forward' | 'full'; migration?: boolean;
+  primaryKey?: string;
+  foreignKeys?: Array<{ field: string; targetDatasetId: string; targetField?: string }>;
+  enforceOnWrite?: boolean;
+  protectedColumns?: string[];
 }
 interface QualityRuleRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
@@ -47,6 +53,7 @@ interface LineageRecord {
 interface ReportRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
   name: string; description?: string; kind: string; datasetId?: string;
+  indicatorRole?: 'leading' | 'lagging' | 'operational';
   query: Record<string, any>; parameters: string[];
   schedule?: {
     cron: string;
@@ -106,9 +113,38 @@ export function checkSchemaCompatibility(previous: Record<string, any> | null, n
   return { compatible: true };
 }
 
-/** Called by the dataset publish route. A failing quality run can block a
- *  publication when the tenant configured `blockPublication`; a run that
- *  reports a broken rule names it instead of blaming the data. */
+export async function recordLineageEdge(
+  client: any,
+  principal: { tenantKey: string; subject: string },
+  from: { type: string; id: string },
+  to: { type: string; id: string },
+  relation = 'derived_from',
+): Promise<void> {
+  try {
+    const existing = await queryDocuments<LineageRecord>(client, COLLECTIONS.lineage, {
+      where: { tenant: principal.tenantKey },
+      limit: 500,
+    });
+    const duplicate = existing.items.some((item) =>
+      item.data.from?.type === from.type &&
+      item.data.from?.id === from.id &&
+      item.data.to?.type === to.type &&
+      item.data.to?.id === to.id &&
+      item.data.relation === relation,
+    );
+    if (duplicate) return;
+    await createScoped(client, COLLECTIONS.lineage, principal as any, {
+      from: { type: String(from.type).slice(0, 64), id: String(from.id).slice(0, 256) },
+      to: { type: String(to.type).slice(0, 64), id: String(to.id).slice(0, 256) },
+      relation: String(relation).slice(0, 64),
+    } as any);
+  } catch {
+    /* lineage emission is best-effort and never blocks primary write */
+  }
+}
+
+/** Called by the dataset publish route. A failing or missing quality run
+ *  blocks publication when the tenant configured `blockPublication`. */
 export async function assertDatasetPublishable(client: any, dataset: { id: string; tenant?: string }): Promise<void> {
   const rules = await queryDocuments<QualityRuleRecord>(client, COLLECTIONS.qualityRules, {
     where: { datasetId: dataset.id }, limit: 1,
@@ -119,7 +155,10 @@ export async function assertDatasetPublishable(client: any, dataset: { id: strin
     where: { datasetId: dataset.id }, orderBy: { field: 'createdAt', direction: 'desc' }, limit: 1,
   });
   const latest = runs.items[0]?.data;
-  if (latest && latest.status === 'failed') {
+  if (!latest) {
+    throw apiError(409, 'quality_run_required', 'quality gate is enabled: run data quality checks before publishing');
+  }
+  if (latest.status === 'failed') {
     const ruleErrors = Array.isArray((latest as any).ruleErrors) ? (latest as any).ruleErrors : [];
     throw apiError(409, 'quality_gate_failed',
       ruleErrors.length
@@ -286,6 +325,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     if (/^(city|sos)-/.test(dataset.data.id) && !isTenantAdmin(principal) && !isMachineCredential(principal)) throw apiError(403, 'workspace_action_required', 'product data rules require organization administration');
     const schema = objectValue(b.schema, 'schema', 200_000);
     if (!Object.keys(propsOf(schema)).length) throw apiError(400, 'invalid_request', 'schema.properties is required');
+    validateFormSchema({ type: 'object', ...schema });
     const compatibility = ['backward', 'forward', 'full'].includes(String(b.compatibility)) ? String(b.compatibility) as any : 'backward';
     const previous = await queryDocuments<ContractRecord>(client, COLLECTIONS.contracts, {
       where: { datasetId: dataset.data.id }, orderBy: { field: 'version', direction: 'desc' }, limit: 1,
@@ -297,6 +337,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         compatibility, previousVersion: previousContract?.version || 0,
       });
     }
+    const primaryKey = optionalString(b.primaryKey, 'primaryKey', 80);
+    const foreignKeys = Array.isArray(b.foreignKeys)
+      ? b.foreignKeys.slice(0, 20).map((fk: any) => ({
+          field: requiredString(fk?.field, 'foreignKeys[].field', 1, 80),
+          targetDatasetId: requiredString(fk?.targetDatasetId, 'foreignKeys[].targetDatasetId', 1, 128),
+          ...(fk?.targetField ? { targetField: optionalString(fk.targetField, 'foreignKeys[].targetField', 80) } : {}),
+        }))
+      : undefined;
+    const protectedColumns = b.protectedColumns !== undefined ? stringArray(b.protectedColumns, 'protectedColumns', 50) : undefined;
     const contract = await createScoped(client, COLLECTIONS.contracts, principal, {
       datasetId: dataset.data.id, version: (previousContract?.version || 0) + 1,
       schema, semanticTypes: objectValue(b.semanticTypes, 'semanticTypes', 50_000),
@@ -304,6 +353,10 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       retentionDays: b.retentionDays === undefined ? dataset.data.retentionDays : Number(b.retentionDays),
       license: optionalString(b.license, 'license', 200) || dataset.data.license,
       compatibility, migration: b.migration === true,
+      ...(primaryKey ? { primaryKey } : {}),
+      ...(foreignKeys?.length ? { foreignKeys } : {}),
+      ...(b.enforceOnWrite === true ? { enforceOnWrite: true } : {}),
+      ...(protectedColumns?.length ? { protectedColumns } : {}),
     } as any) as unknown as ContractRecord;
     await recordAudit(client, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'data.contract.create',
@@ -457,11 +510,16 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       const dataset = await loadDataset(client, String(b.datasetId));
       if (!dataset || !canAccessDataset(dataset.data, { authenticated: true, principal }) || (!isAdmin(principal) && dataset.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) throw apiError(404, 'dataset_not_found', 'dataset not found');
     }
+    const indicatorRole = ['leading', 'lagging', 'operational'].includes(String(b.indicatorRole)) ? String(b.indicatorRole) as any : undefined;
     const report = await createScoped(client, COLLECTIONS.reports, principal, {
       name: requiredString(b.name, 'name', 1, 200), description: optionalString(b.description, 'description', 1000),
       kind, datasetId: optionalString(b.datasetId, 'datasetId', 128), query: objectValue(b.query, 'query', 100_000),
       parameters: stringArray(b.parameters, 'parameters', 30),
+      ...(indicatorRole ? { indicatorRole } : {}),
     } as any) as unknown as ReportRecord;
+    if (report.datasetId) {
+      await recordLineageEdge(client, principal, { type: 'dataset', id: report.datasetId }, { type: 'report', id: report.id }, 'powers_report');
+    }
     res.status(201).json({ report });
   }));
 
@@ -625,6 +683,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const dashboard = await createScoped(client, COLLECTIONS.dashboards, principal, {
       name: requiredString(b.name, 'name', 1, 200), widgets, filters: objectValue(b.filters, 'filters', 20_000),
     } as any) as unknown as DashboardRecord;
+    for (const widget of widgets) {
+      await recordLineageEdge(client, principal, { type: 'report', id: widget.reportId }, { type: 'dashboard', id: dashboard.id }, 'visualized_in');
+    }
     res.status(201).json({ dashboard });
   }));
 
@@ -669,5 +730,82 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       widgets.push({ ...widget, report: { id: reportDoc.data.id, name: reportDoc.data.name, kind: reportDoc.data.kind }, ...data });
     }
     res.json({ dashboard: { id: dashboard.id, name: dashboard.name, filters }, widgets });
+  }));
+
+  app.get('/v1/capabilities/dashboards/shared/:shareId', handler(async (req, res) => {
+    const shareId = String(req.params.shareId || '').trim();
+    if (!/^[a-f0-9]{16,64}$/i.test(shareId)) throw apiError(404, 'dashboard_not_found', 'shared dashboard not found');
+    const { client } = await readContext(req, config);
+    const matches = await queryDocuments<DashboardRecord>(client, COLLECTIONS.dashboards, {
+      where: { shareId }, limit: 1,
+    });
+    const dashboard = matches.items[0]?.data;
+    if (!dashboard) throw apiError(404, 'dashboard_not_found', 'shared dashboard not found');
+    const filters = dashboard.filters || {};
+    const widgets = [];
+    for (const widget of dashboard.widgets) {
+      const reportDoc = await getDocumentOrNull<ReportRecord>(client, COLLECTIONS.reports, widget.reportId);
+      if (!reportDoc || reportDoc.data.tenant !== dashboard.tenant) {
+        widgets.push({ ...widget, error: 'report_not_found' });
+        continue;
+      }
+      let rowsData: Array<Record<string, any>> = [];
+      if (reportDoc.data.datasetId) {
+        const ds = await loadDataset(client, reportDoc.data.datasetId);
+        if (ds && ds.data.public && ds.data.status === 'published') {
+          const recs = await queryDocuments<{ data: Record<string, any> }>(client, COLLECTIONS.records, {
+            where: { datasetId: ds.data.id, published: true }, limit: 5000,
+          });
+          rowsData = recs.items.map((item) => item.data?.data || {});
+        }
+      }
+      const computed = reportRows(reportDoc.data, rowsData, filters);
+      widgets.push({ ...widget, report: { id: reportDoc.data.id, name: reportDoc.data.name, kind: reportDoc.data.kind, indicatorRole: reportDoc.data.indicatorRole }, ...computed });
+    }
+    res.json({ dashboard: { id: dashboard.id, name: dashboard.name, shareId, filters }, widgets });
+  }));
+
+  // ---------------- immutable cold dataset legal snapshots ----------------
+  app.post('/v1/capabilities/datasets/:id/snapshot', handler(async (req, res) => {
+    const { principal, client } = await writeContext(req, config);
+    const dataset = await loadDataset(client, String(req.params.id));
+    if (!dataset || !canAccessDataset(dataset.data, { authenticated: true, principal }) || (!isAdmin(principal) && dataset.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) {
+      throw apiError(404, 'dataset_not_found', 'dataset not found');
+    }
+    const b = (req.body || {}) as Record<string, unknown>;
+    const reason = optionalString(b.reason, 'reason', 300) || 'Cold vault legal snapshot';
+    const recs = await queryDocuments<any>(client, COLLECTIONS.records, {
+      where: { datasetId: dataset.data.id }, orderBy: { field: 'id', direction: 'asc' }, limit: 5000,
+    });
+    const rows = recs.items.map((item) => ({ id: item.id, version: item.version, data: item.data?.data || {}, updatedAt: item.data?.updatedAt }));
+    const snapshotHash = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+    const snapshot = await createScoped(client, COLLECTIONS.datasetSnapshots, principal, {
+      datasetId: dataset.data.id,
+      datasetName: dataset.data.name,
+      reason,
+      rowCount: rows.length,
+      snapshotHash,
+      immutable: true,
+      records: rows.slice(0, 500),
+      truncated: rows.length > 500,
+    } as any);
+    await recordLineageEdge(client, principal, { type: 'dataset', id: dataset.data.id }, { type: 'snapshot', id: (snapshot as any).id }, 'frozen_as_cold_snapshot');
+    await recordAudit(client, config, {
+      actor: principal.subject, tenant: principal.tenantKey, action: 'data.dataset.snapshot',
+      datasetId: dataset.data.id, correlationId: correlationIdOf(req), details: { snapshotId: (snapshot as any).id, snapshotHash, rowCount: rows.length, reason },
+    });
+    res.status(201).json({ snapshot });
+  }));
+
+  app.get('/v1/capabilities/datasets/:id/snapshots', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const dataset = await loadDataset(client, String(req.params.id));
+    if (!dataset || !canAccessDataset(dataset.data, { authenticated: true, principal }) || (!isAdmin(principal) && dataset.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) {
+      throw apiError(404, 'dataset_not_found', 'dataset not found');
+    }
+    const result = await queryDocuments<any>(client, COLLECTIONS.datasetSnapshots, {
+      where: { datasetId: dataset.data.id }, orderBy: { field: 'createdAt', direction: 'desc' }, limit: 100,
+    });
+    res.json({ items: result.items.map((d) => d.data), total: result.items.length });
   }));
 }

@@ -6,6 +6,9 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CheckCircle2, XCircle, CheckSquare, Eye } from 'lucide-react';
 import { api } from '../../lib/api';
+import { formatApiError } from '../../lib/httpClient';
+import { useAdminT } from '../../lib/i18n-context';
+import { trackAdminEvent } from '../../lib/telemetry';
 import { can } from '../../lib/rbac';
 import { relativeTime, statusLabel, parseJsonObject } from '../../lib/format';
 import { useAuthStore } from '../../stores/authStore';
@@ -16,6 +19,8 @@ import {
   CardHeader,
   EmptyState,
   Field,
+  Skeleton,
+  SmallButton,
   TableShell,
   Thead,
   Th,
@@ -58,6 +63,7 @@ function NewApprovalModal({
   onCreated: () => void;
 }) {
   const push = useToastStore((state) => state.push);
+  const t = useAdminT();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const team = useQuery({
@@ -80,7 +86,7 @@ function NewApprovalModal({
     const module = str('module').trim();
     const action = str('action').trim();
     if (!title || !module || !action) {
-      setError('Title, module and action are required.');
+      setError(t('Tiêu đề, phân hệ và hành động là bắt buộc.', 'Title, module and action are required.'));
       return;
     }
     let payload: Record<string, unknown>;
@@ -92,14 +98,14 @@ function NewApprovalModal({
     }
     const approverRoles = str('approverRoles').split(',').map((item) => item.trim()).filter(Boolean);
     if (!approverRoles.length) {
-      setError('Select at least one approver role.');
+      setError(t('Chọn ít nhất một vai trò phê duyệt.', 'Select at least one approver role.'));
       return;
     }
     if (team.data) {
       const known = new Set((team.data.roles || []).flatMap((role) => [role.id, role.slug, role.name].filter(Boolean) as string[]));
       const unknown = approverRoles.filter((role) => !known.has(role));
       if (unknown.length) {
-        setError(`Unknown approver role(s): ${unknown.join(', ')}`);
+        setError(t(`Vai trò không tồn tại: ${unknown.join(', ')}`, `Unknown approver role(s): ${unknown.join(', ')}`));
         return;
       }
       const eligible = (team.data.members || []).filter((member) =>
@@ -112,7 +118,12 @@ function NewApprovalModal({
       ).length;
       const required = Number(str('requiredApprovals') || 1);
       if (Number.isInteger(required) && required > eligible) {
-        setError(`Only ${eligible} member(s) hold the selected approver role(s); requiredApprovals cannot exceed that.`);
+        setError(
+          t(
+            `Chỉ có ${eligible} thành viên giữ vai trò đã chọn; số lượt phê duyệt yêu cầu không thể vượt quá số đó.`,
+            `Only ${eligible} member(s) hold the selected approver role(s); required approvals cannot exceed ${eligible}.`,
+          ),
+        );
         return;
       }
     }
@@ -129,11 +140,11 @@ function NewApprovalModal({
         ...(dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}),
         payload,
       });
-      push('Approval request created.');
+      push(t('Đã tạo yêu cầu phê duyệt.', 'Approval request created.'));
       onCreated();
       onClose();
     } catch (failure) {
-      setError((failure as Error)?.message || 'The approval request could not be created.');
+      setError(formatApiError(failure, t('Không tạo được yêu cầu phê duyệt.', 'The approval request could not be created.')));
     } finally {
       setBusy(false);
     }
@@ -142,31 +153,32 @@ function NewApprovalModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
-      title="New approval request"
+      onClose={() => { if (!busy) onClose(); }}
+      dismissible={!busy}
+      title={t('Tạo yêu cầu phê duyệt', 'New approval request')}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>{t('Hủy', 'Cancel')}</Button>
           <Button variant="primary" form="approval-form" type="submit" disabled={busy}>
-            {busy ? 'Creating…' : 'Create request'}
+            {busy ? t('Đang tạo…', 'Creating…') : t('Tạo yêu cầu', 'Create request')}
           </Button>
         </>
       }
     >
       <form id="approval-form" onSubmit={onSubmit} className="grid gap-4">
-        <Field label="Title" required>
-          <input name="title" className={inputClassName} placeholder="Approve dispatch for incident 42" required autoFocus />
+        <Field label={t('Tiêu đề', 'Title')} required>
+          <input name="title" className={inputClassName} placeholder={t('Phê duyệt điều phối sự cố 42', 'Approve dispatch for incident 42')} required />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Module" required>
+          <Field label={t('Phân hệ', 'Module')} required>
             <input name="module" className={inputClassName} placeholder="sos.dispatch" required />
           </Field>
-          <Field label="Action" required>
+          <Field label={t('Hành động', 'Action')} required>
             <input name="action" className={inputClassName} placeholder="dispatch.assign" required />
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Approver roles" help="Comma-separated role slugs. At least one is required; unknown roles are rejected.">
+          <Field label={t('Vai trò phê duyệt', 'Approver roles')} help={t('Cách nhau bằng dấu phẩy. Cần ít nhất một vai trò hợp lệ.', 'Comma-separated role slugs. At least one is required.')}>
             <input name="approverRoles" className={inputClassName} defaultValue="moderator" placeholder="moderator,admin" list="approver-role-options" />
             <datalist id="approver-role-options">
               {(team.data?.roles || []).map((role) => (
@@ -174,14 +186,14 @@ function NewApprovalModal({
               ))}
             </datalist>
           </Field>
-          <Field label="Required approvals">
+          <Field label={t('Số lượt duyệt cần thiết', 'Required approvals')}>
             <input name="requiredApprovals" type="number" min={1} className={inputClassName} defaultValue={1} />
           </Field>
         </div>
-        <Field label="Due at">
+        <Field label={t('Hạn xử lý', 'Due at')}>
           <input name="dueAt" type="datetime-local" className={inputClassName} />
         </Field>
-        <Field label="Payload (JSON object)">
+        <Field label={t('Dữ liệu đính kèm (JSON)', 'Payload (JSON object)')}>
           <textarea name="payload" rows={5} className={`${inputClassName} font-mono`} defaultValue="{}" />
         </Field>
         <ModalError message={error} />
@@ -202,6 +214,7 @@ function DecisionModal({
   onDone: () => void;
 }) {
   const push = useToastStore((state) => state.push);
+  const t = useAdminT();
   const [note, setNote] = useState('');
   const [aiSuggestion, setAiSuggestion] = useState<DecisionRouteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -217,9 +230,10 @@ function DecisionModal({
   if (!approval || !decision) return null;
 
   const submit = async () => {
+    if (busy) return;
     const trimmed = note.trim();
     if (rejecting && trimmed.length < 3) {
-      setError('A reason is required.');
+      setError(t('Vui lòng nhập lý do từ chối tối thiểu 3 ký tự.', 'Enter a rejection reason of at least 3 characters.'));
       return;
     }
     setBusy(true);
@@ -229,11 +243,16 @@ function DecisionModal({
         decision,
         ...(trimmed ? { note: trimmed } : {}),
       });
-      push(rejecting ? 'Approval rejected.' : 'Approval recorded.');
+      trackAdminEvent('approval_decided', {
+        decision,
+        aiSuggested: aiSuggestion?.bestChoice,
+        aiOverridden: Boolean(aiSuggestion && aiSuggestion.bestChoice !== decision),
+      });
+      push(rejecting ? t('Đã từ chối yêu cầu.', 'Approval rejected.') : t('Đã ghi nhận phê duyệt.', 'Approval recorded.'));
       onDone();
       onClose();
     } catch (failure) {
-      setError((failure as Error)?.message || 'The decision could not be recorded.');
+      setError(formatApiError(failure, t('Không thể ghi nhận quyết định.', 'The decision could not be recorded.')));
     } finally {
       setBusy(false);
     }
@@ -242,14 +261,22 @@ function DecisionModal({
   return (
     <Modal
       open={Boolean(approval)}
-      onClose={onClose}
-      title={`${rejecting ? 'Reject' : 'Approve'} ${approval.title}`}
+      onClose={() => { if (!busy) onClose(); }}
+      dismissible={!busy}
+      title={rejecting ? t(`Từ chối ${approval.title}`, `Reject ${approval.title}`) : t(`Phê duyệt ${approval.title}`, `Approve ${approval.title}`)}
       wide
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant={rejecting ? 'danger' : 'primary'} title={rejecting ? `Reject ${approval.title}` : `Approve ${approval.title}`} onClick={() => void submit()} disabled={busy}>
-            {busy ? 'Working…' : rejecting ? 'Reject' : 'Approve'}
+          <Button variant="ghost" onClick={onClose} disabled={busy}>{t('Hủy', 'Cancel')}</Button>
+          <Button
+            variant={rejecting ? 'danger' : 'primary'}
+            title={rejecting ? `Reject ${approval.title}` : `Approve ${approval.title}`}
+            onClick={() => void submit()}
+            disabled={busy}
+          >
+            {busy
+              ? rejecting ? t('Đang từ chối…', 'Rejecting…') : t('Đang phê duyệt…', 'Approving…')
+              : rejecting ? t('Từ chối yêu cầu', 'Reject request') : t('Phê duyệt yêu cầu', 'Approve request')}
           </Button>
         </>
       }
@@ -272,26 +299,37 @@ function DecisionModal({
           }}
         />
         {aiSuggestion && aiSuggestion.bestChoice !== decision ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            Lưu ý: Decision Model đang gợi ý <strong>{aiSuggestion.bestChoice === 'reject' ? 'Từ chối' : 'Phê duyệt'}</strong> ({Math.round(aiSuggestion.confidence * 100)}%), khác với lựa chọn hiện tại của bạn. Bạn vẫn có quyền quyết định cuối cùng.
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+            {t(
+              'Lưu ý: Decision Model đang gợi ý',
+              'Note: Decision Model recommends',
+            )}{' '}
+            <strong>
+              {aiSuggestion.bestChoice === 'reject' ? t('Từ chối', 'Reject') : t('Phê duyệt', 'Approve')}
+            </strong>{' '}
+            ({Math.round(aiSuggestion.confidence * 100)}%),{' '}
+            {t(
+              'khác với lựa chọn hiện tại của bạn. Bạn vẫn có quyền quyết định cuối cùng.',
+              'which differs from your selected action. You retain final authority.',
+            )}
           </p>
         ) : null}
-        <p className="text-sm leading-6 text-slate-600">
+        <p className="text-sm leading-6 text-dx-muted">
           {rejecting
-            ? 'The requester sees this note in the audit trail.'
-            : 'Approval is recorded with your principal and timestamp.'}
+            ? t('Người yêu cầu sẽ thấy ghi chú này trong nhật ký kiểm toán.', 'The requester sees this note in the audit trail.')
+            : t('Quyết định phê duyệt được ghi nhận kèm danh tính và dấu thời gian của bạn.', 'Approval is recorded with your principal and timestamp.')}
         </p>
         <div>
-          <Field label={rejecting ? 'Reason (required)' : 'Note'}>
-            <textarea className={inputClassName} rows={4} value={note} onChange={(event) => setNote(event.target.value)} autoFocus />
+          <Field label={rejecting ? t('Lý do từ chối (tối thiểu 3 ký tự)', 'Reason (minimum 3 characters)') : t('Ghi chú', 'Note')} required={rejecting}>
+            <textarea className={inputClassName} rows={4} value={note} onChange={(event) => setNote(event.target.value)} />
           </Field>
         </div>
         {(() => {
           const payload = (approval as unknown as Record<string, unknown>).payload;
           return payload && typeof payload === 'object' ? (
             <div className="space-y-1.5">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Chi tiết yêu cầu phê duyệt
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
+                {t('Chi tiết yêu cầu phê duyệt', 'Request payload')}
               </p>
               <StructuredRecordView record={payload as Record<string, unknown>} />
             </div>
@@ -306,11 +344,10 @@ function DecisionModal({
 export function ApprovalsPage() {
   const context = useAuthStore((state) => state.context);
   const queryClient = useQueryClient();
+  const push = useToastStore((state) => state.push);
+  const t = useAdminT();
   const search = useSearch({ from: '/admin/approvals' });
   const navigate = useNavigate();
-  // Router is read once on mount (status + selected approval); afterwards
-  // status writes back with replace while selection pushes so the back
-  // button walks through previously viewed approvals.
   const initialSearchRef = useRef(search);
   const initialStatus: ApprovalStatus = isApprovalStatus(initialSearchRef.current.status)
     ? initialSearchRef.current.status
@@ -318,6 +355,9 @@ export function ApprovalsPage() {
   const [status, setStatus] = useState<ApprovalStatus>(initialStatus);
   const [formOpen, setFormOpen] = useState(false);
   const [inspectFor, setInspectFor] = useState<ApprovalDto | null>(null);
+  const [inspectNote, setInspectNote] = useState('');
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const [inspectBusy, setInspectBusy] = useState<'approve' | 'reject' | null>(null);
   const [decisionFor, setDecisionFor] = useState<ApprovalDto | null>(null);
   const [decision, setDecision] = useState<'approve' | 'reject' | null>(null);
 
@@ -335,7 +375,11 @@ export function ApprovalsPage() {
   });
   const items = list.data?.items ?? [];
 
-  // Status writes back with replace so the URL stays shareable.
+  useEffect(() => {
+    setInspectNote('');
+    setInspectError(null);
+  }, [inspectFor?.id]);
+
   useEffect(() => {
     if (search.status === status) return;
     void navigate({
@@ -346,7 +390,6 @@ export function ApprovalsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
 
-  // Selection pushes (replace: false) so back walks approvals.
   const inspectId = inspectFor?.id;
   useEffect(() => {
     if (!inspectId || search.approval === inspectId) return;
@@ -358,8 +401,6 @@ export function ApprovalsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inspectId]);
 
-  // Deep-link + back/forward: resolve ?approval= against the current lane,
-  // falling back to a single fetch when the id lives in another lane.
   useEffect(() => {
     const requested = search.approval;
     if (!requested || requested === inspectFor?.id) return;
@@ -376,7 +417,14 @@ export function ApprovalsPage() {
       .then((response) => {
         if (!cancelled && response?.approval) setInspectFor(response.approval);
       })
-      .catch(() => {});
+      .catch((failure) => {
+        if (!cancelled) {
+          push(
+            formatApiError(failure, t('Không tìm thấy yêu cầu phê duyệt được liên kết.', 'Linked approval request could not be loaded.')),
+            'warn',
+          );
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -384,6 +432,7 @@ export function ApprovalsPage() {
   }, [search.approval, items]);
 
   const closeInspect = () => {
+    if (inspectBusy) return;
     setInspectFor(null);
     if (search.approval) {
       void navigate({
@@ -398,7 +447,9 @@ export function ApprovalsPage() {
   if (!canRead) {
     return (
       <Card className="p-6">
-        <p className="text-sm font-semibold text-red-700">Your role cannot read approvals.</p>
+        <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+          {t('Vai trò hiện tại không có quyền xem phê duyệt.', 'Your role cannot read approvals.')}
+        </p>
       </Card>
     );
   }
@@ -407,27 +458,67 @@ export function ApprovalsPage() {
     void queryClient.invalidateQueries({ queryKey: ['approvals'] });
   };
 
+  const decideFromInspect = async (choice: 'approve' | 'reject') => {
+    if (!inspectFor || inspectBusy) return;
+    const trimmed = inspectNote.trim();
+    if (choice === 'reject' && trimmed.length < 3) {
+      setInspectError(t('Vui lòng nhập lý do từ chối tối thiểu 3 ký tự.', 'Enter a rejection reason of at least 3 characters.'));
+      return;
+    }
+    setInspectBusy(choice);
+    setInspectError(null);
+    try {
+      await api.post(`/v1/capabilities/approvals/${encodeURIComponent(inspectFor.id)}/decide`, {
+        decision: choice,
+        ...(trimmed ? { note: trimmed } : {}),
+      });
+      push(choice === 'reject' ? t('Đã từ chối yêu cầu.', 'Approval rejected.') : t('Đã ghi nhận phê duyệt.', 'Approval recorded.'));
+      setInspectBusy(null);
+      setInspectFor(null);
+      if (search.approval) {
+        void navigate({
+          to: '/admin/approvals',
+          search: (prev) => ({ ...prev, approval: undefined }),
+          replace: true,
+        });
+      }
+      done();
+    } catch (failure) {
+      setInspectError(formatApiError(failure, t('Không thể ghi nhận quyết định.', 'The decision could not be recorded.')));
+      setInspectBusy(null);
+    }
+  };
+
   return (
     <Card>
       <CardHeader
         eyebrow="HUMAN IN THE LOOP"
-        title="Approvals"
-        description="One tenant-scoped decision trail for dispatch, budget, publication and other high-risk actions. Requesters cannot approve their own request."
-        actions={canWrite ? <Button variant="primary" data-action="new-approval" onClick={() => setFormOpen(true)}><Plus size={16} /> New approval</Button> : null}
+        title={t('Phê duyệt', 'Approvals')}
+        description={t(
+          'Chuỗi quyết định theo tổ chức cho các hành động rủi ro cao. Người tạo yêu cầu không thể tự phê duyệt.',
+          'One tenant-scoped decision trail for dispatch, budget, publication and other high-risk actions. Requesters cannot approve their own request.',
+        )}
+        actions={
+          canWrite ? (
+            <Button variant="primary" data-action="new-approval" onClick={() => setFormOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> {t('Yêu cầu mới', 'New approval')}
+            </Button>
+          ) : null
+        }
       />
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
-        <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Approval lanes">
+      <div className="flex flex-wrap items-center gap-2 border-b border-dx-line px-5 py-3">
+        <div className="flex items-center gap-1 rounded-xl bg-dx-subtle p-1" role="group" aria-label={t('Bộ lọc trạng thái phê duyệt', 'Approval status filters')}>
           {STATUS_TABS.map((value) => (
             <button
               key={value}
-              role="tab"
-              aria-selected={status === value}
+              type="button"
+              aria-pressed={status === value}
               data-action="approval-tab"
               data-id={value}
               onClick={() => setStatus(value)}
               className={cn(
                 'rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition-colors',
-                status === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+                status === value ? 'bg-dx-surface text-dx-fg shadow-sm' : 'text-dx-muted hover:text-dx-fg',
               )}
             >
               {statusLabel(value)}
@@ -439,31 +530,35 @@ export function ApprovalsPage() {
       {list.isLoading ? (
         <div className="grid gap-3 px-5 py-6">
           {Array.from({ length: 3 }).map((_, index) => (
-            <div key={index} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            <Skeleton key={index} className="h-12 w-full rounded-xl" />
           ))}
         </div>
       ) : list.isError ? (
         <div className="px-5 py-8">
           <EmptyState
-            title="Approvals could not be loaded"
-            message={(list.error as Error)?.message}
-            action={<Button variant="primary" onClick={() => void list.refetch()}>Retry</Button>}
+            title={t('Không tải được danh sách phê duyệt', 'Approvals could not be loaded')}
+            message={formatApiError(list.error)}
+            action={<Button variant="primary" onClick={() => void list.refetch()}>{t('Thử lại', 'Retry')}</Button>}
           />
         </div>
       ) : items.length === 0 ? (
         <div className="px-5 py-8">
-          <EmptyState icon={<CheckSquare size={26} />} title="No approvals in this lane" message="Requests appear here as soon as an operator files one." />
+          <EmptyState
+            icon={<CheckSquare size={26} aria-hidden="true" />}
+            title={t('Chưa có yêu cầu nào trong mục này', 'No approvals in this lane')}
+            message={t('Các yêu cầu mới sẽ hiển thị tại đây ngay khi được gửi.', 'Requests appear here as soon as an operator files one.')}
+          />
         </div>
       ) : (
         <TableShell>
           <Thead>
-            <Th>Request</Th>
-            <Th>Requester</Th>
-            <Th>Approvals</Th>
-            <Th>Status</Th>
-            <Th>Created</Th>
-            <Th>Due</Th>
-            <Th>Actions</Th>
+            <Th>{t('Yêu cầu', 'Request')}</Th>
+            <Th>{t('Người gửi', 'Requester')}</Th>
+            <Th>{t('Lượt duyệt', 'Approvals')}</Th>
+            <Th>{t('Trạng thái', 'Status')}</Th>
+            <Th>{t('Tạo lúc', 'Created')}</Th>
+            <Th>{t('Hạn', 'Due')}</Th>
+            <Th>{t('Thao tác', 'Actions')}</Th>
           </Thead>
           <tbody>
             {items.map((approval) => {
@@ -476,10 +571,10 @@ export function ApprovalsPage() {
                     <button
                       type="button"
                       onClick={() => setInspectFor(approval)}
-                      className="min-w-0 text-left group"
+                      className="group min-w-0 text-left"
                     >
-                      <p className="truncate font-semibold text-slate-900 group-hover:text-teal-600">{approval.title}</p>
-                      <p className="font-mono text-[11px] text-slate-400">{approval.module} · {approval.action}</p>
+                      <span className="block truncate font-semibold text-dx-fg group-hover:text-dx-accent">{approval.title}</span>
+                      <span className="block font-mono text-[11px] text-dx-muted">{approval.module} · {approval.action}</span>
                     </button>
                   </Td>
                   <Td className="font-mono text-xs">{approval.requester}</Td>
@@ -491,28 +586,37 @@ export function ApprovalsPage() {
                       showProgress
                     />
                   </Td>
-                  <Td className="font-mono text-xs text-slate-500">{relativeTime(approval.createdAt)}</Td>
-                  <Td className="font-mono text-xs text-slate-500">{approval.dueAt ? relativeTime(approval.dueAt) : '—'}</Td>
+                  <Td className="font-mono text-xs text-dx-muted">{relativeTime(approval.createdAt)}</Td>
+                  <Td className="font-mono text-xs text-dx-muted">{approval.dueAt ? relativeTime(approval.dueAt) : '—'}</Td>
                   <Td>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                      <SmallButton
+                        variant="ghost"
                         onClick={() => setInspectFor(approval)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                       >
-                        <Eye size={12} /> Flow
-                      </button>
+                        <Eye size={12} aria-hidden="true" /> {t('Chi tiết', 'Inspect')}
+                      </SmallButton>
                       {decidable ? (
                         <>
-                          <button type="button" data-action="approval-approve" title={`Approve ${approval.title}`} onClick={() => { setDecisionFor(approval); setDecision('approve'); }} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100">
-                            <CheckCircle2 size={12} /> Approve
-                          </button>
-                          <button type="button" data-action="approval-reject" title={`Reject ${approval.title}`} onClick={() => { setDecisionFor(approval); setDecision('reject'); }} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100">
-                            <XCircle size={12} /> Reject
-                          </button>
+                          <SmallButton
+                            variant="ok"
+                            data-action="approval-approve"
+                            title={`Approve ${approval.title}`}
+                            onClick={() => { setDecisionFor(approval); setDecision('approve'); }}
+                          >
+                            <CheckCircle2 size={12} aria-hidden="true" /> {t('Duyệt', 'Approve')}
+                          </SmallButton>
+                          <SmallButton
+                            variant="danger"
+                            data-action="approval-reject"
+                            title={`Reject ${approval.title}`}
+                            onClick={() => { setDecisionFor(approval); setDecision('reject'); }}
+                          >
+                            <XCircle size={12} aria-hidden="true" /> {t('Từ chối', 'Reject')}
+                          </SmallButton>
                         </>
                       ) : (
-                        <span className="text-xs text-slate-400">{ownRequest ? 'Your request' : ''}</span>
+                        <span className="text-xs text-dx-muted">{ownRequest ? t('Yêu cầu của bạn', 'Your request') : ''}</span>
                       )}
                     </div>
                   </Td>
@@ -528,39 +632,34 @@ export function ApprovalsPage() {
       <Modal
         open={Boolean(inspectFor)}
         onClose={closeInspect}
-        title={inspectFor?.title || 'Approval flow'}
+        dismissible={!inspectBusy}
+        title={inspectFor?.title || t('Chi tiết phê duyệt', 'Approval flow')}
         eyebrow={inspectFor ? `${inspectFor.module} · ${inspectFor.action}` : 'APPROVAL'}
         wide
         footer={
           inspectFor && inspectFor.status === 'pending' && canWrite && inspectFor.requester !== currentUser ? (
-            <div className="flex gap-2">
-              <Button variant="ghost" onClick={closeInspect}>Đóng</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" onClick={closeInspect} disabled={Boolean(inspectBusy)}>{t('Đóng', 'Close')}</Button>
               <Button
                 variant="danger"
                 title={`Reject ${inspectFor.title}`}
-                onClick={() => {
-                  const target = inspectFor;
-                  closeInspect();
-                  setDecisionFor(target);
-                  setDecision('reject');
-                }}
+                disabled={Boolean(inspectBusy)}
+                onClick={() => void decideFromInspect('reject')}
               >
-                <XCircle size={14} /> Từ chối
+                <XCircle size={14} aria-hidden="true" /> {inspectBusy === 'reject' ? t('Đang từ chối…', 'Rejecting…') : t('Từ chối yêu cầu', 'Reject request')}
               </Button>
               <Button
                 variant="primary"
                 title={`Approve ${inspectFor.title}`}
-                onClick={() => {
-                  const target = inspectFor;
-                  closeInspect();
-                  setDecisionFor(target);
-                  setDecision('approve');
-                }}
+                disabled={Boolean(inspectBusy)}
+                onClick={() => void decideFromInspect('approve')}
               >
-                <CheckCircle2 size={14} /> Phê duyệt
+                <CheckCircle2 size={14} aria-hidden="true" /> {inspectBusy === 'approve' ? t('Đang phê duyệt…', 'Approving…') : t('Phê duyệt yêu cầu', 'Approve request')}
               </Button>
             </div>
-          ) : undefined
+          ) : (
+            <Button variant="ghost" onClick={closeInspect}>{t('Đóng', 'Close')}</Button>
+          )
         }
       >
         {inspectFor ? (
@@ -573,7 +672,25 @@ export function ApprovalsPage() {
               resource="commonApprovals"
               record={inspectFor as unknown as Record<string, unknown>}
               autoEvaluate
+              onApplySuggestion={(choice, result) => {
+                setInspectNote(
+                  `[Decision Model: ${choice.toUpperCase()} · ${Math.round(result.confidence * 100)}%] Reviewed via ${result.model}.`,
+                );
+              }}
             />
+            {inspectFor.status === 'pending' && canWrite && inspectFor.requester !== currentUser ? (
+              <div className="space-y-2">
+                <Field label={t('Ghi chú / Lý do (bắt buộc tối thiểu 3 ký tự nếu từ chối)', 'Decision note (minimum 3 characters required to reject)')}>
+                  <textarea
+                    className={inputClassName}
+                    rows={3}
+                    value={inspectNote}
+                    onChange={(event) => setInspectNote(event.target.value)}
+                  />
+                </Field>
+                <ModalError message={inspectError} />
+              </div>
+            ) : null}
             {(() => {
               const payload = (inspectFor as unknown as Record<string, unknown>).payload;
               return (

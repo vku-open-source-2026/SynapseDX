@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Organization installation management for published workspace plugins. */
 import { useMemo, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { DownloadCloud, PowerOff, RefreshCw } from 'lucide-react';
 import {
   Button,
@@ -13,15 +14,14 @@ import {
   Skeleton,
 } from '../../../components/ui';
 import { Modal, ModalError } from '../../../components/Modal';
+import { formatApiError } from '../../../lib/httpClient';
 import { toast } from '../../../stores/toastStore';
 import type { WorkspaceCatalog, WorkspacePlugin, WorkspaceProduct } from '../../../lib/workspaces';
 import { catalogRoles } from '../../../lib/workspaces';
 import { installPlugin, uninstallPlugin } from '../../../lib/workspacesApi';
 
 function errorText(error: unknown): string {
-  const value = error as { message?: string; code?: string };
-  const message = value?.message || 'The capability service refused the request.';
-  return value?.code ? `${message} (${value.code})` : message;
+  return formatApiError(error, 'The capability service refused the request.');
 }
 
 export function InstallPanel({
@@ -48,7 +48,7 @@ export function InstallPanel({
 
   const openInstall = (plugin: WorkspacePlugin) => {
     setTarget(plugin);
-    setRoles(plugin.roles);
+    setRoles(plugin.installedRoles?.length ? plugin.installedRoles : plugin.roles);
     setError(null);
   };
 
@@ -92,15 +92,16 @@ export function InstallPanel({
           description="An organization administrator installs a published snapshot for the whole organization. Members then see the role-filtered pages in /workspace."
           actions={
             <>
-              <Button variant="ghost" onClick={() => onChanged()} disabled={Boolean(busy)}>
-                <RefreshCw size={14} /> Refresh
+              <Button type="button" variant="ghost" onClick={() => onChanged()} disabled={Boolean(busy)}>
+                <RefreshCw size={14} aria-hidden="true" /> Refresh
               </Button>
-              <a
-                href={product === "dx" ? "/workspace" : `/workspace?product=${product}`}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-200 dark:hover:bg-[#1a2840]"
+              <Link
+                to="/workspace"
+                search={(product === "dx" ? {} : { product }) as never}
+                className="inline-flex items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-4 py-2 text-sm font-semibold text-dx-fg shadow-sm hover:bg-dx-subtle"
               >
                 Open member workspace
-              </a>
+              </Link>
             </>
           }
         />
@@ -125,8 +126,8 @@ export function InstallPanel({
               <Card key={plugin.id} className="flex flex-col p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{plugin.name}</h3>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <h3 className="truncate text-sm font-semibold text-dx-fg">{plugin.name}</h3>
+                    <p className="mt-0.5 text-xs text-dx-muted">
                       {plugin.product} · {plugin.audience} · published v{plugin.publishedVersion}
                     </p>
                   </div>
@@ -136,18 +137,18 @@ export function InstallPanel({
                   {(plugin.installedRoles?.length ? plugin.installedRoles : plugin.roles).map((role) => (
                     <span
                       key={role}
-                      className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      className="rounded-full bg-dx-subtle px-2 py-0.5 text-[10px] font-semibold text-dx-muted"
                     >
                       {role}
                     </span>
                   ))}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button variant="primary" onClick={() => openInstall(plugin)} disabled={Boolean(busy)}>
-                    <DownloadCloud size={14} /> {plugin.installed ? 'Update install roles' : 'Install for organization'}
+                  <Button type="button" variant="primary" onClick={() => openInstall(plugin)} disabled={Boolean(busy)}>
+                    <DownloadCloud size={14} aria-hidden="true" /> {plugin.installed ? 'Update install roles' : 'Install for organization'}
                   </Button>
-                  <Button variant="danger" onClick={() => setRemoving(plugin)} disabled={Boolean(busy) || !plugin.installed}>
-                    <PowerOff size={14} /> Uninstall
+                  <Button type="button" variant="danger" onClick={() => setRemoving(plugin)} disabled={Boolean(busy) || !plugin.installed}>
+                    <PowerOff size={14} aria-hidden="true" /> Uninstall
                   </Button>
                 </div>
               </Card>
@@ -159,11 +160,12 @@ export function InstallPanel({
       <Modal
         open={Boolean(target)}
         onClose={() => setTarget(null)}
+        dismissible={!busy}
         title={target ? `Install ${target.name}` : 'Install plugin'}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setTarget(null)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void confirmInstall()} disabled={Boolean(busy)}>
+            <Button type="button" variant="ghost" onClick={() => setTarget(null)} disabled={Boolean(busy)}>Cancel</Button>
+            <Button type="button" variant="primary" onClick={() => void confirmInstall()} disabled={Boolean(busy)}>
               {busy ? 'Installing…' : 'Install'}
             </Button>
           </>

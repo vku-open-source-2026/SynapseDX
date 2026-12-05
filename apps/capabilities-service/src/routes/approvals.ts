@@ -261,6 +261,87 @@ export function registerApprovalRoutes(app: Express, config: ServiceConfig): voi
       updatedAt: now,
     };
     const saved = await saveApproval(client, next, version);
+    // Synchronize parent business entities when an approval reaches a terminal state.
+    if (saved.status === 'approved' || saved.status === 'rejected') {
+      if (saved.module === 'timesheets' && saved.entityId) {
+        try {
+          const tsDoc = await getDocumentOrNull<Record<string, any>>(client, COLLECTIONS.timesheets, saved.entityId);
+          if (tsDoc && tsDoc.data.tenant === saved.tenant && tsDoc.data.status === 'submitted') {
+            await client.base.updateDocument(COLLECTIONS.timesheets, saved.entityId, {
+              data: {
+                ...tsDoc.data,
+                status: saved.status,
+                decidedAt: now,
+                decidedBy: verified.subject,
+                ...(note ? { note } : {}),
+                updatedAt: now,
+              },
+              ifVersion: tsDoc.version,
+            });
+          }
+        } catch {
+          /* best-effort state sync */
+        }
+      } else if (saved.module === 'projects.gate' && saved.entityId) {
+        try {
+          const projDoc = await getDocumentOrNull<Record<string, any>>(client, COLLECTIONS.projects, saved.entityId);
+          if (projDoc && projDoc.data.tenant === saved.tenant && Array.isArray(projDoc.data.gates)) {
+            const gates = projDoc.data.gates.map((gate: any) =>
+              gate.approvalId === saved.id ? { ...gate, status: saved.status, decidedAt: now, decidedBy: verified.subject } : gate,
+            );
+            await client.base.updateDocument(COLLECTIONS.projects, saved.entityId, {
+              data: { ...projDoc.data, gates, updatedAt: now },
+              ifVersion: projDoc.version,
+            });
+          }
+        } catch {
+          /* best-effort state sync */
+        }
+      } else if (saved.module === 'agents' && saved.entityType === 'agent_run' && saved.entityId) {
+        try {
+          const runDoc = await getDocumentOrNull<Record<string, any>>(client, COLLECTIONS.agentRuns, saved.entityId);
+          if (runDoc && runDoc.data.tenant === saved.tenant) {
+            await client.base.updateDocument(COLLECTIONS.agentRuns, saved.entityId, {
+              data: {
+                ...runDoc.data,
+                approvalStatus: saved.status,
+                updatedAt: now,
+                ...(saved.status === 'rejected' ? { status: 'denied' } : {}),
+              },
+              ifVersion: runDoc.version,
+            });
+          }
+        } catch {
+          /* best-effort state sync */
+        }
+      }
+      // Best-effort inbox notification to requester.
+      try {
+        const inboxId = randomUUID();
+        await client.base.createDocument(COLLECTIONS.inbox, {
+          id: inboxId,
+          data: {
+            id: inboxId,
+            tenant: saved.tenant,
+            createdBy: verified.subject,
+            createdAt: now,
+            updatedAt: now,
+            recipient: saved.requester,
+            module: 'approvals',
+            kind: 'approval.decided',
+            title: `Phê duyệt ${saved.status === 'approved' ? 'đã chấp thuận' : 'bị từ chối'}: ${saved.title}`,
+            body: note || `${verified.subject} đã ${saved.status === 'approved' ? 'phê duyệt' : 'từ chối'} yêu cầu (${saved.action}).`,
+            entityType: 'approval',
+            entityId: saved.id,
+            status: 'unread',
+            dedupeKey: `approval.decided:${saved.id}:${saved.status}`,
+            delivered: true,
+          },
+        });
+      } catch {
+        /* best-effort inbox ping */
+      }
+    }
     await recordAudit(client, config, {
       actor: verified.subject,
       tenant: verified.tenantKey,

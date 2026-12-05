@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
 import {
   ACTION_EVENTS,
   ACTION_DATA_TYPES,
@@ -48,12 +50,15 @@ import {
 import {
   Button,
   Card,
+  ConfirmDialog,
   Field,
   EmptyState,
+  Skeleton,
   SmallButton,
   inputClassName,
   selectClassName,
 } from "../../../components/ui";
+import { formatApiError } from "../../../lib/httpClient";
 import { Modal, ModalError } from "../../../components/Modal";
 import {
   VisualDesigner,
@@ -165,10 +170,7 @@ function snapshotOf(plugin: WorkspacePlugin): string {
 }
 
 function errorText(error: unknown): string {
-  const value = error as { message?: string; code?: string };
-  const message =
-    value?.message || "The capability service refused the request.";
-  return value?.code ? `${message} (${value.code})` : message;
+  return formatApiError(error, "The capability service refused the request.");
 }
 
 function downloadJson(filename: string, value: unknown): void {
@@ -897,7 +899,7 @@ function WidgetEditor({
         </Suspense>
       ) : null}
       {widget.type === "capability" ? (
-        <Field label="H-D-P-I capability">
+        <Field label="H-P-D-I capability">
           <select
             className={selectClassName}
             value={widget.module ?? "tasks"}
@@ -1665,10 +1667,19 @@ export function BuilderPanel({
   );
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [revisions, setRevisions] = useState<PluginRevisionSummary[]>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
   const [revisionsError, setRevisionsError] = useState<string | null>(null);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(
     null,
   );
+  const [newError, setNewError] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    label: string;
+    danger?: boolean;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const artifactsQuery = useQuery({
@@ -1756,16 +1767,24 @@ export function BuilderPanel({
     setPreview(false);
   };
 
-  const selectPlugin = (plugin: WorkspacePlugin) => {
-    if (
-      draft &&
-      isDirty &&
-      !window.confirm("Discard unsaved changes to this draft?")
-    )
-      return;
+  const executeSelectPlugin = (plugin: WorkspacePlugin) => {
     loadPlugin(plugin);
     onSelected?.(plugin.id);
     setLibraryOpen(false);
+  };
+
+  const selectPlugin = (plugin: WorkspacePlugin) => {
+    if (draft && isDirty) {
+      setConfirmAction({
+        title: "Discard unsaved changes to this draft?",
+        message: "Switching pages will discard your unsaved edits in the current draft.",
+        label: "Discard changes",
+        danger: true,
+        onConfirm: () => executeSelectPlugin(plugin),
+      });
+      return;
+    }
+    executeSelectPlugin(plugin);
   };
 
   const patchDraft = (patch: Partial<WorkspacePlugin>) => {
@@ -1941,7 +1960,7 @@ export function BuilderPanel({
     }
   };
 
-  const unpublish = async () => {
+  const executeUnpublish = async () => {
     if (!draft?.id || busy) return;
     setBusy("unpublish");
     setError(null);
@@ -1957,9 +1976,19 @@ export function BuilderPanel({
     }
   };
 
-  const duplicateCurrent = async () => {
+  const unpublish = () => {
     if (!draft?.id || busy) return;
-    if (isDirty && !window.confirm("Discard unsaved changes and duplicate the saved draft?")) return;
+    setConfirmAction({
+      title: `Unpublish "${draft.name}"?`,
+      message: "Members and runtime tokens immediately lose access to the published snapshot until you publish again.",
+      label: "Unpublish",
+      danger: true,
+      onConfirm: executeUnpublish,
+    });
+  };
+
+  const executeDuplicate = async () => {
+    if (!draft?.id || busy) return;
     setBusy("duplicate");
     setError(null);
     try {
@@ -1975,20 +2004,23 @@ export function BuilderPanel({
     }
   };
 
-  const deleteCurrent = async () => {
+  const duplicateCurrent = () => {
     if (!draft?.id || busy) return;
-    if (draft.installed) {
-      setError(
-        "This page is installed for your organization. Uninstall it before deleting it.",
-      );
+    if (isDirty) {
+      setConfirmAction({
+        title: "Discard unsaved changes and duplicate the saved draft?",
+        message: "Unsaved changes on this page will be replaced by the duplicated saved draft.",
+        label: "Duplicate saved draft",
+        danger: true,
+        onConfirm: executeDuplicate,
+      });
       return;
     }
-    if (
-      !window.confirm(
-        `Delete "${draft.name}" permanently? The draft, its revision history and its published snapshots are removed. This cannot be undone.`,
-      )
-    )
-      return;
+    void executeDuplicate();
+  };
+
+  const executeDelete = async () => {
+    if (!draft?.id || busy) return;
     setBusy("delete");
     setError(null);
     try {
@@ -2008,6 +2040,23 @@ export function BuilderPanel({
     } finally {
       setBusy(null);
     }
+  };
+
+  const deleteCurrent = () => {
+    if (!draft?.id || busy) return;
+    if (draft.installed) {
+      setError(
+        "This page is installed for your organization. Uninstall it before deleting it.",
+      );
+      return;
+    }
+    setConfirmAction({
+      title: `Delete "${draft.name}" permanently?`,
+      message: "The draft, its revision history and its published snapshots are removed. This cannot be undone.",
+      label: "Delete",
+      danger: true,
+      onConfirm: executeDelete,
+    });
   };
 
   const exportBundle = async () => {
@@ -2072,19 +2121,20 @@ export function BuilderPanel({
   const openRevisions = async () => {
     if (!draft?.id) return;
     setRevisionsOpen(true);
+    setRevisionsLoading(true);
     setRevisionsError(null);
     try {
       setRevisions(await fetchPluginRevisions(draft.id));
     } catch (failure) {
       setRevisions([]);
       setRevisionsError(errorText(failure));
+    } finally {
+      setRevisionsLoading(false);
     }
   };
 
-  const restoreRevision = async (version: number) => {
+  const executeRestoreRevision = async (version: number) => {
     if (!draft?.id || restoringVersion !== null) return;
-    if (!window.confirm(`Restore revision v${version} as a new draft?`)) return;
-    if (isDirty && !window.confirm("Discard unsaved changes before restoring this revision?")) return;
     setRestoringVersion(version);
     setRevisionsError(null);
     try {
@@ -2100,6 +2150,19 @@ export function BuilderPanel({
     } finally {
       setRestoringVersion(null);
     }
+  };
+
+  const restoreRevision = (version: number) => {
+    if (!draft?.id || restoringVersion !== null) return;
+    setConfirmAction({
+      title: `Restore revision v${version} as a new draft?`,
+      message: isDirty
+        ? "Unsaved edits in the current draft will be discarded before restoring this revision as a new draft."
+        : "Its widgets and settings will be copied into a new draft version without rewriting history.",
+      label: "Restore revision",
+      danger: isDirty,
+      onConfirm: () => executeRestoreRevision(version),
+    });
   };
 
   const parseImportFile = async (file: File): Promise<ImportCandidate> => {
@@ -2222,11 +2285,12 @@ export function BuilderPanel({
 
   const createNew = () => {
     const name = newName.trim();
-    const slug = (newSlugTouched ? newSlug : slugify(name)).trim();
+    const slug = slugify(newSlugTouched ? newSlug : name);
     if (!name || !slug) {
-      setIssues([{ path: "name", message: "A name and slug are required." }]);
+      setNewError("A name and slug are required.");
       return;
     }
+    setNewError(null);
     const pluginWidgets: WorkspaceWidget[] = template.startsWith("blueprint:")
       ? (instantiateBlueprint(
           template.slice(10),
@@ -2302,6 +2366,7 @@ export function BuilderPanel({
     setIssues([]);
     setError(null);
     setNewOpen(false);
+    setNewError(null);
     setNewName("");
     setNewSlug("");
     setNewSlugTouched(false);
@@ -2316,11 +2381,14 @@ export function BuilderPanel({
       requested &&
       (CAPABILITY_MODULES as readonly string[]).includes(requested)
     ) {
-      setTemplate(requested);
-      setNewName(
+      const label =
         MODULE_CATALOG.find((item) => item.id === requested)?.label ??
-          "Workspace",
-      );
+        "Workspace";
+      setTemplate(requested);
+      setNewName(label);
+      setNewSlug(slugify(label));
+      setNewSlugTouched(false);
+      setNewError(null);
       setNewOpen(true);
       window.history.replaceState(
         null,
@@ -2397,15 +2465,25 @@ export function BuilderPanel({
         <Button
           variant="ghost"
           onClick={() => {
-            if (
-              !isDirty ||
-              window.confirm("Discard unsaved changes to this draft?")
-            )
-              setNewOpen(true);
+            if (isDirty) {
+              setConfirmAction({
+                title: "Discard unsaved changes to this draft?",
+                message: "Starting a new plugin will discard your unsaved edits in the current draft.",
+                label: "Discard changes",
+                danger: true,
+                onConfirm: () => {
+                  setNewError(null);
+                  setNewOpen(true);
+                },
+              });
+              return;
+            }
+            setNewError(null);
+            setNewOpen(true);
           }}
           disabled={Boolean(busy)}
         >
-          <Plus size={14} /> New plugin
+          <Plus size={14} aria-hidden="true" /> New plugin
         </Button>
       </div>
       <div
@@ -2921,8 +2999,14 @@ export function BuilderPanel({
               title="No plugin selected"
               message="Create a plugin or import a portable bundle to start designing a page."
               action={
-                <Button variant="primary" onClick={() => setNewOpen(true)}>
-                  <Plus size={14} /> New plugin
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setNewError(null);
+                    setNewOpen(true);
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" /> New plugin
                 </Button>
               }
             />
@@ -2932,14 +3016,24 @@ export function BuilderPanel({
 
       <Modal
         open={newOpen}
-        onClose={() => setNewOpen(false)}
+        onClose={() => {
+          setNewError(null);
+          setNewOpen(false);
+        }}
         title="New workspace plugin"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setNewOpen(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setNewError(null);
+                setNewOpen(false);
+              }}
+            >
               Cancel
             </Button>
-            <Button variant="primary" onClick={createNew}>
+            <Button type="button" variant="primary" onClick={createNew}>
               Create draft
             </Button>
           </>
@@ -2978,6 +3072,7 @@ export function BuilderPanel({
               maxLength={160}
               onChange={(event) => {
                 setNewName(event.target.value);
+                setNewError(null);
                 if (!newSlugTouched) setNewSlug(slugify(event.target.value));
               }}
             />
@@ -2989,7 +3084,8 @@ export function BuilderPanel({
               maxLength={64}
               onChange={(event) => {
                 setNewSlugTouched(true);
-                setNewSlug(event.target.value);
+                setNewError(null);
+                setNewSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""));
               }}
             />
           </Field>
@@ -3005,6 +3101,7 @@ export function BuilderPanel({
               <option value="admin">Admin</option>
             </select>
           </Field>
+          <ModalError message={newError} />
         </div>
       </Modal>
 
@@ -3214,7 +3311,12 @@ export function BuilderPanel({
             editable and publishable as usual.
           </p>
           <ModalError message={revisionsError} />
-          {revisions.length === 0 && !revisionsError ? (
+          {revisionsLoading ? (
+            <div className="space-y-2 py-2">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : revisions.length === 0 && !revisionsError ? (
             <div className="rounded-xl border border-dashed border-dx-line p-4 text-center">
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 No revisions yet. Save or publish the draft to create history.
@@ -3266,6 +3368,22 @@ export function BuilderPanel({
           )}
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title ?? ""}
+        message={confirmAction?.message}
+        label={confirmAction?.label ?? "Confirm"}
+        danger={confirmAction?.danger}
+        busy={Boolean(busy) || restoringVersion !== null}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (!confirmAction) return;
+          const run = confirmAction.onConfirm;
+          setConfirmAction(null);
+          void run();
+        }}
+      />
     </div>
   );
 }

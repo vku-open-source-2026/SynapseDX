@@ -5,25 +5,29 @@
  * boundary; this page never treats a hidden button as authorization.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { Link, useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   ExternalLink,
+  Layers,
   LayoutTemplate,
+  Plus,
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
-import { Button, Card, Pill, Skeleton } from "../../components/ui";
+import { Button, Card, ConfirmDialog, Field, Pill, Skeleton, inputClassName } from "../../components/ui";
 import { Modal, ModalError } from "../../components/Modal";
+import { api } from "../../lib/api";
+import { useToastStore } from "../../stores/toastStore";
 import { BuilderPanel } from "./workspaces/BuilderPanel";
 import { McpConnectCard } from "./workspaces/McpConnectCard";
-import { WorkspaceManager } from "./workspaces/WorkspaceManager";
 import { InstallPanel } from "./workspaces/InstallPanel";
 import { MembersPanel } from "./workspaces/MembersPanel";
 import { TokensPanel } from "./workspaces/TokensPanel";
 import { catalogProducts, type WorkspaceProduct } from "../../lib/workspaces";
 import { fetchCatalog, fetchPlugins } from "../../lib/workspacesApi";
+import { formatApiError } from "../../lib/httpClient";
 
 type Tab = "builder" | "install" | "members" | "tokens";
 
@@ -35,37 +39,45 @@ const TABS: Array<{ id: Tab; label: string }> = [
 ];
 
 function errorText(error: unknown): string {
-  const value = error as { message?: string; code?: string };
-  const message =
-    value?.message || "The capability service refused the request.";
-  return value?.code ? `${message} (${value.code})` : message;
+  return formatApiError(error, "The capability service refused the request.");
 }
 
 export function WorkspacesPage() {
   const [dirty, setDirty] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
-  const canLeave = () =>
-    !dirty || window.confirm("Discard unsaved changes to this draft?");
+  const [pendingLeave, setPendingLeave] = useState<{ onConfirm: () => void } | null>(null);
+  const [appSlug, setAppSlug] = useState("");
+  const [appName, setAppName] = useState("");
+  const [appBaseUrl, setAppBaseUrl] = useState("");
+  const [appDesc, setAppDesc] = useState("");
+  const [appRegisterBusy, setAppRegisterBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const push = useToastStore((s) => s.push);
   const search = useSearch({ from: "/admin/workspaces" });
   const navigate = useNavigate();
   const product: WorkspaceProduct = search.product ?? "city";
   // Studio tab lives in ?tab= so sections are shareable and survive reload.
   // Validation happens in the route; an absent tab is the builder default.
   const tab: Tab = search.tab ?? "builder";
+  const applyTab = (value: Tab) => {
+    setDirty(false);
+    void navigate({
+      to: "/admin/workspaces",
+      search: {
+        product,
+        plugin: search.plugin,
+        tab: value === "builder" ? undefined : value,
+      },
+      replace: true,
+    });
+  };
   const setTab = (value: Tab) => {
     if (value === tab) return;
-    if (canLeave()) {
-      setDirty(false);
-      void navigate({
-        to: "/admin/workspaces",
-        search: {
-          product,
-          plugin: search.plugin,
-          tab: value === "builder" ? undefined : value,
-        },
-        replace: true,
-      });
+    if (dirty) {
+      setPendingLeave({ onConfirm: () => applyTab(value) });
+      return;
     }
+    applyTab(value);
   };
   const setProduct = (value: WorkspaceProduct) =>
     void navigate({
@@ -88,12 +100,6 @@ export function WorkspacesPage() {
         (Boolean(currentSearch.plugin) && !nextSearch.plugin);
     },
   });
-  useEffect(() => {
-    if (blocker.status !== "blocked") return;
-    if (window.confirm("Discard unsaved changes to this draft?"))
-      blocker.proceed();
-    else blocker.reset();
-  }, [blocker]);
 
   const catalogQuery = useQuery({
     queryKey: ["workspace-catalog"],
@@ -106,6 +112,38 @@ export function WorkspacesPage() {
     queryFn: () => fetchPlugins(product),
     retry: false,
   });
+  const workspaceAppsQuery = useQuery({
+    queryKey: ["workspace-apps"],
+    queryFn: () =>
+      api.get<{
+        items?: Array<{ id: string; slug: string; name: string; baseUrl?: string; description?: string; status?: string }>;
+      }>("/v1/capabilities/workspace-apps"),
+    retry: false,
+  });
+
+  const registerTier3App = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!appSlug.trim() || !appName.trim() || appRegisterBusy) return;
+    setAppRegisterBusy(true);
+    try {
+      await api.post("/v1/capabilities/workspace-apps", {
+        slug: appSlug.trim().toLowerCase(),
+        name: appName.trim(),
+        ...(appBaseUrl.trim() ? { baseUrl: appBaseUrl.trim() } : {}),
+        ...(appDesc.trim() ? { description: appDesc.trim() } : {}),
+      });
+      setAppSlug("");
+      setAppName("");
+      setAppBaseUrl("");
+      setAppDesc("");
+      void queryClient.invalidateQueries({ queryKey: ["workspace-apps"] });
+      push("Đã đăng ký ứng dụng Tầng 3 mới.");
+    } catch (err) {
+      push(errorText(err), "bad");
+    } finally {
+      setAppRegisterBusy(false);
+    }
+  };
 
   const catalog = catalogQuery.data ?? null;
   const products = useMemo(
@@ -161,10 +199,18 @@ export function WorkspacesPage() {
               className="rounded-lg border border-dx-line bg-dx-subtle px-2.5 py-1.5 text-xs font-medium text-dx-fg"
               value={product}
               onChange={(event) => {
-                if (canLeave()) {
-                  setDirty(false);
-                  setProduct(event.target.value as WorkspaceProduct);
+                const nextProduct = event.target.value as WorkspaceProduct;
+                if (dirty) {
+                  setPendingLeave({
+                    onConfirm: () => {
+                      setDirty(false);
+                      setProduct(nextProduct);
+                    },
+                  });
+                  return;
                 }
+                setDirty(false);
+                setProduct(nextProduct);
               }}
             >
               {products.map((item) => (
@@ -179,13 +225,17 @@ export function WorkspacesPage() {
             </select>
           </label>
           <details className="relative xl:hidden">
-            <summary className="cursor-pointer list-none rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-300 [&::-webkit-details-marker]:hidden">
+            <summary className="cursor-pointer list-none rounded-full border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
               More
             </summary>
             <div className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-dx-line bg-dx-surface p-1 shadow-lg">
-              <a
-                href="/admin/workflows"
-                className="block rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#1a2840]"
+              <Link
+                to="/admin/workflows"
+                onClick={(event) => {
+                  const details = event.currentTarget.closest("details");
+                  if (details) details.open = false;
+                }}
+                className="block rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
               >
                 {catalog
                   ? catalog.workflowExecution?.ready &&
@@ -193,17 +243,22 @@ export function WorkspacesPage() {
                     ? 'Workflows Ready'
                     : 'Workflow Gate Closed'
                   : 'Workflows'}
-              </a>
-              <a
-                href="/admin/modules"
-                className="block rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1a2840]"
+              </Link>
+              <Link
+                to="/admin/modules"
+                search={{} as never}
+                onClick={(event) => {
+                  const details = event.currentTarget.closest("details");
+                  if (details) details.open = false;
+                }}
+                className="block rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-dx-muted hover:bg-dx-subtle"
               >
-                H-D-P-I catalog
-              </a>
+                H-P-D-I catalog
+              </Link>
             </div>
           </details>
-          <a
-            href="/admin/workflows"
+          <Link
+            to="/admin/workflows"
             className={
               catalog?.workflowExecution?.ready &&
               catalog?.workflowOrgReadiness?.ready
@@ -218,13 +273,13 @@ export function WorkspacesPage() {
                 ? "Workflows SHA-256 pinned"
                 : "Workflow Gate Closed"
               : "Workflows"}
-          </a>
+          </Link>
           <Button
             variant="ghost"
             onClick={() => setMcpOpen(true)}
             title="AI builder via MCP — vibe code a workspace"
           >
-            <Bot size={13} /> AI MCP
+            <Bot size={13} aria-hidden="true" /> AI MCP
           </Button>
           <Button
             variant="ghost"
@@ -232,24 +287,22 @@ export function WorkspacesPage() {
             onClick={refresh}
             disabled={catalogQuery.isFetching || pluginsQuery.isFetching}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={13} aria-hidden="true" />
           </Button>
-          <a
-            href="/admin/modules"
+          <Link
+            to="/admin/modules"
+            search={{} as never}
             className="hidden 2xl:block whitespace-nowrap text-xs font-medium text-dx-muted hover:text-indigo-500"
           >
-            H-D-P-I catalog
-          </a>
-          <a
-            href={
-              product === "dx"
-                ? "/admin/modules"
-                : `/workspace?product=${product}`
-            }
+            H-P-D-I catalog
+          </Link>
+          <Link
+            to={product === "dx" ? "/admin/modules" : "/workspace"}
+            search={(product === "dx" ? {} : { product }) as never}
             className="flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
           >
-            <ExternalLink size={13} /> Open workspace
-          </a>
+            <ExternalLink size={13} aria-hidden="true" /> Open workspace
+          </Link>
         </div>
         {tab === "builder" && (
           <div
@@ -267,10 +320,10 @@ export function WorkspacesPage() {
           <Card className="p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-sm font-semibold text-dx-fg">
                   Workflow execution readiness
                 </p>
-                <div className="mt-2 space-y-1.5 text-xs leading-5 text-slate-600 dark:text-slate-300">
+                <div className="mt-2 space-y-1.5 text-xs leading-5 text-dx-muted">
                   <p>
                     <Pill
                       tone={catalog.workflowExecution?.ready ? "ok" : "warn"}
@@ -304,12 +357,12 @@ export function WorkspacesPage() {
                   ) : null}
                 </div>
               </div>
-              <a
-                href="/admin/workflows"
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-200 dark:hover:bg-[#1a2840]"
+              <Link
+                to="/admin/workflows"
+                className="inline-flex items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg shadow-sm hover:bg-dx-subtle"
               >
                 Open workflow artifacts
-              </a>
+              </Link>
             </div>
           </Card>
         </details>
@@ -324,13 +377,13 @@ export function WorkspacesPage() {
               aria-hidden="true"
             />
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <p className="text-sm font-semibold text-dx-fg">
                 Workspace administration is protected
               </p>
-              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              <p className="mt-1 text-sm text-dx-fg">
                 {errorText(catalogQuery.error)}
               </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-1 text-xs text-dx-muted">
                 Plugin, member, token and install management require a
                 Tier-1-verified organization administrator. The capability
                 service bootstraps that administrator's org membership on the
@@ -354,8 +407,31 @@ export function WorkspacesPage() {
         title="AI builder via MCP"
         wide
       >
-        <McpConnectCard />
+        <McpConnectCard defaultOpen embeddedInModal />
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingLeave) || blocker.status === "blocked"}
+        title="Discard unsaved changes to this draft?"
+        message="You have unsaved draft changes that will be lost if you switch or leave now."
+        label="Discard changes"
+        danger
+        onCancel={() => {
+          setPendingLeave(null);
+          if (blocker.status === "blocked") blocker.reset();
+        }}
+        onConfirm={() => {
+          const action = pendingLeave;
+          setPendingLeave(null);
+          if (action) {
+            action.onConfirm();
+          }
+          if (blocker.status === "blocked") {
+            setDirty(false);
+            blocker.proceed();
+          }
+        }}
+      />
 
       {tab === "builder" ? (
         <>
@@ -373,23 +449,6 @@ export function WorkspacesPage() {
         ) : catalogQuery.isLoading || pluginsQuery.isLoading ? (
           <Skeleton className="h-[420px] w-full" />
         ) : (
-          <>
-          {(pluginsQuery.data ?? []).length === 0 ? (
-            <WorkspaceManager
-              product={product}
-              plugins={[]}
-              roles={catalogProducts(catalog).find((item) => item.product === product)?.roles ?? []}
-              selectedId={search.plugin}
-              onOpen={(id) =>
-                void navigate({
-                  to: "/admin/workspaces",
-                  search: { product, plugin: id || undefined, tab: search.tab },
-                  replace: true,
-                })
-              }
-              onChanged={() => void pluginsQuery.refetch()}
-            />
-          ) : null}
           <BuilderPanel
             key={product}
             requestedPluginId={search.plugin}
@@ -409,7 +468,6 @@ export function WorkspacesPage() {
               void pluginsQuery.refetch();
             }}
           />
-          </>
           )}
         </>
       ) : null}
@@ -446,6 +504,55 @@ export function WorkspacesPage() {
       {tab === "tokens" ? (
         <TokensPanel product={product} catalog={catalog} onChanged={refresh} />
       ) : null}
+
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-500">
+              <Layers size={13} /> TIER-3 APP REGISTRY
+            </p>
+            <h2 className="mt-0.5 text-base font-semibold text-dx-fg">Đăng ký ứng dụng Tầng 3</h2>
+            <p className="text-xs text-dx-muted">
+              Mọi ứng dụng chuyên biệt (domain-specific) nằm ở Tầng 3 và tiêu thụ nền tảng Open-Core Tầng 2 qua đây.
+            </p>
+          </div>
+          <Pill tone="ok">{(workspaceAppsQuery.data?.items ?? []).length} ứng dụng mở rộng</Pill>
+        </div>
+        <form onSubmit={registerTier3App} className="mt-4 grid gap-2 sm:grid-cols-4">
+          <Field label="Slug *" required>
+            <input className={inputClassName} value={appSlug} onChange={(e) => setAppSlug(e.target.value)} placeholder="vd: vku-twin" required />
+          </Field>
+          <Field label="Tên ứng dụng *" required>
+            <input className={inputClassName} value={appName} onChange={(e) => setAppName(e.target.value)} placeholder="VKU Digital Twin" required />
+          </Field>
+          <Field label="Base URL (tùy chọn)">
+            <input className={inputClassName} value={appBaseUrl} onChange={(e) => setAppBaseUrl(e.target.value)} placeholder="https://twin.vku.edu.vn" />
+          </Field>
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <Field label="Mô tả ngắn">
+                <input className={inputClassName} value={appDesc} onChange={(e) => setAppDesc(e.target.value)} placeholder="Quản lý tài sản 3D" />
+              </Field>
+            </div>
+            <Button type="submit" variant="primary" disabled={appRegisterBusy || !appSlug.trim() || !appName.trim()}>
+              <Plus size={14} /> Đăng ký
+            </Button>
+          </div>
+        </form>
+        {(workspaceAppsQuery.data?.items ?? []).length > 0 ? (
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {(workspaceAppsQuery.data?.items ?? []).map((appItem) => (
+              <div key={appItem.id} className="flex items-center justify-between rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-dx-fg">{appItem.name}</p>
+                  <p className="truncate font-mono text-[11px] text-dx-muted">{appItem.slug}{appItem.description ? ` · ${appItem.description}` : ""}</p>
+                </div>
+                <Pill tone="ok">{appItem.status || "active"}</Pill>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </Card>
     </div>
   );
 }

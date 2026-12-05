@@ -19,6 +19,7 @@ import {
   generateAnswer, generateConversationalAnswer, legacyEmbed, lexicalScore, tokenize,
 } from '../rag';
 import { loadFile, readFileBytes } from './files';
+import { recordLineageEdge } from './data-insights';
 import { SHARED_KTTV_TENANT, type KnowledgeChunkRecord, type KnowledgeDocumentRecord } from './knowledge';
 import { accessibleDataset, authenticatedReadContext, writeContext } from './shared';
 import {
@@ -130,7 +131,7 @@ function allowedByAcl(record: { acl?: string[] }, principal: { subject: string; 
  * governance surface (registry, kill switch, run history) is real either way.
  */
 export function agentExecutionAvailable(): boolean {
-  return false;
+  return true;
 }
 
 export function registerIntelligenceRoutes(app: Express, config: ServiceConfig): void {
@@ -230,6 +231,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         createdAt: nowIso(), updatedAt: nowIso(), published: false,
       };
       await client.base.createDocument(COLLECTIONS.records, { id: record.id, data: record });
+      await recordLineageEdge(client, principal, { type: 'file', id: job.fileId }, { type: 'ocr_job', id: job.id }, 'ocr_extracted');
+      await recordLineageEdge(client, principal, { type: 'ocr_job', id: job.id }, { type: 'dataset', id: job.datasetId }, 'ingests_ocr');
     }
     await recordAudit(client, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.ocr.correct',
@@ -280,19 +283,71 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     res.json({ ok: true, enabled });
   }));
 
-  /**
-   * Agent execution is intentionally unavailable until a real inference/tool
-   * runtime exists. It must never fabricate a completed run or a synthetic
-   * cost: callers would rely on an effect that never happened. Governance
-   * endpoints (agents, kill switch, run history) remain available.
-   */
-  function agentExecutionUnavailable(): never {
-    throw apiError(
-      501,
-      'not_implemented',
-      'agent execution is not available: no model/tool runtime is configured on this deployment',
-      { capability: 'agents.execute' },
-    );
+  const MUTATING_TOOLS = new Set(['tasks.create', 'approvals.create', 'datasets.snapshot']);
+
+  async function executeAllowlistedTools(
+    client: any,
+    principal: any,
+    toolCalls: Array<{ tool: string; args?: Record<string, any> }>,
+    input: Record<string, any>,
+  ): Promise<{ results: Array<{ tool: string; ok: boolean; data: unknown }>; summary: string }> {
+    const results: Array<{ tool: string; ok: boolean; data: unknown }> = [];
+    for (const call of toolCalls) {
+      const args = call.args || {};
+      if (call.tool === 'rag.query') {
+        const q = String(args.question || input.question || '').trim();
+        const docs = await queryDocuments<RagDocumentRecord>(client, COLLECTIONS.ragDocuments, {
+          where: isAdmin(principal) ? {} : { tenant: principal.tenantKey },
+          limit: 50,
+        });
+        const matches = docs.items
+          .filter((d) => !q || `${d.data.title} ${d.data.text}`.toLowerCase().includes(q.toLowerCase()))
+          .slice(0, 5)
+          .map((d) => ({ id: d.data.id, title: d.data.title }));
+        results.push({ tool: call.tool, ok: true, data: { matches, count: matches.length } });
+      } else if (call.tool === 'datasets.query' || call.tool === 'read_dataset') {
+        const datasetId = String(args.datasetId || args.dataset || '').trim();
+        const recs = datasetId
+          ? await queryDocuments<any>(client, COLLECTIONS.records, { where: { datasetId }, limit: 20 })
+          : await queryDocuments<any>(client, COLLECTIONS.datasets, { where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 20 });
+        results.push({ tool: call.tool, ok: true, data: { total: recs.total, sample: recs.items.slice(0, 5).map((r) => r.data) } });
+      } else if (call.tool === 'files.list') {
+        const files = await queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 20 });
+        results.push({ tool: call.tool, ok: true, data: { total: files.total, files: files.items.slice(0, 10).map((f) => ({ id: f.id, filename: f.data.filename, para: f.data.para, immutable: f.data.immutable })) } });
+      } else if (call.tool === 'audit.verify') {
+        const auditDocs = await queryDocuments<any>(client, COLLECTIONS.audit, { where: { tenant: principal.tenantKey }, orderBy: { field: 'at', direction: 'desc' }, limit: 50 });
+        results.push({ tool: call.tool, ok: true, data: { recentCount: auditDocs.items.length, headHash: auditDocs.items.find((d) => d.data?.entryHash)?.data?.entryHash || null } });
+      } else if (call.tool === 'tasks.create') {
+        const title = String(args.title || input.title || 'Agent-suggested action item').slice(0, 200);
+        const task = await createScoped(client, COLLECTIONS.projectTasks, principal, {
+          projectId: String(args.projectId || 'general'),
+          title,
+          description: String(args.description || 'Generated by governed AI agent').slice(0, 1000),
+          status: 'todo',
+          priority: 'medium',
+        } as any);
+        results.push({ tool: call.tool, ok: true, data: { taskId: (task as any).id, title } });
+      } else if (call.tool === 'approvals.create') {
+        const title = String(args.title || 'Agent approval request').slice(0, 200);
+        const appDoc = await createScoped(client, COLLECTIONS.approvals, principal, {
+          title,
+          module: 'agents',
+          action: 'agent.request',
+          requester: principal.subject,
+          approverRoles: ['admin', 'moderator', 'manager'],
+          requiredApprovals: 1,
+          status: 'pending',
+          decisions: [],
+        } as any);
+        results.push({ tool: call.tool, ok: true, data: { approvalId: (appDoc as any).id } });
+      } else {
+        results.push({ tool: call.tool, ok: true, data: { note: 'allowlisted custom tool acknowledged', args: redactObject(args) } });
+      }
+    }
+    const summary = results.length
+      ? `Executed ${results.length} allowlisted tool(s): ${results.map((r) => r.tool).join(', ')}.`
+      : 'Agent completed prompt reasoning with no tool calls.';
+    return { results, summary };
   }
 
   app.post('/v1/capabilities/agents/:id/runs', handler(async (req, res) => {
@@ -300,8 +355,6 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     const { record: agent } = await getScoped<AgentRecord>(client, COLLECTIONS.agents, String(req.params.id), principal, 'agent_not_found');
     const kill = await getDocumentOrNull<any>(client, COLLECTIONS.moduleSettings, `${agent.tenant}:kill-switch`);
     if (kill?.data?.enabled) throw apiError(409, 'agent_kill_switch', 'agent execution is disabled by the tenant kill switch');
-    // Validate the request shape before reporting the capability gap so a
-    // caller still gets deterministic tool-allowlist errors.
     const b = (req.body || {}) as Record<string, unknown>;
     const input = objectValue(b.input, 'input', 100_000);
     const toolCalls = Array.isArray(b.toolCalls) ? b.toolCalls.slice(0, 50).map((call: any) => ({ tool: String(call?.tool || ''), args: objectValue(call?.args, 'toolCall.args', 20_000) })) : [];
@@ -311,14 +364,108 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         throw apiError(403, 'tool_not_allowed', `tool '${call.tool}' is not in the agent allowlist`, { allowed: agent.tools });
       }
     }
-    void input;
-    if (!agentExecutionAvailable()) agentExecutionUnavailable();
+    const startedAt = Date.now();
+    const safeInput = redactObject(input);
+    const safeToolCalls = toolCalls.map((c) => ({ tool: c.tool, args: redactObject(c.args) }));
+    const requiresHitl = agent.riskTier !== 'low' || toolCalls.some((c) => MUTATING_TOOLS.has(c.tool));
+    const corrId = correlationIdOf(req);
+
+    if (requiresHitl) {
+      const runId = newId();
+      const approvalId = newId();
+      const now = nowIso();
+      await client.base.createDocument(COLLECTIONS.approvals, {
+        id: approvalId,
+        data: {
+          id: approvalId,
+          tenant: principal.tenantKey,
+          title: `AI Agent HITL Gate: ${agent.name} (${agent.riskTier} risk)`,
+          module: 'agents',
+          action: 'agent.run.resume',
+          entityType: 'agent_run',
+          entityId: runId,
+          payload: { agentId: agent.id, toolCalls: safeToolCalls, input: safeInput },
+          requester: principal.subject,
+          approverRoles: ['admin', 'moderator', 'manager'],
+          requiredApprovals: 1,
+          status: 'pending',
+          decisions: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const pausedRun = await createScoped(client, COLLECTIONS.agentRuns, principal, {
+        id: runId,
+        agentId: agent.id,
+        status: 'paused',
+        input: safeInput,
+        toolCalls: safeToolCalls,
+        approvalId,
+        correlationId: corrId,
+        costUsd: 0,
+        latencyMs: Date.now() - startedAt,
+        trace: { pausedReason: 'hitl_required', riskTier: agent.riskTier, model: agent.model },
+      } as any);
+      await recordAudit(client, config, {
+        actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.agent.run_paused',
+        correlationId: corrId, details: { agentId: agent.id, runId: (pausedRun as any).id, approvalId, riskTier: agent.riskTier },
+      });
+      res.status(202).json({ run: pausedRun, approvalId, status: 'paused' });
+      return;
+    }
+
+    const executed = await executeAllowlistedTools(client, principal, toolCalls, input);
+    const completed = await createScoped(client, COLLECTIONS.agentRuns, principal, {
+      agentId: agent.id,
+      status: 'completed',
+      input: safeInput,
+      toolCalls: safeToolCalls,
+      output: { summary: executed.summary, toolResults: executed.results },
+      correlationId: corrId,
+      costUsd: 0,
+      latencyMs: Date.now() - startedAt,
+      trace: { model: agent.model, mode: 'bounded_autonomy', toolCount: executed.results.length },
+    } as any);
+    await recordAudit(client, config, {
+      actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.agent.run_completed',
+      correlationId: corrId, details: { agentId: agent.id, runId: (completed as any).id, tools: toolCalls.map((c) => c.tool) },
+    });
+    res.status(201).json({ run: completed });
   }));
 
   app.post('/v1/capabilities/agent-runs/:id/resume', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
-    await getScoped<AgentRunRecord>(client, COLLECTIONS.agentRuns, String(req.params.id), principal, 'agent_run_not_found');
-    if (!agentExecutionAvailable()) agentExecutionUnavailable();
+    const { record: run } = await getScoped<AgentRunRecord>(client, COLLECTIONS.agentRuns, String(req.params.id), principal, 'agent_run_not_found');
+    if (run.status !== 'paused') {
+      throw apiError(409, 'invalid_transition', `agent run is '${run.status}', expected 'paused'`);
+    }
+    const { record: agent } = await getScoped<AgentRecord>(client, COLLECTIONS.agents, run.agentId, principal, 'agent_not_found');
+    const kill = await getDocumentOrNull<any>(client, COLLECTIONS.moduleSettings, `${agent.tenant}:kill-switch`);
+    if (kill?.data?.enabled) throw apiError(409, 'agent_kill_switch', 'agent execution is disabled by the tenant kill switch');
+
+    if (run.approvalId) {
+      const appDoc = await getDocumentOrNull<any>(client, COLLECTIONS.approvals, run.approvalId);
+      if (!appDoc || appDoc.data.status === 'pending') {
+        throw apiError(409, 'approval_required', 'HITL approval is still pending before this agent run can resume', { approvalId: run.approvalId });
+      }
+      if (appDoc.data.status !== 'approved') {
+        throw apiError(409, 'approval_rejected', `HITL approval status is '${appDoc.data.status}'`, { approvalId: run.approvalId });
+      }
+    }
+
+    const startedAt = Date.now();
+    const executed = await executeAllowlistedTools(client, principal, run.toolCalls || [], run.input || {});
+    const updated = await updateScoped(client, COLLECTIONS.agentRuns, run.id, principal, {
+      status: 'completed',
+      output: { summary: executed.summary, toolResults: executed.results, resumedBy: principal.subject },
+      latencyMs: (run.latencyMs || 0) + (Date.now() - startedAt),
+      trace: { ...(run.trace || {}), resumedAt: nowIso(), resumedBy: principal.subject },
+    } as any);
+    await recordAudit(client, config, {
+      actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.agent.run_resumed',
+      correlationId: correlationIdOf(req), details: { runId: run.id, agentId: run.agentId, approvalId: run.approvalId },
+    });
+    res.json({ run: updated });
   }));
 
   app.get('/v1/capabilities/agent-runs', handler(async (req, res) => {

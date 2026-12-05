@@ -1,11 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
 import {
   studioActionError,
   safeActionPath,
   actionReferenceErrors,
   type StudioAction,
 } from "./studioActions";
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 VKU.VIC
 /**
  * Workspace plugin schema, defensive validation and strict response parsing.
  *
@@ -23,6 +23,7 @@ export const CAPABILITY_MODULES = [
   "chat",
   "inbox",
   "workspace",
+  "drive",
   "people",
   "projects",
   "tasks",

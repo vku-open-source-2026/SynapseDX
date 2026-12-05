@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Code2, Play, Square, Check, Terminal } from "lucide-react";
 import { Modal, ModalError } from "../../../components/Modal";
-import { Button } from "../../../components/ui";
+import { Button, ConfirmDialog } from "../../../components/ui";
 import { CodeEditor } from "../../../components/workspaces/CodeEditor";
 import {
   CodeWidget,
@@ -40,6 +40,7 @@ export function CodeStudio({
   const [logs, setLogs] = useState<StudioLog[]>([]),
     [example, setExample] = useState("interactive");
   const [view, setView] = useState<"files" | "preview" | "result">("files");
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const inputs = widgets.filter((w) =>
     ["metric", "table", "chart", "list", "map", "kanban", "timeline"].includes(
       w.type,
@@ -48,11 +49,10 @@ export function CodeStudio({
   const actions = widgets.filter((w) => w.type === "form");
   const initial = JSON.stringify(widget.code || STARTER_CODE);
   const close = () => {
-    if (
-      JSON.stringify(source) !== initial &&
-      !window.confirm("Discard unapplied code changes?")
-    )
+    if (JSON.stringify(source) !== initial) {
+      setConfirmDiscard(true);
       return;
+    }
     setOpen(false);
     setRun(null);
   };
@@ -205,13 +205,25 @@ export function CodeStudio({
           aria-label="Studio panes"
           className="mb-4 flex gap-1 xl:hidden"
         >
-          {(["files", "preview", "result"] as const).map((name) => (
+          {(["files", "preview", "result"] as const).map((name, idx, allPanes) => (
             <button
               key={name}
+              type="button"
               role="tab"
               aria-selected={view === name}
+              aria-controls={`code-studio-pane-${name}`}
+              tabIndex={view === name ? 0 : -1}
               onClick={() => setView(name)}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${view === name ? "bg-indigo-100 text-indigo-700" : "text-dx-muted"}`}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setView(allPanes[(idx + 1) % allPanes.length]);
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setView(allPanes[(idx - 1 + allPanes.length) % allPanes.length]);
+                }
+              }}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${view === name ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200" : "text-dx-muted"}`}
             >
               {name}
             </button>
@@ -219,6 +231,7 @@ export function CodeStudio({
         </div>
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(260px,0.8fr)]">
           <div
+            id="code-studio-pane-files"
             className={`max-h-[80vh] min-w-0 overflow-auto ${view === "files" ? "" : "hidden"} xl:block`}
           >
             <div
@@ -227,13 +240,25 @@ export function CodeStudio({
               aria-label="Code files"
             >
               {(["html", "css", "javascript", "fixtures"] as const).map(
-                (name) => (
+                (name, idx, allFiles) => (
                   <button
                     key={name}
+                    type="button"
                     role="tab"
                     aria-selected={file === name}
+                    aria-controls="code-studio-editor"
+                    tabIndex={file === name ? 0 : -1}
                     onClick={() => setFile(name)}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${file === name ? "bg-indigo-100 text-indigo-700" : "text-dx-muted"}`}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight") {
+                        e.preventDefault();
+                        setFile(allFiles[(idx + 1) % allFiles.length]);
+                      } else if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        setFile(allFiles[(idx - 1 + allFiles.length) % allFiles.length]);
+                      }
+                    }}
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${file === name ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200" : "text-dx-muted"}`}
                   >
                     {name === "fixtures"
                       ? "Preview data"
@@ -244,7 +269,8 @@ export function CodeStudio({
                 ),
               )}
             </div>
-            <CodeEditor
+            <div id="code-studio-editor">
+              <CodeEditor
               language={file === "fixtures" ? "json" : file}
               label={
                 file === "fixtures" ? "Preview data JSON" : `${file} source`
@@ -255,7 +281,8 @@ export function CodeStudio({
                   ? setFixtures(value)
                   : setSource({ ...source, [file]: value })
               }
-            />
+              />
+            </div>
             <details className="mt-3 rounded-xl border border-dx-line p-3" open>
               <summary className="cursor-pointer text-xs font-semibold">
                 Data & action bindings
@@ -333,6 +360,7 @@ export function CodeStudio({
             </details>
           </div>
           <div
+            id="code-studio-pane-preview"
             className={`max-h-[80vh] min-w-0 space-y-3 overflow-auto ${view === "preview" ? "" : "hidden"} xl:block`}
           >
             <div className="flex items-center justify-between text-xs font-semibold">
@@ -358,6 +386,7 @@ export function CodeStudio({
             )}
           </div>
           <div
+            id="code-studio-pane-result"
             className={`max-h-[80vh] min-w-0 space-y-3 overflow-auto ${view === "result" ? "" : "hidden"} xl:block`}
           >
             <p className="text-xs font-semibold">Result & console</p>
@@ -421,6 +450,19 @@ export function CodeStudio({
           </div>
         </div>
       </Modal>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard unapplied code changes?"
+        message="You edited code in Code Studio that has not been applied to this widget yet."
+        label="Discard changes"
+        danger
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          setOpen(false);
+          setRun(null);
+        }}
+      />
     </>
   );
 }

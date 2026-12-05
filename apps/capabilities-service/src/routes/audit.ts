@@ -13,7 +13,7 @@ import { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import { parsePagination, setPageHeaders, stringParam } from '../pagination';
-import { AuditRecord, COLLECTIONS, queryDocuments } from '../platform';
+import { AuditRecord, COLLECTIONS, collectAll, queryDocuments, verifyAuditChain } from '../platform';
 import { readContext } from './shared';
 
 function usageFilter(req: import('express').Request): Record<string, unknown> {
@@ -63,6 +63,54 @@ export function registerAuditRoutes(app: Express, config: ServiceConfig): void {
       limit: pagination.limit,
       offset: pagination.offset,
       nextCursor: result.nextCursor,
+    });
+  }));
+
+  app.get('/v1/capabilities/audit/verify', handler(async (req, res) => {
+    const { caller, principal, client } = await readContext(req, config);
+    if (!caller.authenticated || !principal) throw apiError(401, 'unauthorized', 'audit verification requires a verified credential');
+    const requestedTenant = stringParam(req.query.tenant, 120);
+    const tenant = isAdmin(principal) && requestedTenant ? requestedTenant : principal.tenantKey;
+    const docs = await collectAll<AuditRecord>(client, COLLECTIONS.audit, {
+      where: { tenant },
+      orderBy: { field: 'at', direction: 'desc' },
+    }, 500, 10_000);
+    const verification = verifyAuditChain(docs.map((item) => item.data));
+    res.setHeader('cache-control', 'no-store');
+    res.json({ tenant, ...verification });
+  }));
+
+  app.get('/v1/capabilities/audit/export', handler(async (req, res) => {
+    const { caller, principal, client } = await readContext(req, config);
+    if (!caller.authenticated || !principal) throw apiError(401, 'unauthorized', 'audit export requires a verified credential');
+    const format = String(req.query.format || 'json').toLowerCase();
+    const where = isAdmin(principal) && req.query.tenant ? { tenant: String(req.query.tenant) } : isAdmin(principal) ? undefined : { tenant: principal.tenantKey };
+    const docs = await collectAll<AuditRecord>(client, COLLECTIONS.audit, {
+      ...(where ? { where } : {}),
+      orderBy: { field: 'at', direction: 'desc' },
+    }, 500, 5000);
+    const items = docs.map((item) => item.data);
+    const chain = verifyAuditChain(items);
+    if (format === 'csv') {
+      const headers = ['id', 'at', 'actor', 'tenant', 'action', 'datasetId', 'recordId', 'correlationId', 'prevHash', 'entryHash'];
+      const esc = (v: unknown) => {
+        const s = String(v ?? '');
+        const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+      };
+      const csv = [headers.join(','), ...items.map((r) => headers.map((h) => esc((r as any)[h])).join(','))].join('\n');
+      res.setHeader('content-type', 'text/csv; charset=utf-8');
+      res.setHeader('content-disposition', 'attachment; filename="synapsedx-cold-audit.csv"');
+      if (chain.headHash) res.setHeader('x-audit-head-hash', chain.headHash);
+      res.send(csv);
+      return;
+    }
+    res.setHeader('cache-control', 'no-store');
+    res.json({
+      exportedAt: new Date().toISOString(),
+      chain,
+      total: items.length,
+      items,
     });
   }));
 

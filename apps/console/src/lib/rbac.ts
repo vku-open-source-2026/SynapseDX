@@ -114,12 +114,12 @@ export function navigationFor(context: ManagementContext | null): NavItem[] {
   return items;
 }
 
-const GROUP_ORDER: NavGroup[] = ['control', 'H', 'D', 'P', 'I', 'studio'];
+const GROUP_ORDER: NavGroup[] = ['control', 'H', 'P', 'D', 'I', 'studio'];
 const GROUP_VIEW_ORDER: Partial<Record<NavGroup, ConsoleView[]>> = {
   control: ['overview', 'modules'],
   H: ['team'],
-  D: ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],
   P: ['approvals', 'workflows'],
+  D: ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],
   studio: ['workspaces', 'settings'],
 };
 

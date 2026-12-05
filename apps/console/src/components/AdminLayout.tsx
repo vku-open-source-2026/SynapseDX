@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { useAuthStore } from "../stores/authStore";
 import { Sidebar } from "./Sidebar";
@@ -9,31 +9,32 @@ import { Footer } from "./Footer";
 import { Toaster } from "./Toaster";
 import { Skeleton, Button } from "./ui";
 import { hasManagementAccess } from "../lib/landing";
-import { useI18n } from "../lib/i18n-context";
+import { useI18n, useAdminT } from "../lib/i18n-context";
 
 /** Protected console shell: session gate + admin layout + outbox health. */
 export function AdminLayout() {
   const location = useLocation();
   const { m } = useI18n();
+  const t = useAdminT();
   const { session, context, status, fetchContext } = useAuthStore();
-  const [checkedAt, setCheckedAt] = useState(() => new Date());
 
-  const didFetch = useRef(false);
+  const fetchedForToken = useRef<string | null>(null);
   useEffect(() => {
-    if (!didFetch.current) {
-      didFetch.current = true;
-      void fetchContext();
+    if (!session) {
+      fetchedForToken.current = null;
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session === null]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setCheckedAt(new Date()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+    if (status === "ready" && context) {
+      fetchedForToken.current = session.obtainedAt;
+      return;
+    }
+    if (fetchedForToken.current === session.obtainedAt) return;
+    fetchedForToken.current = session.obtainedAt;
+    void fetchContext();
+  }, [session, status, context, fetchContext]);
 
   if (!session) {
-    return <Navigate to="/login" search={{ redirect: location.pathname + location.search + location.hash }} />;
+    return <Navigate to="/login" search={{ redirect: location.href }} replace />;
   }
 
   if (status === "unavailable") {
@@ -88,10 +89,16 @@ export function AdminLayout() {
 
   return (
     <div className="flex h-full overflow-hidden bg-dx-bg text-dx-fg">
+      <a
+        href="#admin-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-dx-surface focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-dx-fg focus:shadow-lg focus:ring-2 focus:ring-dx-accent"
+      >
+        {t("Chuyển tới nội dung chính", "Skip to main content")}
+      </a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar context={ready ? context : null} />
-        <main id="admin-main" className="min-w-0 flex-1 overflow-y-auto">
+        <main id="admin-main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto focus:outline-none">
           {ready ? (
             <div
               className={
@@ -114,7 +121,7 @@ export function AdminLayout() {
             </div>
           )}
         </main>
-        <Footer checkedAt={checkedAt} />
+        <Footer />
       </div>
       <Toaster />
     </div>

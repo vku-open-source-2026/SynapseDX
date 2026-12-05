@@ -3,16 +3,21 @@
 /** Reports lane: saved queries, creation, visual tables/KPI cards, CSV export and dashboards. */
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Play, FileDown, LayoutDashboard, Plus, Code2 } from 'lucide-react';
+import { Play, FileDown, LayoutDashboard, Plus, Code2, BarChart3, FilterX } from 'lucide-react';
+import { DssChart, DssIndicatorBadge } from '../../../components/ui/DssChart';
 import { api } from '../../../lib/api';
+import { formatApiError } from '../../../lib/httpClient';
 import { relativeTime, previewJson } from '../../../lib/format';
+import { useAdminT } from '../../../lib/i18n-context';
 import { useToastStore } from '../../../stores/toastStore';
 import {
   Card,
   CardHeader,
   EmptyState,
   Button,
+  SmallButton,
   Field,
+  Skeleton,
   TableShell,
   Thead,
   Th,
@@ -29,45 +34,85 @@ interface ReportItem {
   name: string;
   kind?: string;
   datasetId?: string;
+  indicatorRole?: 'leading' | 'lagging' | 'operational';
   schedule?: { cron?: string } | null;
 }
 interface DashboardItem {
   id: string;
   name: string;
+  shareId?: string;
   widgets?: unknown[];
 }
 interface Widget {
   title?: string;
   reportId?: string;
-  report?: { kind?: string; name?: string };
+  report?: { kind?: string; name?: string; indicatorRole?: 'leading' | 'lagging' | 'operational' };
   error?: string;
   rows?: unknown;
 }
 interface ReportRunResult {
-  report?: { name?: string; kind?: string };
+  report?: { name?: string; kind?: string; indicatorRole?: 'leading' | 'lagging' | 'operational' };
   total?: number;
   generatedAt?: string;
   rows?: unknown;
 }
 
-function StructuredReportRows({ rows, kind }: { rows: unknown; kind?: string }) {
-  const [showRaw, setShowRaw] = useState(false);
-  const arr = Array.isArray(rows) ? rows : [];
-  const first = arr[0] && typeof arr[0] === 'object' ? (arr[0] as Record<string, unknown>) : null;
+function StructuredReportRows({
+  rows,
+  kind,
+  activeLabel,
+  onSelectLabel,
+}: {
+  rows: unknown;
+  kind?: string;
+  activeLabel?: string;
+  onSelectLabel?: (label: string) => void;
+}) {
+  const [view, setView] = useState<'chart' | 'table' | 'raw'>(
+    kind === 'bar' || kind === 'trend' || kind === 'metric' ? 'chart' : 'table',
+  );
+  const arr = (Array.isArray(rows) ? rows : []) as Array<Record<string, unknown>>;
+  const filteredArr = activeLabel
+    ? arr.filter((r) =>
+        Object.values(r).some((v) => String(v ?? '').toLowerCase() === activeLabel.toLowerCase()),
+      )
+    : arr;
+  const first = filteredArr[0] && typeof filteredArr[0] === 'object' ? filteredArr[0] : null;
   const cols = first ? Object.keys(first).slice(0, 7) : [];
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-1.5">
         <button
           type="button"
-          onClick={() => setShowRaw((prev) => !prev)}
-          className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-muted hover:text-dx-fg"
+          onClick={() => setView('chart')}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${view === 'chart' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-dx-line text-dx-muted'}`}
         >
-          <Code2 size={12} /> {showRaw ? 'Xem bảng trực quan' : 'Xem JSON thô'}
+          <BarChart3 size={12} /> Biểu đồ DSS
+        </button>
+        <button
+          type="button"
+          onClick={() => setView('table')}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${view === 'table' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-dx-line text-dx-muted'}`}
+        >
+          Bảng
+        </button>
+        <button
+          type="button"
+          onClick={() => setView('raw')}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${view === 'raw' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-dx-line text-dx-muted'}`}
+        >
+          <Code2 size={12} /> JSON
         </button>
       </div>
-      {showRaw || !arr.length || !cols.length ? (
+      {view === 'chart' && filteredArr.length > 0 ? (
+        <DssChart
+          kind={kind === 'trend' ? 'line' : kind || 'bar'}
+          rows={filteredArr}
+          activeLabel={activeLabel}
+          onSelectLabel={onSelectLabel}
+        />
+      ) : view === 'raw' || !filteredArr.length || !cols.length ? (
         <pre className="max-h-96 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-[11px] leading-5 text-slate-100">
           {previewJson(rows, 4000)}
         </pre>
@@ -86,7 +131,7 @@ function StructuredReportRows({ rows, kind }: { rows: unknown; kind?: string }) 
             ))}
           </Thead>
           <tbody>
-            {arr.slice(0, 30).map((row, idx) => {
+            {filteredArr.slice(0, 30).map((row, idx) => {
               const rec = (row ?? {}) as Record<string, unknown>;
               return (
                 <Tr key={idx}>
@@ -117,6 +162,7 @@ function StructuredReportRows({ rows, kind }: { rows: unknown; kind?: string }) 
 export function ReportsModule() {
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
+  const t = useAdminT();
   const reports = useQuery({
     queryKey: ['reports'],
     queryFn: () => api.get<{ items?: ReportItem[] }>('/v1/capabilities/reports'),
@@ -142,13 +188,20 @@ export function ReportsModule() {
   const [openDashboard, setOpenDashboard] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<{ dashboard?: { name?: string }; widgets?: Widget[] } | null>(null);
   const [dashboardBusy, setDashboardBusy] = useState(false);
+  const [crossFilter, setCrossFilter] = useState<string | undefined>(undefined);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<'table' | 'metric' | 'bar' | 'trend'>('bar');
+  const [newIndicatorRole, setNewIndicatorRole] = useState<'leading' | 'lagging' | 'operational'>('leading');
   const [newDatasetId, setNewDatasetId] = useState('');
   const [newGroupBy, setNewGroupBy] = useState('status');
   const [createBusy, setCreateBusy] = useState(false);
+
+  const [createDashOpen, setCreateDashOpen] = useState(false);
+  const [dashName, setDashName] = useState('');
+  const [selectedReportIds, setSelectedReportIds] = useState<string[]>([]);
+  const [dashCreateBusy, setDashCreateBusy] = useState(false);
 
   const runReport = async (report: ReportItem) => {
     setRunBusy(report.id);
@@ -156,7 +209,7 @@ export function ReportsModule() {
       const result = await api.post<ReportRunResult>(`/v1/capabilities/reports/${encodeURIComponent(report.id)}/run`, {});
       setRunResult(result);
     } catch (failure) {
-      push((failure as Error)?.message || 'The report could not be run.', 'bad');
+      push(formatApiError(failure, t('Không thể chạy báo cáo.', 'The report could not be run.')), 'bad');
     } finally {
       setRunBusy(null);
     }
@@ -175,9 +228,9 @@ export function ReportsModule() {
       link.download = `report-${report.id}.csv`;
       link.click();
       URL.revokeObjectURL(link.href);
-      push('CSV export generated.');
+      push(t('Đã xuất tệp CSV.', 'CSV export generated.'));
     } catch (failure) {
-      push((failure as Error)?.message || 'The export could not be generated.', 'bad');
+      push(formatApiError(failure, t('Không thể xuất báo cáo.', 'The export could not be generated.')), 'bad');
     } finally {
       setRunBusy(null);
     }
@@ -193,7 +246,7 @@ export function ReportsModule() {
       );
       setDashboardData(result);
     } catch (failure) {
-      push((failure as Error)?.message || 'The dashboard could not be loaded.', 'bad');
+      push(formatApiError(failure, t('Không thể tải dashboard.', 'The dashboard could not be loaded.')), 'bad');
       setDashboardData({ dashboard: { name: dashboard.name }, widgets: [] });
     } finally {
       setDashboardBusy(false);
@@ -209,6 +262,7 @@ export function ReportsModule() {
       await api.post('/v1/capabilities/reports', {
         name: newName.trim(),
         kind: newKind,
+        indicatorRole: newIndicatorRole,
         ...(ds ? { datasetId: ds } : {}),
         query:
           newKind === 'metric'
@@ -218,13 +272,41 @@ export function ReportsModule() {
               : { limit: 100 },
       });
       void queryClient.invalidateQueries({ queryKey: ['reports'] });
-      push(`Đã tạo báo cáo "${newName.trim()}".`);
+      push(t(`Đã tạo báo cáo "${newName.trim()}".`, `Created report "${newName.trim()}".`));
       setNewName('');
       setCreateOpen(false);
     } catch (failure) {
-      push((failure as Error)?.message || 'Không thể tạo báo cáo.', 'bad');
+      push(formatApiError(failure, t('Không thể tạo báo cáo.', 'The report could not be created.')), 'bad');
     } finally {
       setCreateBusy(false);
+    }
+  };
+
+  const createDashboard = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!dashName.trim() || dashCreateBusy) return;
+    setDashCreateBusy(true);
+    try {
+      const widgets = selectedReportIds.map((rid) => {
+        const rep = reportRows.find((r) => r.id === rid);
+        return {
+          reportId: rid,
+          title: rep?.name || rid,
+        };
+      });
+      await api.post('/v1/capabilities/dashboards', {
+        name: dashName.trim(),
+        widgets,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['dashboards'] });
+      setDashName('');
+      setSelectedReportIds([]);
+      setCreateDashOpen(false);
+      push(t('Đã tạo Bảng điều khiển DSS mới.', 'Executive DSS Dashboard created.'));
+    } catch (failure) {
+      push(formatApiError(failure, t('Không thể tạo Dashboard.', 'Failed to create dashboard.')), 'bad');
+    } finally {
+      setDashCreateBusy(false);
     }
   };
 
@@ -232,23 +314,32 @@ export function ReportsModule() {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
-          <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
+          <h2 className="text-lg font-semibold tracking-tight text-dx-fg">
             Reports and dashboards
           </h2>
-          <p className="text-sm text-slate-500 dark:text-dx-muted">
-            Saved queries are permission-checked on every run; exports are idempotent and audited.
+          <p className="text-sm text-dx-muted">
+            {t(
+              'Truy vấn đã lưu được kiểm tra quyền ở mỗi lần chạy; xuất CSV đảm bảo idempotent và ghi audit log.',
+              'Saved queries are permission-checked on every run; exports are idempotent and audited.',
+            )}
           </p>
         </div>
-        <Button variant="primary" onClick={() => setCreateOpen(true)}>
-          <Plus size={14} /> Tạo báo cáo đã lưu
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="ghost" onClick={() => setCreateDashOpen(true)}>
+            <LayoutDashboard size={14} aria-hidden="true" /> {t('Tạo Dashboard DSS', 'New DSS Dashboard')}
+          </Button>
+          <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
+            <Plus size={14} aria-hidden="true" /> {t('Tạo báo cáo đã lưu', 'Create saved report')}
+          </Button>
+        </div>
       </div>
 
       <Card className="overflow-hidden">
         {reports.isLoading ? (
           <div className="grid gap-3 px-5 py-6">
-            <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
           </div>
         ) : reports.isError ? (
           <div className="px-5 py-6">
@@ -256,7 +347,7 @@ export function ReportsModule() {
               title="Reports could not be loaded"
               message={(reports.error as Error)?.message}
               action={
-                <Button variant="primary" onClick={() => void reports.refetch()}>
+                <Button type="button" variant="primary" onClick={() => void reports.refetch()}>
                   Retry
                 </Button>
               }
@@ -266,10 +357,10 @@ export function ReportsModule() {
           <div className="px-5 py-6">
             <EmptyState
               title="No reports yet"
-              message="Tạo truy vấn báo cáo đầu tiên trên dataset của tổ chức."
+              message={t('Tạo truy vấn báo cáo đầu tiên trên dataset của tổ chức.', 'Create the first saved query on an organization dataset.')}
               action={
-                <Button variant="primary" onClick={() => setCreateOpen(true)}>
-                  <Plus size={14} /> Tạo báo cáo
+                <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
+                  <Plus size={14} aria-hidden="true" /> {t('Tạo báo cáo', 'Create report')}
                 </Button>
               }
             />
@@ -279,15 +370,18 @@ export function ReportsModule() {
             <Thead>
               <Th>Report</Th>
               <Th>Schedule</Th>
-              <Th />
+              <Th>Actions</Th>
             </Thead>
             <tbody>
               {reportRows.map((report) => (
                 <Tr key={report.id}>
                   <Td>
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-900 dark:text-dx-fg">{report.name}</p>
-                      <p className="text-xs text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate font-semibold text-dx-fg">{report.name}</p>
+                        <DssIndicatorBadge role={report.indicatorRole} />
+                      </div>
+                      <p className="text-xs text-dx-muted">
                         {report.kind} · {report.datasetId || 'no dataset'}
                       </p>
                     </div>
@@ -295,24 +389,20 @@ export function ReportsModule() {
                   <Td className="font-mono text-xs">{report.schedule?.cron || 'manual'}</Td>
                   <Td>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                      <SmallButton
                         data-action="report-run"
                         disabled={runBusy === report.id}
                         onClick={() => void runReport(report)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                       >
-                        <Play size={12} /> Run
-                      </button>
-                      <button
-                        type="button"
+                        <Play size={12} aria-hidden="true" /> Run
+                      </SmallButton>
+                      <SmallButton
                         data-action="report-export"
                         disabled={runBusy === report.id}
                         onClick={() => void exportReport(report)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                       >
-                        <FileDown size={12} /> Export CSV
-                      </button>
+                        <FileDown size={12} aria-hidden="true" /> Export CSV
+                      </SmallButton>
                     </div>
                   </Td>
                 </Tr>
@@ -326,7 +416,7 @@ export function ReportsModule() {
         <CardHeader eyebrow="DASHBOARDS" title="Decision views" />
         {dashboards.isLoading ? (
           <div className="grid gap-3 px-5 py-6">
-            <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            <Skeleton className="h-12 w-full" />
           </div>
         ) : dashboards.isError ? (
           <div className="px-5 py-6">
@@ -334,35 +424,33 @@ export function ReportsModule() {
               title="Dashboards could not be loaded"
               message={(dashboards.error as Error)?.message}
               action={
-                <Button variant="primary" onClick={() => void dashboards.refetch()}>
+                <Button type="button" variant="primary" onClick={() => void dashboards.refetch()}>
                   Retry
                 </Button>
               }
             />
           </div>
         ) : dashboardRows.length === 0 ? (
-          <div className="px-5 pb-6 text-sm text-slate-500">No dashboards yet.</div>
+          <div className="px-5 pb-6 text-sm text-dx-muted">No dashboards yet.</div>
         ) : (
           <TableShell>
             <Thead>
               <Th>Dashboard</Th>
               <Th>Widgets</Th>
-              <Th />
+              <Th>Actions</Th>
             </Thead>
             <tbody>
               {dashboardRows.map((dashboard) => (
                 <Tr key={dashboard.id}>
-                  <Td className="font-medium text-slate-800 dark:text-dx-fg">{dashboard.name}</Td>
+                  <Td className="font-medium text-dx-fg">{dashboard.name}</Td>
                   <Td className="font-mono text-xs">{dashboard.widgets?.length ?? 0}</Td>
                   <Td>
-                    <button
-                      type="button"
+                    <SmallButton
                       data-action="dashboard-open"
                       onClick={() => void openDashboardData(dashboard)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      <LayoutDashboard size={12} /> Open
-                    </button>
+                      <LayoutDashboard size={12} aria-hidden="true" /> Open
+                    </SmallButton>
                   </Td>
                 </Tr>
               ))}
@@ -371,20 +459,20 @@ export function ReportsModule() {
         )}
       </Card>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Tạo báo cáo phân tích" eyebrow="REPORTS">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} dismissible={!createBusy} title={t('Tạo báo cáo phân tích', 'Create saved report')} eyebrow="REPORTS">
         <form onSubmit={createReport} className="grid gap-3">
-          <Field label="Tên báo cáo" required>
+          <Field label={t('Tên báo cáo', 'Report name')} required>
             <input
               className={inputClassName}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="vd: Thống kê sự cố theo trạng thái xử lý"
+              placeholder={t('vd: Thống kê sự cố theo trạng thái xử lý', 'e.g. Incidents by status')}
               required
               autoFocus
             />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Dataset nguồn">
+            <Field label={t('Dataset nguồn', 'Source dataset')}>
               <select
                 className={selectClassName}
                 value={newDatasetId || datasetList[0]?.slug || datasetList[0]?.id || ''}
@@ -400,7 +488,7 @@ export function ReportsModule() {
                 })}
               </select>
             </Field>
-            <Field label="Kiểu báo cáo">
+            <Field label={t('Kiểu báo cáo', 'Report kind')}>
               <select
                 className={selectClassName}
                 value={newKind}
@@ -414,7 +502,7 @@ export function ReportsModule() {
             </Field>
           </div>
           {newKind === 'bar' || newKind === 'trend' ? (
-            <Field label="Trường phân nhóm (groupBy)">
+            <Field label={t('Trường phân nhóm (groupBy)', 'Group by field')}>
               <input
                 className={inputClassName}
                 value={newGroupBy}
@@ -423,12 +511,23 @@ export function ReportsModule() {
               />
             </Field>
           ) : null}
+          <Field label="Phân loại chỉ số (Leading / Lagging DSS)">
+            <select
+              className={selectClassName}
+              value={newIndicatorRole}
+              onChange={(e) => setNewIndicatorRole(e.target.value as 'leading' | 'lagging' | 'operational')}
+            >
+              <option value="leading">Leading (Chỉ số dẫn dắt / dự báo sớm)</option>
+              <option value="lagging">Lagging (Chỉ số kết quả / KPI đầu ra)</option>
+              <option value="operational">Operational (Vận hành chi tiết)</option>
+            </select>
+          </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>
-              Hủy
+            <Button type="button" variant="ghost" disabled={createBusy} onClick={() => setCreateOpen(false)}>
+              {t('Hủy', 'Cancel')}
             </Button>
             <Button variant="primary" type="submit" disabled={createBusy || !newName.trim()}>
-              {createBusy ? 'Đang tạo…' : 'Lưu báo cáo'}
+              {createBusy ? t('Đang tạo…', 'Creating…') : t('Lưu báo cáo', 'Save report')}
             </Button>
           </div>
         </form>
@@ -441,18 +540,64 @@ export function ReportsModule() {
         eyebrow="REPORT"
         wide
       >
-        <p className="mb-3 text-sm text-slate-500">
+        <p className="mb-3 text-sm text-dx-muted">
           {runResult?.total ?? 0} matching row{runResult?.total === 1 ? '' : 's'} · generated{' '}
           {relativeTime(runResult?.generatedAt)}
         </p>
         <StructuredReportRows rows={runResult?.rows} kind={runResult?.report?.kind} />
       </Modal>
 
+      <Modal open={createDashOpen} onClose={() => setCreateDashOpen(false)} dismissible={!dashCreateBusy} title="Tạo Bảng điều khiển DSS (Looker Replacement)" eyebrow="EXECUTIVE DSS">
+        <form onSubmit={createDashboard} className="grid gap-3">
+          <Field label="Tên Bảng điều khiển" required>
+            <input
+              className={inputClassName}
+              value={dashName}
+              onChange={(e) => setDashName(e.target.value)}
+              placeholder="vd: Dashboard Điều hành Lãnh đạo Q4"
+              required
+            />
+          </Field>
+          <Field label="Chọn các báo cáo (Leading & Lagging) đưa lên Dashboard">
+            <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-dx-line p-2.5 text-xs">
+              {reportRows.length === 0 ? (
+                <p className="text-dx-muted">Chưa có báo cáo nào. Hãy tạo báo cáo trước.</p>
+              ) : (
+                reportRows.map((rep) => {
+                  const checked = selectedReportIds.includes(rep.id);
+                  return (
+                    <label key={rep.id} className="flex items-center justify-between gap-2 rounded px-2 py-1 hover:bg-dx-subtle">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedReportIds((prev) =>
+                              e.target.checked ? [...prev, rep.id] : prev.filter((id) => id !== rep.id),
+                            )
+                          }
+                        />
+                        <span className="font-medium text-dx-fg">{rep.name}</span>
+                      </span>
+                      <DssIndicatorBadge role={rep.indicatorRole} />
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={dashCreateBusy} onClick={() => setCreateDashOpen(false)}>Hủy</Button>
+            <Button type="submit" variant="primary" disabled={dashCreateBusy || !dashName.trim()}>Tạo Dashboard</Button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal
         open={Boolean(openDashboard)}
-        onClose={() => setOpenDashboard(null)}
+        onClose={() => { setOpenDashboard(null); setCrossFilter(undefined); }}
         title={dashboardData?.dashboard?.name || 'Dashboard'}
-        eyebrow="DASHBOARD"
+        eyebrow="EXECUTIVE DSS · CROSS-FILTERING"
         wide
       >
         {dashboardBusy ? (
@@ -461,11 +606,22 @@ export function ReportsModule() {
           <p className="text-sm text-slate-500">No widgets.</p>
         ) : (
           <div className="space-y-3">
+            {crossFilter ? (
+              <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+                <span>Đang truy vấn chéo (Cross-Filter): <strong>{crossFilter}</strong></span>
+                <button type="button" onClick={() => setCrossFilter(undefined)} className="inline-flex items-center gap-1 font-semibold underline">
+                  <FilterX size={12} /> Xóa lọc
+                </button>
+              </div>
+            ) : null}
             {(dashboardData?.widgets ?? []).map((widget, index) => (
               <div key={index} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-dx-line dark:bg-dx-surface">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">
-                  {widget.report?.kind || 'widget'}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">
+                    {widget.report?.kind || 'widget'}
+                  </p>
+                  <DssIndicatorBadge role={widget.report?.indicatorRole} />
+                </div>
                 <h3 className="mt-0.5 text-base font-semibold text-slate-900 dark:text-dx-fg">
                   {widget.title || widget.report?.name || widget.reportId}
                 </h3>
@@ -473,7 +629,12 @@ export function ReportsModule() {
                   <p className="mt-1 text-sm text-red-700">{widget.error}</p>
                 ) : (
                   <div className="mt-2">
-                    <StructuredReportRows rows={widget.rows} kind={widget.report?.kind} />
+                    <StructuredReportRows
+                      rows={widget.rows}
+                      kind={widget.report?.kind}
+                      activeLabel={crossFilter}
+                      onSelectLabel={(lbl) => setCrossFilter((prev) => (prev === lbl ? undefined : lbl))}
+                    />
                   </div>
                 )}
               </div>

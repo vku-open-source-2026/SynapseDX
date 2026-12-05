@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
 import {
   actionGovernanceErrors,
   registeredBinding,
@@ -54,6 +56,7 @@ import {
   CapabilityRecord,
   collectAll,
   correlationIdOf,
+  ensureCollections,
   getDocumentOrNull,
   isConflict,
   isNotFound,
@@ -62,7 +65,7 @@ import {
   serviceClient,
 } from "../platform";
 import { loadDataset, type DatasetDocument } from "../publication";
-import { canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere } from "./shared";
+import { authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere, writeContext } from "./shared";
 import { TtlCache } from "../ttl-cache";
 import {
   WIDGET_TYPES,
@@ -4833,6 +4836,70 @@ export function registerWorkspacePluginRoutes(
       }
       res.setHeader("cache-control", "no-store");
       res.json({ items, total: items.length });
+    }),
+  );
+
+  // ---------------- Generic Tier-3 App Registry ----------------
+  app.get(
+    "/v1/capabilities/workspace-apps",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      const builtIn = [
+        { slug: "dx", name: "DX-Portal (Tổ chức)", tier: 2, builtin: true, description: "Cổng thông tin hợp nhất H-P-D-I dùng chung của tổ chức (P.A.R.A Drive, Wiki, Chat, Intake Forms, Executive DSS)." },
+        { slug: "city", name: "SynapseCity", tier: 3, builtin: true, description: "Quản trị hạ tầng đô thị, tài sản GIS, sự cố & IoT." },
+        { slug: "sos", name: "SynapseCitySOS", tier: 3, builtin: true, description: "Điều hành khẩn cấp thiên tai, EOP & cứu hộ." },
+      ];
+      const custom = await queryDocuments<Record<string, any>>(client, COLLECTIONS.workspaceApps, {
+        where: { tenant: principal.org || principal.tenantKey },
+        orderBy: { field: "createdAt", direction: "desc" },
+        limit: 200,
+      });
+      res.json({ items: [...builtIn, ...custom.items.map((d) => ({ ...d.data, builtin: false, tier: 3 }))] });
+    }),
+  );
+
+  app.post(
+    "/v1/capabilities/workspace-apps",
+    handler(async (req, res) => {
+      const { principal, client } = await writeContext(req, config);
+      await ensureCollections(client);
+      if (!isWorkspaceAdministrator(principal)) {
+        throw apiError(403, "workspace_admin_required", "registering Tier-3 applications requires an organization administrator");
+      }
+      const b = (req.body || {}) as Record<string, unknown>;
+      const slug = String(b.slug || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+      if (!slug || slug.length < 2 || slug.length > 48 || ["dx", "city", "sos"].includes(slug)) {
+        throw apiError(400, "invalid_request", "slug must be 2..48 lowercase alphanumeric characters and not override built-in dx/city/sos");
+      }
+      const name = String(b.name || "").trim().slice(0, 120);
+      if (!name) throw apiError(400, "field_required", "name is required", { field: "name" });
+      const tenant = principal.org || principal.tenantKey;
+      const id = `ws-app:${tenant}:${slug}`;
+      const existing = await getDocumentOrNull(client, COLLECTIONS.workspaceApps, id);
+      if (existing) throw apiError(409, "app_already_exists", `workspace app '${slug}' is already registered`);
+      const now = new Date().toISOString();
+      const record = {
+        id,
+        slug,
+        name,
+        description: String(b.description || "").trim().slice(0, 400),
+        baseUrl: String(b.baseUrl || "").trim().slice(0, 300),
+        roles: Array.isArray(b.roles) && b.roles.length ? b.roles.map(String).slice(0, 20) : ["admin", "manager", "operator", "viewer"],
+        resources: Array.isArray(b.resources) ? b.resources.slice(0, 50) : [],
+        tenant,
+        createdBy: principal.subject,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await client.base.createDocument(COLLECTIONS.workspaceApps, { id, data: record });
+      await recordAudit(client, config, {
+        actor: principal.subject,
+        tenant: principal.tenantKey,
+        action: "workspace.app.register",
+        correlationId: correlationIdOf(req),
+        details: { slug, name },
+      });
+      res.status(201).json({ app: { ...record, tier: 3, builtin: false } });
     }),
   );
 }

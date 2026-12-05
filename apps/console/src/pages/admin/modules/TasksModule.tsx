@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CheckCircle2, Circle, Loader2, Search, Eye, ArrowRight, UserCheck, Sparkles, CalendarDays, Users } from 'lucide-react';
 import { api } from '../../../lib/api';
-import { Button, EmptyState, inputClassName, selectClassName } from '../../../components/ui';
+import { formatApiError } from '../../../lib/httpClient';
+import { useAdminT } from '../../../lib/i18n-context';
+import { Button, EmptyState, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { Modal } from '../../../components/Modal';
 import { useAuthStore } from '../../../stores/authStore';
 import { CommonDashboard } from '../../../components/workspaces/CommonDashboard';
@@ -103,6 +105,7 @@ function historyLabel(entry: TaskHistoryEntry): string {
 export function TasksModule() {
   const client = useQueryClient();
   const context = useAuthStore((state) => state.context);
+  const t = useAdminT();
   const [search, setSearch] = useState('');
   const [title, setTitle] = useState('');
   const [project, setProject] = useState('');
@@ -164,45 +167,45 @@ export function TasksModule() {
     queryFn: () => api.get<{ items: DirectoryPerson[] }>('/v1/capabilities/people'),
     retry: false,
   });
-  // SynapseCity operators (city-users directory) — synced source of truth for
-  // who can be assigned. Published profiles are visible to app members.
-  const cityOperators = useQuery({
-    queryKey: ['city-operators'],
+  // Organization member directory & datasets (domain-agnostic Tier-2 capability APIs).
+  const orgMembers = useQuery({
+    queryKey: ['tasks-org-directory'],
     queryFn: () =>
-      api.get<{ items: CityUserRecord[] }>(
-        '/v1/capabilities/datasets/city-users/records?limit=200',
+      api.get<{ members?: Array<{ subject: string; email?: string; displayName?: string; roles?: string[] }> }>(
+        '/v1/capabilities/chat/directory',
       ),
     retry: false,
     staleTime: 60_000,
   });
-  const cityAssets = useQuery({
-    queryKey: ['city-assets-options'],
-    queryFn: async () => {
-      const items: CityUserRecord[] = [];
-      let offset = 0;
-      let total = 1;
-      while (items.length < 5000 && offset < total) {
-        const page = await api.get<{ items?: CityUserRecord[]; total?: number }>(
-          `/v1/capabilities/datasets/city-assets/records?limit=500&offset=${offset}`,
-        );
-        const batch = page.items ?? [];
-        items.push(...batch);
-        total = page.total ?? items.length;
-        if (!batch.length) break;
-        offset += batch.length;
-      }
-      return { items };
-    },
-    retry: false,
-    staleTime: 60_000,
-  });
-  const cityIncidents = useQuery({
-    queryKey: ['city-incidents-options'],
+  const orgDatasets = useQuery({
+    queryKey: ['tasks-datasets-options'],
     queryFn: () =>
-      api.get<{ items: CityUserRecord[] }>('/v1/capabilities/datasets/city-incidents/records?limit=200'),
+      api.get<Array<{ id: string; name?: string }>>('/v1/capabilities/datasets?limit=100'),
     retry: false,
     staleTime: 60_000,
   });
+  const cityOperators = useMemo(
+    () => ({
+      data: {
+        items: (orgMembers.data?.members ?? []).map((m) => ({
+          id: m.subject,
+          data: { id: m.subject, name: m.displayName || m.email || m.subject, email: m.email, role: m.roles?.[0] },
+        })) as CityUserRecord[],
+      },
+    }),
+    [orgMembers.data],
+  );
+  const cityAssets = useMemo(
+    () => ({
+      data: {
+        items: (Array.isArray(orgDatasets.data) ? orgDatasets.data : []).map((d) => ({
+          id: d.id,
+          data: { id: d.id, name: d.name || d.id },
+        })) as CityUserRecord[],
+      },
+    }),
+    [orgDatasets.data],
+  );
 
   const selectedTask = useQuery({
     queryKey: ['shared-task', selectedTaskId],
@@ -221,7 +224,7 @@ export function TasksModule() {
       await client.invalidateQueries({ queryKey: ['shared-tasks-all'] });
       if (selectedTaskId) await client.invalidateQueries({ queryKey: ['shared-task', selectedTaskId] });
     } catch (failure) {
-      setError((failure as Error).message);
+      setError(formatApiError(failure, t('Không thể cập nhật công việc.', 'Task action failed.')));
     } finally {
       setBusy(false);
     }
@@ -440,102 +443,123 @@ export function TasksModule() {
           });
         }}
       >
-        <input
-          aria-label="Task title"
-          className={`${inputClassName} min-w-48 flex-1`}
-          placeholder="What needs to get done?"
-          required
-          maxLength={240}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <select
-          aria-label="Project"
-          className={`${inputClassName} !w-auto`}
-          required
-          value={project}
-          onChange={(e) => setProject(e.target.value)}
-        >
-          <option value="">Choose project</option>
-          {projects.data?.items.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Incident liên quan"
-          className={`${inputClassName} !w-64`}
-          value={incidentId}
-          onChange={(e) => setIncidentId(e.target.value)}
-        >
-          <option value="">Không gắn incident</option>
-          {cityIncidents.data?.items.map((item) => (
-            <option key={item.id} value={item.id}>
-              {String(item.data.title || item.id)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Tài sản"
-          className={`${inputClassName} !w-56`}
-          value={assetId}
-          onChange={(e) => setAssetId(e.target.value)}
-        >
-          <option value="">Tự động từ incident / Không có</option>
-          {cityAssets.data?.items.map((item) => (
-            <option key={item.id} value={item.id}>
-              {String(item.data.name || item.data.asset_code || item.id)}
-            </option>
-          ))}
-        </select>
-        <input
-          aria-label="Location"
-          className={`${inputClassName} !w-56`}
-          placeholder="Địa chỉ / location (tự động từ incident)"
-          maxLength={500}
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-        />
-        <input
-          aria-label="Start date"
-          type="date"
-          className={`${inputClassName} !w-40`}
-          value={startDate}
-          onChange={(e) => setStartDate(e.target.value)}
-        />
-        <input
-          aria-label="Due date"
-          type="date"
-          className={`${inputClassName} !w-40`}
-          value={endDate}
-          onChange={(e) => setEndDate(e.target.value)}
-        />
-        <input
-          aria-label="Estimate hours"
-          type="number"
-          min={0}
-          max={1000}
-          className={`${inputClassName} !w-28`}
-          placeholder="Hours"
-          value={estimateHours}
-          onChange={(e) => setEstimateHours(e.target.value)}
-        />
-        <select
-          aria-label="Assignee"
-          className={`${inputClassName} !w-48`}
-          value={assignee}
-          onChange={(e) => setAssignee(e.target.value)}
-        >
-          <option value="">Unassigned</option>
-          {operatorOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label} · {roleLabel(option.role)}
-            </option>
-          ))}
-        </select>
-        <Button variant="primary" disabled={busy || !project}>
-          <Plus size={15} /> Add task
+        <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Tên công việc', 'Task title')}</span>
+          <input
+            aria-label="Task title"
+            className={inputClassName}
+            placeholder="What needs to get done?"
+            required
+            maxLength={240}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Dự án', 'Project')}</span>
+          <select
+            aria-label="Project"
+            className={`${inputClassName} !w-auto`}
+            required
+            value={project}
+            onChange={(e) => setProject(e.target.value)}
+          >
+            <option value="">Choose project</option>
+            {projects.data?.items.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Tham chiếu quy trình', 'Reference ID')}</span>
+          <input
+            aria-label="Tham chiếu liên quan"
+            className={`${inputClassName} !w-48`}
+            placeholder="Mã tham chiếu (tuỳ chọn)"
+            value={incidentId}
+            onChange={(e) => setIncidentId(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Bộ dữ liệu / Tài sản', 'Dataset / Target')}</span>
+          <select
+            aria-label="Tài sản"
+            className={`${inputClassName} !w-52`}
+            value={assetId}
+            onChange={(e) => setAssetId(e.target.value)}
+          >
+            <option value="">Không gắn bộ dữ liệu</option>
+            {cityAssets.data?.items?.map((item) => (
+              <option key={item.id} value={item.id}>
+                {String(item.data.name || item.data.asset_code || item.id)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Vị trí', 'Location')}</span>
+          <input
+            aria-label="Location"
+            className={`${inputClassName} !w-52`}
+            placeholder="Địa chỉ / location (tự động từ incident)"
+            maxLength={500}
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Ngày bắt đầu', 'Start date')}</span>
+          <input
+            aria-label="Start date"
+            type="date"
+            className={`${inputClassName} !w-40`}
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Hạn hoàn thành', 'Due date')}</span>
+          <input
+            aria-label="Due date"
+            type="date"
+            className={`${inputClassName} !w-40`}
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Ước tính (giờ)', 'Est. hours')}</span>
+          <input
+            aria-label="Estimate hours"
+            type="number"
+            min={0}
+            max={1000}
+            className={`${inputClassName} !w-24`}
+            placeholder="Hours"
+            value={estimateHours}
+            onChange={(e) => setEstimateHours(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+          <span>{t('Người phụ trách', 'Assignee')}</span>
+          <select
+            aria-label="Assignee"
+            className={`${inputClassName} !w-48`}
+            value={assignee}
+            onChange={(e) => setAssignee(e.target.value)}
+          >
+            <option value="">Unassigned</option>
+            {operatorOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label} · {roleLabel(option.role)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button type="submit" variant="primary" disabled={busy || !project}>
+          <Plus size={15} aria-hidden="true" /> Add task
         </Button>
         <Button type="button" variant="ghost" disabled={suggestBusy} onClick={() => { setSuggestOpen(true); void runSuggest(); }}>
           <Sparkles size={15} /> AI gợi ý
@@ -596,12 +620,28 @@ export function TasksModule() {
         />
       </div>
       {error || tasks.isError || projects.isError ? (
-        <p role="alert" className="text-sm text-red-600">
-          {error || (tasks.error ?? projects.error)?.message}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
+          <span>{error || (tasks.error ?? projects.error)?.message}</span>
+          {tasks.isError || projects.isError ? (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                if (tasks.isError) void tasks.refetch();
+                if (projects.isError) void projects.refetch();
+              }}
+            >
+              Retry
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {tasks.isLoading ? (
-        <p role="status">Loading tasks…</p>
+        <div role="status" aria-label="Loading tasks" className="grid gap-4 lg:grid-cols-3">
+          <Skeleton className="h-64 w-full rounded-2xl" />
+          <Skeleton className="h-64 w-full rounded-2xl" />
+          <Skeleton className="h-64 w-full rounded-2xl" />
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-gradient-to-r from-amber-50/60 via-sky-50/50 to-emerald-50/60 px-4 py-2.5 dark:from-amber-950/25 dark:via-sky-950/20 dark:to-emerald-950/25">
@@ -819,8 +859,9 @@ export function TasksModule() {
           ) : undefined
         }
       >
-        {selectedTask.isLoading ? <p role="status">Loading task…</p> : null}
-        {selectedTask.isError ? <p role="alert" className="text-sm text-red-600">{(selectedTask.error as Error).message}</p> : null}
+        {selectedTask.isLoading ? <Skeleton className="h-24 w-full" /> : null}
+        {selectedTask.isError ? <p role="alert" className="text-sm text-red-600 dark:text-red-300">{(selectedTask.error as Error).message}</p> : null}
+        {error ? <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">{error}</p> : null}
         {detail ? (
           <div className="space-y-4">
             <TicketWorkflowStepper

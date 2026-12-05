@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Generic Redmine-style full-page detail for wiki / iot / tasks / etc. No raw IDs. */
 import { useContext, useMemo, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronDown, Cpu, MapPin, Pencil, UserCheck } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, MapPin, Pencil, UserCheck } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
 import { actionVisualFor, isDestructiveAction, localizeActionTitle, partitionRecordActions } from "./ActionStyle";
 import { AddressMapPopup, extractLatLng } from "./LocationMapPopup";
@@ -12,7 +12,6 @@ import { TicketActivityTimeline, buildCommentSubmitValues } from "./TicketActivi
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
-import { Esp32FirmwareDialog } from "./Esp32FirmwareDialog";
 
 function Empty() {
   return (
@@ -159,7 +158,6 @@ export function GenericDetailView({
 
   const mapPoint = useMemo(() => extractLatLng(record), [record]);
   const [mapOpen, setMapOpen] = useState(false);
-  const [firmwareOpen, setFirmwareOpen] = useState(false);
 
   return (
     <div className="space-y-5">
@@ -270,16 +268,6 @@ export function GenericDetailView({
             <ArrowUpRight size={13} />
           </button>
         ))}
-        {resource === "iot" ? (
-          <button
-            type="button"
-            onClick={() => setFirmwareOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-700"
-          >
-            <Cpu size={14} />
-            Xuất code ESP32
-          </button>
-        ) : null}
         {secondary.length > 0 ? (
           <details className="relative ml-auto">
             <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
@@ -391,11 +379,6 @@ export function GenericDetailView({
           </div>
         </div>
       </div>
-      <Esp32FirmwareDialog
-        open={firmwareOpen}
-        onClose={() => setFirmwareOpen(false)}
-        record={record}
-      />
       {mapPoint ? (
         <AddressMapPopup
           open={mapOpen}
