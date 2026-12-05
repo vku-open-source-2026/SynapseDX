@@ -19,7 +19,7 @@ The Tier-1 SDK is installed unmodified from the public npm registry as
 | React / React DOM | ^19.2.0 | MIT | console UI |
 | Vite / Tailwind CSS / TanStack / Zustand | lockfile | MIT | console build, routing, state and styling |
 | Leaflet | ^1.9.4 | BSD-2-Clause | workspace maps |
-| Lucide React | ^0.554.0 | ISC | console icons |
+| Lucide React | ^0.554.0 | ISC and MIT (Feather portions) | console icons |
 | nginx | 1.27-alpine | BSD-2-Clause | console static/proxy container |
 | `nginx:1.27-alpine` base image packages | Alpine/musl/OpenSSL | MIT/BSD/Apache-2.0 | container runtime |
 | Tesseract OCR (`tesseract-ocr`, Debian bookworm) | 5.3 | Apache-2.0 | OCR engine in the capabilities image, run as a separate process |
