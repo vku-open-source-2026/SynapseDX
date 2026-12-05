@@ -111,14 +111,17 @@ export function setWorkspaceAppHeaderOverride(app: WorkspaceAppScope): void {
   workspaceAppOverride = app;
 }
 
+export function getWorkspaceAppScope(): WorkspaceAppScope {
+  if (workspaceAppOverride) return workspaceAppOverride;
+  if (typeof location === 'undefined' || location.pathname !== '/workspace') return null;
+  const product = new URLSearchParams(location.search).get('product');
+  return product === 'city' || product === 'sos' ? product : null;
+}
+
 // Refresh uses a separate client: a rejected refresh must never recurse.
 httpClient.interceptors.request.use((config) => {
-  if (workspaceAppOverride) {
-    config.headers.set('X-Workspace-App', workspaceAppOverride);
-  } else if (typeof location !== 'undefined' && location.pathname === '/workspace') {
-    const product = new URLSearchParams(location.search).get('product');
-    if (product === 'city' || product === 'sos') config.headers.set('X-Workspace-App', product);
-  }
+  const product = getWorkspaceAppScope();
+  if (product) config.headers.set('X-Workspace-App', product);
   return config;
 });
 

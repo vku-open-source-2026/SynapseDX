@@ -55,12 +55,12 @@ test('legacy global roles and self-asserted app admin cannot grant another app o
     h.fake.collections.set(COLLECTIONS.workspaceMembers, new Map([[id, { id, version: 1, data: { id, tenant: 'org-a', subject: 'member-1', roles: ['admin', 'manager'] } } as any]]));
     const organizationOnly = await api(h, '/v1/capabilities/workspaces/access', { token: 'member-token' });
     assert.deepEqual(organizationOnly.body.products, []);
-    assert.deepEqual(organizationOnly.body.organizationModules, ['chat']);
+    assert.deepEqual(organizationOnly.body.organizationModules, ['chat', 'drive']);
     await grant(h, 'member-1', { city: ['admin'] });
     const access = await api(h, '/v1/capabilities/workspaces/access', { token: 'member-token' });
     assert.deepEqual(access.body.products, ['city']);
     assert.ok(access.body.modules.includes('projects'));
-    assert.deepEqual(access.body.organizationModules, ['chat']);
+    assert.deepEqual(access.body.organizationModules, ['chat', 'drive']);
     assert.equal(access.body.isOrganizationAdmin, false);
     const denied = await api(h, '/v1/capabilities/workspaces/members/member-1', { method: 'PUT', token: 'member-token', body: { productRoles: { sos: ['admin'] } } });
     assert.equal(denied.status, 403);

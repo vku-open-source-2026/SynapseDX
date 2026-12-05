@@ -23,7 +23,7 @@ import { InstalledPluginsContext } from "../components/workspaces/InstalledPlugi
 import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
 import { DxPortalView } from "../components/workspaces/DxPortalView";
-import { ExecutiveDssDashboard } from "../components/workspaces/ExecutiveDssDashboard";
+import { ExecutiveDssDashboard, WorkspaceDssSummary } from "../components/workspaces/ExecutiveDssDashboard";
 import { HpdiDashboard } from "../components/workspaces/HpdiDashboard";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
 import { DriveModule } from "./admin/modules/DriveModule";
@@ -178,6 +178,9 @@ export function WorkspacePage() {
       ),
   );
   const organizationModules = new Set(access.data?.organizationModules ?? access.data?.modules ?? []);
+  const canOpenDss = isOrganizationView ? organizationModules.has("reports") : granted && !!access.data?.modules.includes("reports");
+  const isDssView = currentSection === "dss" && !search.page;
+  const dssHref = activeApp ? `/workspace?product=${activeApp}&section=dss` : "/workspace?section=dss";
   const organizationTools = [
     { id: "chat", label: "Chat nhóm", icon: "message-square", permission: "chat" },
     { id: "drive", label: "Kho tài liệu P.A.R.A", icon: "folder-open", permission: "drive" },
@@ -198,7 +201,7 @@ export function WorkspacePage() {
   const theme = activeApp ? APPS[activeApp] : ORGANIZATION_THEME;
   const sectionLabel = isOrganizationView
     ? organizationTool?.label || selectedModule?.label || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
-    : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
+    : isDssView ? "Điều hành DSS" : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
   const radarDraftKey = context?.user?.id && context.tenant ? JSON.stringify([context.tenant, context.user.id]) : undefined;
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -264,7 +267,7 @@ export function WorkspacePage() {
       pushToast("Shared task link was invalid — showing page", "warn");
     }
   }, [search.record, search.page, pushToast]);
-  if (access.isLoading || (activeApp && granted && installed.isLoading))
+  if (access.isLoading || (activeApp && granted && !isDssView && installed.isLoading))
     return (
       <main className="mx-auto max-w-6xl space-y-4 p-8">
         <Skeleton className="h-16 w-64" />
@@ -564,12 +567,23 @@ export function WorkspacePage() {
                 href={`/workspace?product=${encodeURIComponent(activeApp!)}&section=drive`}
                 icon={defaultWorkspaceIcon("section:drive", activeApp!)}
                 itemKey="section:drive"
-                label="P.A.R.A Data Tree"
+                label="Kho tài liệu P.A.R.A"
                 onEditIcon={(target) => setIconEditor(target)}
                 onSelect={() => go(activeApp, undefined, "drive")}
                 product={activeApp!}
                 userKey={iconUserKey}
               />
+              {canOpenDss && <WorkspaceSidebarItem
+                active={isDssView}
+                href={dssHref}
+                icon="bar-chart"
+                itemKey="section:dss"
+                label="Điều hành DSS"
+                onEditIcon={setIconEditor}
+                onSelect={() => go(activeApp, undefined, "dss")}
+                product={activeApp!}
+                userKey={iconUserKey}
+              />}
               {common ? (
                 <>
                   <WorkspaceSidebarItem
@@ -717,11 +731,12 @@ export function WorkspacePage() {
               : "mx-auto max-w-[1560px] space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6"
           }
         >
-          {activeApp && installed.isLoading ? (
+          {activeApp && canOpenDss && !search.page && !currentSection && <WorkspaceDssSummary product={activeApp} />}
+          {activeApp && !isDssView && installed.isLoading ? (
             <div className={isChatView ? "p-6" : undefined}>
               <Skeleton className="h-96 w-full" />
             </div>
-          ) : activeApp && installed.isError ? (
+          ) : activeApp && !isDssView && installed.isError ? (
             <div className={isChatView ? "p-6" : undefined}>
               <Card className="p-6">
                 <p role="alert">{installed.error.message}</p>
@@ -730,7 +745,7 @@ export function WorkspacePage() {
                 </button>
               </Card>
             </div>
-          ) : unavailableOrganizationSection ? (
+          ) : unavailableOrganizationSection || (isDssView && !canOpenDss) ? (
             <EmptyState
               title="Không thể mở mục này"
               message="Trang này không tồn tại hoặc tài khoản của bạn chưa có quyền truy cập."
@@ -749,10 +764,10 @@ export function WorkspacePage() {
               onOpenDataset={(!isOrganizationView || organizationModules.has("tasks")) ? datasetId =>
                 go(activeApp, undefined, "multitask", datasetId) : undefined}
             />
-          ) : isOrganizationView && currentSection === "dss" && !search.page ? (
+          ) : isDssView && canOpenDss ? (
             <>
               <h1 className="text-2xl font-semibold tracking-tight">Điều hành DSS</h1>
-              <ExecutiveDssDashboard compact />
+              <ExecutiveDssDashboard key={JSON.stringify([scope, app])} compact />
             </>
           ) : isOrganizationView && currentSection === "hpdi" && !search.page ? (
             <>
@@ -770,6 +785,7 @@ export function WorkspacePage() {
               onSelectDataset={datasetId => go(activeApp, undefined, "multitask", datasetId)}
               onSelectApp={nextApp => go(nextApp)}
               onOpenDrive={organizationModules.has("drive") ? openDrive : undefined}
+              showDss={canOpenDss && isOrganizationView}
               onOpenWiki={organizationModules.has("workspace") ? () => go(undefined, undefined, "workspace") : undefined}
               onOpenInbox={organizationModules.has("inbox") ? () => go(undefined, undefined, "inbox") : undefined}
             />

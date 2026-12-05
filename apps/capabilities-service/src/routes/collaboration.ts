@@ -13,7 +13,7 @@ import { apiError } from "../errors";
 import { parsePagination } from "../pagination";
 import { handler } from "../http";
 import {
-  COLLECTIONS,
+  COLLECTIONS, sharedParaNodeId,
   correlationIdOf,
   getDocumentOrNull,
   queryDocuments,
@@ -756,7 +756,7 @@ export function registerCollaborationRoutes(
       )
         ? String(body.folder)
         : ws.para;
-      const paraNodeId = optionalString(body.paraNodeId, "paraNodeId", 128);
+      const paraNodeId = sharedParaNodeId(optionalString(body.paraNodeId, "paraNodeId", 128));
       const projectId = optionalString(body.projectId, "projectId", 128);
       const page = (await createScoped(client, COLLECTIONS.pages, principal, {
         workspaceId: ws.id,
@@ -892,7 +892,7 @@ export function registerCollaborationRoutes(
             ? { folder: String(body.folder) }
             : {}),
           ...(body.paraNodeId !== undefined
-            ? { paraNodeId: optionalString(body.paraNodeId, "paraNodeId", 128) || undefined }
+            ? { paraNodeId: sharedParaNodeId(optionalString(body.paraNodeId, "paraNodeId", 128)) || undefined }
             : {}),
           ...(body.projectId !== undefined
             ? { projectId: optionalString(body.projectId, "projectId", 128) || undefined }

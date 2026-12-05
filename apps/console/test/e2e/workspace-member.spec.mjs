@@ -70,3 +70,42 @@ test('an organization section outside a member grant shows a clear unavailable s
   await expect(page.getByRole('heading', { name: 'Trang chủ', exact: true })).toBeVisible();
   expect(reportRequests).toEqual([]);
 });
+
+test('DSS opens inside the member workspace and reloads data for the selected product', async ({ page }) => {
+  await mockMember(page, ['reports']);
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
+    products: ['city', 'sos'], productRoles: { city: ['viewer'], sos: ['viewer'] },
+    modules: ['reports'], organizationModules: ['reports'], isOrganizationAdmin: false,
+  } }));
+  const scopes = [];
+  await page.route('**/v1/capabilities/dss/executive*', route => {
+    const scope = route.request().headers()['x-workspace-app'] || 'org';
+    scopes.push(scope);
+    const received = { org: 8, city: 4, sos: 2 }[scope];
+    return route.fulfill({ json: {
+      activeSource: { id: 'tasks', label: 'Công việc ' + scope }, availableDatasets: [],
+      permissions: { canClosePeriod: false }, generatedAt: new Date().toISOString(), days: 30, slaHours: 48,
+      previewFingerprint: 'a'.repeat(64),
+      lagging: { totalReceived: received, completedCount: 0, completionRatePct: 0, avgCycleHours: null, slaMetPct: null, trustScorePct: null },
+      leading: { backlogCount: received, backlogRatePct: 100, overdueCount: 0, pendingApprovals: 0, runningProcesses: 0, avgOpenLagHours: null },
+      maturity: { level: 1, nextPeriodForecast: null, trendDeltaPct: null }, timeSeries: [],
+      byPriority: [], byCategory: [], workloadByAssignee: [], items: [],
+      facets: { assignees: [], priorities: [], categories: [], statuses: [] },
+      sovereignty: { structuredCount: 0, unstructuredCount: 0, openFormatResourcesPct: null, nonOpenFormatResourcesCount: 0, wormLockedCount: 0, legalSnapshotsCount: 0, qualityRunsTotal: 0, qualityRunsPassed: 0, trustScorePct: null },
+    } });
+  });
+  await page.goto('/workspace');
+  const summary = page.getByRole('region', { name: 'Tổng quan điều hành' });
+  await expect(summary).toContainText('Công việc org');
+  await summary.getByRole('link', { name: 'Mở bảng điều hành DSS' }).click();
+  await expect(page.getByRole('heading', { name: 'Điều hành DSS', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Chốt kỳ', exact: true })).toHaveCount(0);
+  for (const scope of ['city', 'sos']) {
+    await page.goto('/workspace?product=' + scope);
+    await page.getByRole('navigation', { name: 'App navigation' }).getByRole('link', { name: 'Điều hành DSS' }).click();
+    await expect(page).toHaveURL(new RegExp('product=' + scope + '.*section=dss'));
+    await expect(page.getByRole('heading', { name: 'Điều hành DSS', exact: true })).toBeVisible();
+    await expect.poll(() => scopes.at(-1)).toBe(scope);
+    await expect(page.getByRole('heading', { name: 'Bản xem trước chốt kỳ' })).toHaveCount(0);
+  }
+});

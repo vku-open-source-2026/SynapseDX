@@ -13,10 +13,26 @@ import { CapabilityRecord, DatasetRecord, serviceClient } from '../platform';
 import { DatasetDocument, isRecordPublished, loadDataset } from '../publication';
 import { workspaceAccess } from '../workspace-access';
 
-const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files|para)(?:\/|$)/;
+const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files|para|dss)(?:\/|$)/;
 
 export function canUseOrganizationCommonCapabilities(principal: CallerPrincipal): boolean {
   return isTenantAdmin(principal) || isMachineCredential(principal) || hasReadScope(principal);
+}
+
+export function personalParaIdentity(principal: CallerPrincipal): { tenant: string; owner: string } | null {
+  if (principal.type !== 'jwt' || principal.isServiceCredential || (principal.kind && principal.kind !== 'user')) return null;
+  const owner = principal.userId || principal.subject;
+  if (!owner || owner.startsWith('subject:')) return null;
+  return { tenant: principal.sourceTenantKey || principal.tenantKey, owner };
+}
+
+function isPersonalParaRoute(req: Request): boolean {
+  const path = req.path.toLowerCase();
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  if (read) return /^\/v1\/capabilities\/para\/(?:hub|tree|personal\/files\/[^/]+\/(?:content|shares)|shares\/[^/]+\/content)\/?$/.test(path);
+  if (req.method === 'POST') return /^\/v1\/capabilities\/para\/(?:personal\/files|shares)\/?$/.test(path);
+  if (req.method === 'PUT') return /^\/v1\/capabilities\/para\/(?:personal\/files\/[^/]+\/content|pins\/file\/[^/]+)\/?$/.test(path);
+  return req.method === 'DELETE' && /^\/v1\/capabilities\/para\/(?:personal\/files|shares|pins\/file)\/[^/]+\/?$/.test(path);
 }
 
 async function scopeCommonContext(req: Request, caller: Caller, client: SynapseOneClient): Promise<void> {
@@ -25,11 +41,14 @@ async function scopeCommonContext(req: Request, caller: Caller, client: SynapseO
     const grants = await workspaceAccess(client, caller.principal.org || caller.principal.tenantKey, { ...caller.principal, subject: caller.principal.userId || caller.principal.subject });
     caller.principal = { ...caller.principal, workspaceProducts: Object.keys(grants).filter(app => grants[app as 'city' | 'sos']?.length) };
   }
-  if (!COMMON_ROUTES.test(req.path)) return;
+  const path = req.path.toLowerCase();
+  if (!COMMON_ROUTES.test(path)) return;
   const principal = caller.principal;
   const app = req.header('x-workspace-app');
   if (!app) {
-    if (!canUseOrganizationCommonCapabilities(principal)) throw apiError(403, 'app_context_required', 'common capabilities require an application context');
+    if (!canUseOrganizationCommonCapabilities(principal) && !(personalParaIdentity(principal) && isPersonalParaRoute(req))) {
+      throw apiError(403, 'app_context_required', 'common capabilities require an application context');
+    }
     return;
   }
   if (app !== 'city' && app !== 'sos') throw apiError(400, 'invalid_request', 'unknown workspace app');
@@ -37,7 +56,7 @@ async function scopeCommonContext(req: Request, caller: Caller, client: SynapseO
   if (!grants[app]?.length && !isMachineCredential(principal)) throw apiError(403, 'forbidden', 'this account is not a member of this app');
   const roles = grants[app] || [];
   const manager = principal.isDxAdmin === true || roles.some(role => role === 'admin' || role === 'manager');
-  if (!['GET', 'HEAD'].includes(req.method) && /\/(?:people|org-units|kpis|agents|contracts|quality|processes|workspace-overview)(?:\/|$)/.test(req.path) && !manager) throw apiError(403, 'forbidden', 'this action requires an app manager');
+  if (!['GET', 'HEAD'].includes(req.method) && /\/(?:people|org-units|kpis|agents|contracts|quality|processes|workspace-overview)(?:\/|$)/.test(path) && !manager) throw apiError(403, 'forbidden', 'this action requires an app manager');
   const scopes = [...principal.scopes];
   if (roles.some(role => role !== 'viewer') && !scopes.includes('write')) scopes.push('write');
   if (manager && !scopes.includes('synapsedx:manager')) scopes.push('synapsedx:manager');

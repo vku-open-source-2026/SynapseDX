@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Plus,
 } from 'lucide-react';
+import { WorkspaceDssSummary } from './ExecutiveDssDashboard';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
@@ -141,6 +142,7 @@ export function DxPortalView({
   onSelectApp,
   onOpenDrive,
   onOpenWiki,
+  showDss,
   onOpenInbox,
 }: {
   grantedApps: Array<'city' | 'sos'>;
@@ -153,6 +155,7 @@ export function DxPortalView({
   onOpenDrive?: (folder?: string, asset?: string) => void;
   onOpenInbox?: () => void;
   onOpenWiki?: () => void;
+  showDss?: boolean;
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
@@ -297,6 +300,7 @@ export function DxPortalView({
       </h1>
       {isHome ? (
         <>
+          {showDss && <WorkspaceDssSummary />}
           <div className="grid gap-5 lg:grid-cols-2">
             {(onOpenInbox || isAdmin) && <Card className="p-5">
               <div className="flex items-center justify-between">

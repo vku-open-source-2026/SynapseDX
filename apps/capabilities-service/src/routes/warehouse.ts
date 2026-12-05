@@ -16,7 +16,7 @@ import { Caller, credentialClient } from '../auth';
 import { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
-import { COLLECTIONS, queryDocuments, serviceClient } from '../platform';
+import { COLLECTIONS, sharedParaNodeId, queryDocuments, serviceClient } from '../platform';
 import { recordLineageEdge } from './data-insights';
 import { readContext, writeContext } from './shared';
 import {
@@ -157,7 +157,7 @@ function warehouseParaBucket(raw: unknown): 'projects' | 'areas' | 'resources' |
 
 function reportBody(body: Record<string, unknown>) {
   const para = warehouseParaBucket(body.para);
-  const paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128);
+  const paraNodeId = sharedParaNodeId(optionalString(body.paraNodeId, 'paraNodeId', 128));
   return {
     name: requiredString(body.name, 'name', 1, 160),
     description: optionalString(body.description, 'description', 500),
@@ -177,7 +177,7 @@ function reportPatch(body: Record<string, unknown>): Partial<WarehouseReport> {
   if (body.limit !== undefined) patch.limit = limitValue(body.limit);
   if (body.datasetId !== undefined) patch.datasetId = datasetId(body.datasetId);
   if (body.para !== undefined) patch.para = warehouseParaBucket(body.para);
-  if (body.paraNodeId !== undefined) patch.paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128) || undefined;
+  if (body.paraNodeId !== undefined) patch.paraNodeId = sharedParaNodeId(optionalString(body.paraNodeId, 'paraNodeId', 128)) || undefined;
   if (!Object.keys(patch).length) {
     throw apiError(400, 'invalid_request', 'provide at least one of name, description, sql, limit, datasetId, para or paraNodeId');
   }
@@ -190,7 +190,7 @@ function dashboardPatch(body: Record<string, unknown>): Partial<WarehouseDashboa
   if (body.description !== undefined) patch.description = optionalString(body.description, 'description', 500);
   if (body.widgets !== undefined) patch.widgets = widgetList(body.widgets);
   if (body.para !== undefined) patch.para = warehouseParaBucket(body.para);
-  if (body.paraNodeId !== undefined) patch.paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128) || undefined;
+  if (body.paraNodeId !== undefined) patch.paraNodeId = sharedParaNodeId(optionalString(body.paraNodeId, 'paraNodeId', 128)) || undefined;
   if (!Object.keys(patch).length) {
     throw apiError(400, 'invalid_request', 'provide at least one of name, description, widgets, para or paraNodeId');
   }
@@ -602,7 +602,7 @@ export function registerWarehouseRoutes(app: Express, config: ServiceConfig): vo
     const body = (req.body || {}) as Record<string, unknown>;
     const widgetsList = widgetList(body.widgets);
     const para = warehouseParaBucket(body.para);
-    const paraNodeId = optionalString(body.paraNodeId, 'paraNodeId', 128);
+    const paraNodeId = sharedParaNodeId(optionalString(body.paraNodeId, 'paraNodeId', 128));
     const dashboard = await createScoped<WarehouseDashboard>(client, COLLECTIONS.warehouseDashboards, principal, {
       name: requiredString(body.name, 'name', 1, 160),
       description: optionalString(body.description, 'description', 500),

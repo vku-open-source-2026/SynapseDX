@@ -25,6 +25,9 @@ export const COLLECTIONS = {
   notificationPreferences: 'synapsedx_capability_notification_preferences',
   audit: 'synapsedx_capability_audit',
   paraNodes: 'synapsedx_capability_para_nodes',
+  paraPersonalFiles: 'synapsedx_capability_para_personal_files',
+  paraPins: 'synapsedx_capability_para_pins',
+  paraShares: 'synapsedx_capability_para_shares',
   settings: 'synapsedx_capability_settings',
   approvals: 'synapsedx_capability_approvals',
   plans: 'synapsedx_capability_plans',
@@ -94,6 +97,11 @@ export function normalizeParaBucket(raw: unknown, fallback?: ParaBucket): ParaBu
     return val;
   }
   return undefined;
+}
+
+export function sharedParaNodeId(id: string | undefined): string | undefined {
+  if (id?.startsWith('personal:')) throw apiError(400, 'invalid_request', 'a shared resource requires a shared folder');
+  return id;
 }
 
 export interface CapabilityEvent {
@@ -258,20 +266,22 @@ export function isConflict(error: unknown): boolean {
   return error instanceof SynapseOneError && error.status === 409;
 }
 
-export async function ensureCollections(client: SynapseOneClient): Promise<void> {
-  for (const name of Object.values(COLLECTIONS)) {
+export async function ensureCollection(client: SynapseOneClient, name: string): Promise<void> {
+  try {
+    await client.base.getCollection(name);
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
     try {
-      await client.base.getCollection(name);
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-      try {
-        await client.base.createCollection({ name, description: `SynapseDX capability ${name}` });
-      } catch (createError) {
-        // A concurrent creator returns a conflict; that is success.
-        if (!isConflict(createError)) throw createError;
-      }
+      await client.base.createCollection({ name, description: `SynapseDX capability ${name}` });
+    } catch (createError) {
+      // A concurrent creator returns a conflict; that is success.
+      if (!isConflict(createError)) throw createError;
     }
   }
+}
+
+export async function ensureCollections(client: SynapseOneClient): Promise<void> {
+  for (const name of Object.values(COLLECTIONS)) await ensureCollection(client, name);
 }
 
 export async function getDocumentOrNull<T>(

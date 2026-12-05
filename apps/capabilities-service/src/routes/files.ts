@@ -21,7 +21,7 @@ import { apiError } from '../errors';
 import { handler } from '../http';
 import { parsePagination, setPageHeaders } from '../pagination';
 import {
-  COLLECTIONS, StoredDocument, claimIdempotency, correlationIdOf, ensureCollections,
+  COLLECTIONS, sharedParaNodeId, StoredDocument, claimIdempotency, correlationIdOf, ensureCollections,
   getDocumentOrNull, idempotencyKeyOf, queryDocuments, recordAudit, requestFingerprint, serviceClient,
 } from '../platform';
 import { WriteContext, authenticatedReadContext, writeContext } from './shared';
@@ -95,7 +95,7 @@ export interface PublicFileView {
 
 const MIME_RE = /^[a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127}$/;
 
-function safeFilename(raw: unknown): string {
+export function safeFilename(raw: unknown): string {
   const filename = String(raw || '').trim();
   if (!filename) throw apiError(400, 'field_required', 'filename is required', { field: 'filename' });
   if (filename.length > 255) throw apiError(400, 'invalid_request', 'filename must be at most 255 characters');
@@ -105,13 +105,13 @@ function safeFilename(raw: unknown): string {
   return filename;
 }
 
-function mimeType(raw: unknown, fallback = 'application/octet-stream'): string {
+export function mimeType(raw: unknown, fallback = 'application/octet-stream'): string {
   const value = String(raw || fallback).trim().toLowerCase();
   if (!MIME_RE.test(value)) throw apiError(400, 'invalid_request', 'contentType must be a valid MIME type', { field: 'contentType' });
   return value;
 }
 
-function assertAllowedType(config: ServiceConfig, contentType: string): void {
+export function assertAllowedType(config: ServiceConfig, contentType: string): void {
   if (!config.filesAllowedTypes.length) return;
   if (!config.filesAllowedTypes.includes(contentType)) {
     throw apiError(415, 'file_type_not_allowed', 'this content type is not allowed on this deployment', {
@@ -126,7 +126,7 @@ function storageKey(config: ServiceConfig, tenant: string, id: string, filename:
   return `${config.filesPrefix}/${tenant}/${id}/${segment}`;
 }
 
-function checksumOf(bytes: Uint8Array): string {
+export function checksumOf(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
@@ -236,6 +236,20 @@ async function usedBytes(client: any, tenant: string): Promise<{ usedBytes: numb
     if (page.items.length < 500) break;
     offset += page.items.length;
   }
+  // Private files use a separate metadata collection to preserve owner
+  // isolation. Count their reserved/committed bytes in the organization quota.
+  offset = 0;
+  for (;;) {
+    const page = await queryDocuments<{ size: number; deletedAt?: string }>(client, COLLECTIONS.paraPersonalFiles, {
+      where: { tenant }, orderBy: { field: 'id', direction: 'asc' }, limit: 500, offset,
+    });
+    for (const item of page.items) {
+      if (!item.data.deletedAt) usedBytes += Number(item.data.size || 0);
+    }
+    if (offset + page.items.length >= page.total) break;
+    if (!page.items.length) throw apiError(503, 'dependency_unavailable', 'could not check the personal file quota');
+    offset += page.items.length;
+  }
   return { usedBytes, count };
 }
 
@@ -274,7 +288,7 @@ function quotaError(usedBytesCount: number, reservedBytes: number, requestedByte
  * reservation is released after metadata is durable. Reservations expire after
  * five minutes so a crashed request cannot permanently consume quota.
  */
-async function reserveQuota(
+export async function reserveQuota(
   client: any,
   config: ServiceConfig,
   tenant: string,
@@ -282,9 +296,9 @@ async function reserveQuota(
 ): Promise<() => Promise<void>> {
   const delta = Math.max(0, Math.trunc(deltaBytes));
   if (delta === 0) return async () => undefined;
-  const usage = await usedBytes(client, tenant);
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const current = await readReservation(client, tenant);
+    const usage = await usedBytes(client, tenant);
     const reserved = current.reservedBytes;
     if (usage.usedBytes + reserved + delta > config.filesQuotaBytes) {
       quotaError(usage.usedBytes, reserved, delta, config.filesQuotaBytes);
@@ -347,7 +361,7 @@ function productOf(req: { header(name: string): string | undefined }): string | 
   return req.header('x-synapsedx-product')?.trim() || undefined;
 }
 
-function mapStorageError(error: unknown): never {
+export function mapStorageError(error: unknown): never {
   if (error instanceof SynapseOneError) {
     if (error.status === 404) throw apiError(404, 'file_not_found', 'file content not found');
     if (error.status === 413) throw apiError(413, 'file_too_large', 'the file exceeds the Tier-1 object limit');
@@ -469,6 +483,7 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
     if (requestedId && !/^[A-Za-z0-9._-]{1,80}$/.test(requestedId)) {
       throw apiError(400, 'invalid_request', 'id must match [A-Za-z0-9._-]{1,80}');
     }
+    const paraNodeId = body.paraNodeId ? sharedParaNodeId(String(body.paraNodeId).trim().slice(0, 128) || undefined) : undefined;
     const isPublic = body.public === true;
     if (isPublic && !canPublish(principal)) {
       throw apiError(403, 'insufficient_scope', 'publishing a public file requires files:publish');
@@ -490,7 +505,6 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
       const id = requestedId || randomUUID();
       const now = new Date().toISOString();
       const para = parseParaCategory(body.para);
-      const paraNodeId = body.paraNodeId ? String(body.paraNodeId).trim().slice(0, 128) || undefined : undefined;
       const folderPath = sanitizeFolderPath(body.folderPath);
       const tags = sanitizeTags(body.tags);
       const immutable = body.immutable === true;
@@ -812,7 +826,7 @@ export function registerFileRoutes(app: Express, config: ServiceConfig): void {
       body.paraNodeId === undefined
         ? found.data.paraNodeId
         : body.paraNodeId
-          ? String(body.paraNodeId).trim().slice(0, 128) || undefined
+          ? sharedParaNodeId(String(body.paraNodeId).trim().slice(0, 128) || undefined)
           : undefined;
     const folderPath = body.folderPath === undefined ? found.data.folderPath : sanitizeFolderPath(body.folderPath);
     const tags = body.tags === undefined ? found.data.tags : sanitizeTags(body.tags);

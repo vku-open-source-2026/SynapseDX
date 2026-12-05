@@ -72,3 +72,16 @@ it('does not silently export duplicate rows if the dataset changes during downlo
   vi.spyOn(api, 'get').mockResolvedValue(page);
   await expect(readParaDownload(dataset)).rejects.toThrow('Dữ liệu thay đổi khi tải.');
 });
+
+it('downloads original and shared P.A.R.A files through their separate content routes', async () => {
+  const { httpClient } = await import('../src/lib/httpClient');
+  const blob = new Blob(['Checklist'], { type: 'text/plain' });
+  const get = vi.spyOn(httpClient, 'get').mockResolvedValue({ data: blob });
+  const own = { kind: 'file', id: 'own', title: 'Checklist.txt', storageKind: 'personal' } as const;
+  const shared = { ...own, id: 'alias', storageKind: 'shared' } as const;
+  expect(await readParaDownload(own)).toEqual({ blob, filename: 'Checklist.txt' });
+  expect(await readParaDownload(shared)).toEqual({ blob, filename: 'Checklist.txt' });
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    '/v1/capabilities/para/personal/files/own/content', '/v1/capabilities/para/shares/alias/content',
+  ]);
+});

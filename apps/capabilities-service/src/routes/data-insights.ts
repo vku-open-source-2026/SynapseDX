@@ -10,15 +10,19 @@ import { Express } from 'express';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
 import { isValidCron, nextCronRun } from '../cron';
-import { apiError } from '../errors';
+import { ApiError, apiError } from '../errors';
 import { handler } from '../http';
 import {
-  COLLECTIONS, ParaBucket, correlationIdOf, eventIdFor, isConflict, getDocumentOrNull, normalizeParaBucket, queryDocuments, queryDocumentsWithRetry, isTransientQueryError, recordAudit,
+  COLLECTIONS, ParaBucket, correlationIdOf, ensureCollection, eventIdFor, isConflict, isNotFound, getDocumentOrNull, normalizeParaBucket, queryDocuments, queryDocumentsWithRetry, isTransientQueryError, recordAudit,
 } from '../platform';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readDatasetArchive, readLegacyArchive, writeDatasetArchive } from '../dataset-archive';
 import { datasetFingerprint } from '../dataset-evidence';
+import {
+  listOwnPersonalParaFiles, loadPersonalParaFile, sendPersonalParaFileContent,
+  type PersonalParaFile,
+} from './para-personal';
 import { ensureOcsBucket } from './files';
 import { canAccessWorkspace, canEditWorkspace, loadPage, type PageRecord } from './collaboration';
 import { visibleRagSources, type RagDocumentRecord } from './intelligence';
@@ -26,7 +30,7 @@ import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
 import { assertRecipientBinding, readNotificationPreference } from './notifications';
 import { validateFormSchema } from '../form-schema';
-import { accessibleDataset, readContext, requiredDatasetApp, writeContext } from './shared';
+import { accessibleDataset, canUseOrganizationCommonCapabilities, personalParaIdentity, readContext, requiredDatasetApp, writeContext } from './shared';
 import { canReadRecords, authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, canWriteDataset, readableRecordsWhere } from './shared';
 import {
   createScoped, deleteScoped, getScoped, listScoped, newId, nowIso, objectValue, optionalString,
@@ -920,11 +924,48 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   const paraRoots: Record<ParaBucket, string> = {
     projects: 'Dự án', areas: 'Lĩnh vực', resources: 'Tài nguyên', archive: 'Lưu trữ',
   };
+  const personalFolder = 'personal:mine';
+  const pinnedFolder = 'personal:pins';
+  const memberSharesFolder = 'res:member-shares';
+  type StorageKind = 'personal' | 'shared';
+  interface ParaShare {
+    id: string;
+    nodeId: string;
+    tenant: string;
+    sourceTenant: string;
+    owner: string;
+    fileId: string;
+    product?: 'city' | 'sos';
+    createdAt: string;
+  }
+  interface ParaPin {
+    id: string;
+    tenant: string;
+    owner: string;
+    fileId: string;
+    storageKind?: StorageKind;
+  }
+
+  const shareId = (tenant: string, nodeId: string, fileId: string) =>
+    'ps:' + eventIdFor([tenant, nodeId, fileId]);
+  const pinId = (tenant: string, owner: string, fileId: string) =>
+    eventIdFor([tenant, owner, 'para-file-pin', fileId]);
+
+  async function loadShareSource(client: Awaited<ReturnType<typeof writeContext>>['client'], share: ParaShare) {
+    try {
+      const { data } = await loadPersonalParaFile(client, { id: share.fileId, tenant: share.sourceTenant, owner: share.owner });
+      return data.storageKey ? data : undefined;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
   const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot'] as const;
   type ParaKind = typeof paraKinds[number];
   type ParaQuery = {
     paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string; kind?: ParaKind;
-    direct?: boolean; treeOnly?: boolean; limit?: number; offset?: number; assetId?: string;
+    direct?: boolean; treeOnly?: boolean; limit?: number; offset?: number; assetId?: string; includeReferences?: boolean;
   };
 
   function defaultNodeForPara(para: ParaBucket, hint = ''): string {
@@ -997,28 +1038,36 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     params: ParaQuery,
   ) {
     const tenant = principal.tenantKey;
+    const identity = personalParaIdentity(principal);
+    const hasCommonAccess = Boolean(principal.workspaceApp) || canUseOrganizationCommonCapabilities(principal);
     const scoped = async <T>(collection: string) => (
       await readAll<T>(client, collection, { where: { tenant } }, queryParaCollection)
     ).items.map(({ data }) => data);
+    const common = <T>(collection: string) => hasCommonAccess ? scoped<T>(collection) : Promise.resolve([] as T[]);
     const [
       customNodes, projects, orgUnits, files, datasetsRes, workspaces,
-      forms, reports, dashboards, snapshots, rag, warehouseReports, warehouseDashboards,
+      forms, reports, dashboards, snapshots, rag, warehouseReports, warehouseDashboards, personalFiles, shares, pins,
     ] = await Promise.all([
-      scoped<ParaNodeRecord>(COLLECTIONS.paraNodes),
-      scoped<any>(COLLECTIONS.projects),
-      scoped<any>(COLLECTIONS.orgUnits),
-      scoped<any>(COLLECTIONS.files),
-      readAll<any>(client, COLLECTIONS.datasets, {
+      common<ParaNodeRecord>(COLLECTIONS.paraNodes),
+      common<any>(COLLECTIONS.projects),
+      common<any>(COLLECTIONS.orgUnits),
+      common<any>(COLLECTIONS.files),
+      hasCommonAccess ? readAll<any>(client, COLLECTIONS.datasets, {
         where: { or: [{ tenant: principal.sourceTenantKey || tenant }, { tenant: { exists: false } }] },
-      }, queryParaCollection),
-      scoped<any>(COLLECTIONS.workspaces),
-      scoped<any>(COLLECTIONS.forms),
-      scoped<ReportRecord>(COLLECTIONS.reports),
-      scoped<DashboardRecord>(COLLECTIONS.dashboards),
-      scoped<any>(COLLECTIONS.datasetSnapshots),
-      scoped<RagDocumentRecord>(COLLECTIONS.ragDocuments),
-      scoped<any>(COLLECTIONS.warehouseReports),
-      scoped<any>(COLLECTIONS.warehouseDashboards),
+      }, queryParaCollection) : { items: [] },
+      common<any>(COLLECTIONS.workspaces),
+      common<any>(COLLECTIONS.forms),
+      common<ReportRecord>(COLLECTIONS.reports),
+      common<DashboardRecord>(COLLECTIONS.dashboards),
+      common<any>(COLLECTIONS.datasetSnapshots),
+      common<RagDocumentRecord>(COLLECTIONS.ragDocuments),
+      common<any>(COLLECTIONS.warehouseReports),
+      common<any>(COLLECTIONS.warehouseDashboards),
+      params.includeReferences && identity ? listOwnPersonalParaFiles(client, principal) : [],
+      params.includeReferences ? scoped<ParaShare>(COLLECTIONS.paraShares) : [],
+      params.includeReferences && identity ? readAll<ParaPin>(client, COLLECTIONS.paraPins, {
+        where: { and: [{ owner: identity.owner }, { or: [{ tenant }, { tenant: identity.tenant }] }] },
+      }, queryParaCollection).then(result => result.items.map(({ data }) => data)) : [],
     ]);
     const visibleWsById = new Map(workspaces
       .filter(ws => canAccessWorkspace(ws, principal.subject, isAdmin(principal)))
@@ -1059,11 +1108,16 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       sourceType?: string;
       sourceId?: string;
       downloadable?: boolean;
+      storageKind?: StorageKind;
+      canShare?: boolean;
+      canPin?: boolean;
+      pinned?: boolean;
+      canRevokeShare?: boolean;
       canMove: boolean;
       updatedAt?: string;
     }> = [];
 
-    const canWrite = hasWriteScope(principal);
+    const canWrite = hasCommonAccess && hasWriteScope(principal);
     for (const proj of projects) {
       const archived = proj.status === 'archived' || proj.status === 'completed';
       const para: ParaBucket = archived ? 'archive' : 'projects';
@@ -1320,7 +1374,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       para: ParaBucket;
       name: string;
       description?: string;
-      source: 'system' | 'project' | 'org_unit' | 'app' | 'custom';
+      source: 'system' | 'project' | 'org_unit' | 'app' | 'custom' | 'personal';
       count: number;
       directCount: number;
       projectId?: string;
@@ -1329,16 +1383,24 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       canRename: boolean;
       canDelete: boolean;
       canDeposit: boolean;
+      canReceiveShare: boolean;
     }> = [];
-    const addNode = (node: Omit<typeof treeNodes[number], 'count' | 'directCount' | 'canManage' | 'canRename' | 'canDelete' | 'canDeposit'>) => {
+    const addNode = (node: Omit<typeof treeNodes[number], 'count' | 'directCount' | 'canManage' | 'canRename' | 'canDelete' | 'canDeposit' | 'canReceiveShare'>) => {
+      if (!hasCommonAccess && node.source !== 'personal' && node.id !== 'root:resources' && node.id !== memberSharesFolder) return;
       const custom = customById.get(node.id);
       const canManage = canWrite && !!custom && (isTenantAdmin(principal) || custom.createdBy === principal.subject);
-      treeNodes.push({ ...node, parentId: node.parentId ?? (node.id.startsWith('root:') ? undefined : `root:${node.para}`),
-        count: 0, directCount: 0, canManage, canRename: canManage, canDelete: canManage,
-        canDeposit: canWrite && !/^(wiki|path):/.test(node.id) });
+      const canDeposit = canWrite && node.source !== 'personal' && !/^(wiki|path):/.test(node.id);
+      treeNodes.push({ ...node, parentId: node.parentId ?? (node.id.startsWith('root:') || node.source === 'personal' ? undefined : `root:${node.para}`),
+        count: 0, directCount: 0, canManage, canRename: canManage, canDelete: canManage, canDeposit,
+        canReceiveShare: Boolean(identity) && (canDeposit || node.id === memberSharesFolder) });
     };
     for (const para of Object.keys(paraRoots) as ParaBucket[]) {
       addNode({ id: `root:${para}`, para, name: paraRoots[para], source: 'system' });
+    }
+
+    if (identity && params.includeReferences) {
+      addNode({ id: personalFolder, para: 'resources', name: 'Tệp của tôi', source: 'personal' });
+      addNode({ id: pinnedFolder, para: 'resources', name: 'Đã ghim', source: 'personal' });
     }
 
     // [P] Projects branches (active projects auto-mounted + general bucket)
@@ -1373,6 +1435,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
 
     // [R] Resources branches — Chapter 7.3.3 4-zone standard hierarchy (10 Governance, 20 Experience, 30 Education, 40 Assets)
+    addNode({ id: memberSharesFolder, para: 'resources', name: 'Tệp thành viên chia sẻ', source: 'system' });
     addNode({ id: 'res:10-governance', para: 'resources', name: '10. GOVERNANCE · Quản trị & Tiêu chuẩn', source: 'system' });
     addNode({ id: 'res:knowledge', parentId: 'res:10-governance', para: 'resources', name: '12. SOP & Kho Tri thức RAG [I]', source: 'system' });
     addNode({ id: 'res:forms', parentId: 'res:10-governance', para: 'resources', name: '14. Templates & Biểu mẫu Poka-Yoke [P]', source: 'system' });
@@ -1444,11 +1507,55 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const visibleItems = allItems.filter(item => !customById.has(item.paraNodeId) || nodesById.has(item.paraNodeId));
     for (const item of visibleItems) {
       const folder = nodesById.get(item.paraNodeId);
-      if (folder) item.para = folder.para;
+      if (folder && folder.source !== 'personal') item.para = folder.para;
       else {
         item.inferred = true;
-        item.paraNodeId = nodesById.has(defaultNodeForPara(item.para, item.id))
-          ? defaultNodeForPara(item.para, item.id) : `root:${item.para}`;
+        const fallback = defaultNodeForPara(item.para, item.id);
+        item.paraNodeId = nodesById.has(fallback) ? fallback : `root:${item.para}`;
+      }
+    }
+
+    function fileReference(file: PersonalParaFile, reference: Pick<typeof allItems[number], 'id' | 'para' | 'paraNodeId' | 'storageKind'>) {
+      return {
+        ...reference, kind: 'file' as const, title: file.filename, contentType: file.contentType, size: file.size,
+        dataClass: STRUCTURED_FILE_RE.test(file.filename) ? 'structured' as const : 'unstructured' as const,
+        openFormat: OPEN_FORMAT_RE.test(file.filename), immutable: false, canMove: false,
+        downloadable: Boolean(file.storageKey), updatedAt: file.updatedAt,
+      };
+    }
+    for (const file of personalFiles) {
+      visibleItems.push({
+        ...fileReference(file, { id: file.id, para: 'resources', paraNodeId: personalFolder, storageKind: 'personal' }),
+        canShare: Boolean(file.storageKey) && treeNodes.some(node => node.canReceiveShare),
+      });
+    }
+    const sourceById = new Map<string, PersonalParaFile | undefined>();
+    for (const share of shares) {
+      if (share.tenant !== tenant) continue;
+      const destination = nodesById.get(share.nodeId);
+      if (!destination || destination.source === 'personal') continue;
+      const sourceKey = JSON.stringify([share.sourceTenant, share.owner, share.fileId]);
+      if (!sourceById.has(sourceKey)) sourceById.set(sourceKey, await loadShareSource(client, share));
+      const file = sourceById.get(sourceKey);
+      if (!file) continue;
+      visibleItems.push({
+        ...fileReference(file, { id: share.id, para: destination.para, paraNodeId: destination.id, storageKind: 'shared' }),
+        canRevokeShare: identity?.tenant === share.sourceTenant && identity.owner === share.owner,
+      });
+    }
+    const pinsById = new Map(pins.map(pin => [pin.id, pin]));
+    const pinned = nodesById.get(pinnedFolder);
+    for (const item of visibleItems) {
+      if (item.kind === 'file' && identity && params.includeReferences) {
+        const pinTenant = item.storageKind === 'personal' ? identity.tenant : tenant;
+        const pin = pinsById.get(pinId(pinTenant, identity.owner, item.id));
+        item.canPin = true;
+        item.pinned = Boolean(pin && pin.tenant === pinTenant && pin.owner === identity.owner && pin.fileId === item.id
+          && pin.storageKind === item.storageKind);
+        if (item.pinned && pinned) {
+          pinned.directCount++;
+          pinned.count++;
+        }
       }
       const home = nodesById.get(item.paraNodeId)!;
       home.directCount++;
@@ -1470,33 +1577,34 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       for (const nodeId of activeNodeSet) for (const childId of childrenByParent.get(nodeId) || []) activeNodeSet.add(childId);
     }
 
+    const organizationalItems = visibleItems.filter(item => item.storageKind !== 'personal');
     const counts = {
-      all: visibleItems.length,
-      projects: visibleItems.filter((i) => i.para === 'projects').length,
-      areas: visibleItems.filter((i) => i.para === 'areas').length,
-      resources: visibleItems.filter((i) => i.para === 'resources').length,
-      archive: visibleItems.filter((i) => i.para === 'archive').length,
+      all: organizationalItems.length,
+      projects: organizationalItems.filter((i) => i.para === 'projects').length,
+      areas: organizationalItems.filter((i) => i.para === 'areas').length,
+      resources: organizationalItems.filter((i) => i.para === 'resources').length,
+      archive: organizationalItems.filter((i) => i.para === 'archive').length,
     };
 
-    const structuredCount = visibleItems.filter(
+    const structuredCount = organizationalItems.filter(
       (i) =>
         i.dataClass === 'structured' ||
         ['dataset', 'report', 'dashboard', 'warehouse', 'snapshot'].includes(i.kind),
     ).length;
-    const unstructuredCount = visibleItems.length - structuredCount;
-    const resourceFiles = visibleItems.filter((i) => i.para === 'resources' && i.kind === 'file');
+    const unstructuredCount = organizationalItems.length - structuredCount;
+    const resourceFiles = organizationalItems.filter((i) => i.para === 'resources' && i.kind === 'file');
     const openFormatResourcesCount = resourceFiles.filter((i) => i.openFormat).length;
     const nonOpenFormatResourcesCount = resourceFiles.length - openFormatResourcesCount;
     const openFormatResourcesPct =
       resourceFiles.length > 0 ? Math.round((openFormatResourcesCount / resourceFiles.length) * 100) : 100;
-    const wormLockedCount = visibleItems.filter((i) => i.immutable).length;
+    const wormLockedCount = organizationalItems.filter((i) => i.immutable).length;
 
     const unclassifiedLegacyCount = visibleItems.filter((i) => i.inferred).length;
     const searchNeedle = (params.q || '').trim().toLowerCase();
     const filtered = visibleItems
       .filter(item => (!params.kind || item.kind === params.kind) && (!params.assetId || item.id === params.assetId))
       .filter((item) => (!params.paraFilter || item.para === params.paraFilter))
-      .filter((item) => (!activeNodeSet || activeNodeSet.has(item.paraNodeId)))
+      .filter(item => params.nodeFilter === pinnedFolder ? item.pinned : (!activeNodeSet || activeNodeSet.has(item.paraNodeId)))
       .filter((item) => {
         if (params.smart === 'worm') return item.immutable;
         if (params.smart === 'unclassified') return Boolean(item.inferred);
@@ -1534,7 +1642,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         wormLockedCount,
       },
       nodes: treeNodes,
-      permissions: { manageFolders: canWrite, upload: canWrite },
+      permissions: { manageFolders: canWrite, upload: canWrite, personalUpload: Boolean(params.includeReferences && identity), restrictedCatalog: !hasCommonAccess },
       total: filtered.length,
       items: params.treeOnly ? [] : filtered.slice(params.offset ?? 0, params.limit === undefined ? undefined : (params.offset ?? 0) + params.limit),
     };
@@ -1559,7 +1667,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const offset = Math.max(0, Math.trunc(Number(req.query.offset) || 0));
     const data = await buildParaTreePayload(client, principal, {
       paraFilter, nodeFilter, smart, q, kind, assetId, limit, offset,
-      direct: req.query.scope === 'direct', treeOnly: req.query.treeOnly === 'true',
+      direct: req.query.scope === 'direct', treeOnly: req.query.treeOnly === 'true', includeReferences: true,
     });
     res.setHeader('cache-control', 'private, no-store');
     res.json(data);
@@ -1609,8 +1717,129 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         limit: 1,
       })),
     ]);
-    return queries.some(result => result.items.length > 0);
+    if (queries.some(result => result.items.length > 0)) return true;
+    const shares = await readAll<ParaShare>(client, COLLECTIONS.paraShares, {
+      where: { tenant, nodeId },
+    }, queryParaCollection);
+    for (const { data } of shares.items) {
+      if (data.tenant === tenant && data.nodeId === nodeId && await loadShareSource(client, data)) return true;
+    }
+    return false;
   }
+
+  app.post('/v1/capabilities/para/shares', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const identity = personalParaIdentity(principal);
+    if (!identity) throw apiError(403, 'forbidden', 'a member session is required');
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fileId = requiredString(body.fileId, 'fileId', 1, 128);
+    const nodeId = requiredString(body.nodeId, 'nodeId', 1, 128);
+    const tenant = principal.tenantKey;
+    const result = await withParaWrite(tenant, async () => {
+      const { data: file } = await loadPersonalParaFile(client, { ...identity, id: fileId });
+      if (!file.storageKey) throw apiError(409, 'version_conflict', 'upload the full file before sharing it');
+      const { node } = await findFolder(client, principal, nodeId);
+      if (!node.canReceiveShare) throw apiError(403, 'forbidden', 'this folder cannot receive your shares');
+
+      const id = shareId(tenant, nodeId, fileId);
+      const share: ParaShare = { id, tenant, nodeId, fileId, owner: identity.owner, sourceTenant: identity.tenant,
+        ...(principal.workspaceApp ? { product: principal.workspaceApp } : {}), createdAt: nowIso() };
+      await ensureCollection(client, COLLECTIONS.paraShares);
+      try {
+        await client.base.createDocument(COLLECTIONS.paraShares, { id, data: { ...share } });
+        return { id, nodeId, product: share.product, created: true };
+      } catch (error) {
+        if (!isConflict(error)) throw error;
+        const prior = await getDocumentOrNull<ParaShare>(client, COLLECTIONS.paraShares, id);
+        if (!prior || prior.data.tenant !== tenant || prior.data.sourceTenant !== identity.tenant
+            || prior.data.fileId !== fileId || prior.data.owner !== identity.owner || prior.data.nodeId !== nodeId) throw error;
+        return { id, nodeId, product: prior.data.product, created: false };
+      }
+    });
+    res.status(result.created ? 201 : 200).json({ share: { id: result.id, nodeId, product: result.product } });
+  }));
+
+  app.get('/v1/capabilities/para/personal/files/:id/shares', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const identity = personalParaIdentity(principal);
+    if (!identity) throw apiError(403, 'forbidden', 'a member session is required');
+    const fileId = String(req.params.id);
+    await loadPersonalParaFile(client, { ...identity, id: fileId });
+    const rows = await readAll<ParaShare>(client, COLLECTIONS.paraShares, {
+      where: { fileId, sourceTenant: identity.tenant, owner: identity.owner },
+    }, queryParaCollection);
+    const items = rows.items.map(({ data }) => data)
+      .filter(row => row.fileId === fileId && row.sourceTenant === identity.tenant && row.owner === identity.owner)
+      .map(({ id, nodeId, product, createdAt }) => ({ id, nodeId, product, createdAt }));
+    res.setHeader('cache-control', 'private, no-store');
+    res.json({ items, total: items.length });
+  }));
+
+  app.delete('/v1/capabilities/para/shares/:id', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const identity = personalParaIdentity(principal);
+    const id = String(req.params.id);
+    const stored = await getDocumentOrNull<ParaShare>(client, COLLECTIONS.paraShares, id);
+    if (!identity || !stored || stored.data.sourceTenant !== identity.tenant || stored.data.owner !== identity.owner) {
+      throw apiError(404, 'not_found', 'shared file not found');
+    }
+    await withParaWrite(stored.data.tenant, async () => {
+      try { await client.base.deleteDocument(COLLECTIONS.paraShares, id); }
+      catch (error) { if (!isNotFound(error)) throw error; }
+    });
+    res.json({ deleted: true });
+  }));
+
+  app.get('/v1/capabilities/para/shares/:id/content', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const id = String(req.params.id);
+    const stored = await getDocumentOrNull<ParaShare>(client, COLLECTIONS.paraShares, id);
+    if (!stored || stored.data.tenant !== principal.tenantKey) throw apiError(404, 'not_found', 'shared file not found');
+    const { node } = await findFolder(client, principal, stored.data.nodeId);
+    if (node.source === 'personal') throw apiError(404, 'not_found', 'shared file not found');
+    const source = await loadShareSource(client, stored.data);
+    if (!source) throw apiError(404, 'not_found', 'shared file not found');
+    await sendPersonalParaFileContent(client, config, source, res);
+  }));
+
+  app.put('/v1/capabilities/para/pins/:kind/:id', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const identity = personalParaIdentity(principal);
+    const fileId = String(req.params.id);
+    if (!identity || req.params.kind !== 'file') throw apiError(404, 'not_found', 'file not found');
+    const payload = await buildParaTreePayload(client, principal, {
+      kind: 'file', assetId: fileId, includeReferences: true,
+    });
+    const item = payload.items[0];
+    if (!item?.canPin) throw apiError(404, 'not_found', 'file not found');
+    const tenant = item.storageKind === 'personal' ? identity.tenant : principal.tenantKey;
+    const id = pinId(tenant, identity.owner, fileId);
+    const pin: ParaPin = { id, tenant, owner: identity.owner, fileId, ...(item.storageKind ? { storageKind: item.storageKind } : {}) };
+    await ensureCollection(client, COLLECTIONS.paraPins);
+    try { await client.base.createDocument(COLLECTIONS.paraPins, { id, data: { ...pin } }); }
+    catch (error) {
+      if (!isConflict(error)) throw error;
+      const stored = await getDocumentOrNull<ParaPin>(client, COLLECTIONS.paraPins, id);
+      if (!stored || stored.data.tenant !== tenant || stored.data.owner !== identity.owner ||
+        stored.data.fileId !== fileId || stored.data.storageKind !== item.storageKind) throw error;
+    }
+    res.json({ pinned: true });
+  }));
+
+  app.delete('/v1/capabilities/para/pins/:kind/:id', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const identity = personalParaIdentity(principal);
+    const fileId = String(req.params.id);
+    if (!identity || req.params.kind !== 'file') throw apiError(404, 'not_found', 'file not found');
+    const tenant = fileId.startsWith('pf:') ? identity.tenant : principal.tenantKey;
+    const id = pinId(tenant, identity.owner, fileId);
+    const stored = await getDocumentOrNull<ParaPin>(client, COLLECTIONS.paraPins, id);
+    if (stored && stored.data.tenant === tenant && stored.data.owner === identity.owner && stored.data.fileId === fileId) {
+      try { await client.base.deleteDocument(COLLECTIONS.paraPins, id); }
+      catch (error) { if (!isNotFound(error)) throw error; }
+    }
+    res.json({ pinned: false });
+  }));
 
   app.post('/v1/capabilities/para/nodes', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
@@ -1967,10 +2196,12 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const filterPriority = typeof query.priority === 'string' && query.priority.trim() ? query.priority.trim() : undefined;
     const filterAssignee = typeof query.assignee === 'string' && query.assignee.trim() ? query.assignee.trim() : undefined;
     const requestedDatasetId = typeof query.datasetId === 'string' && query.datasetId.trim() ? query.datasetId.trim() : '';
-    const adminCaller = isAdmin(principal) || isTenantAdmin(principal);
+    const orgAggregate = !principal.workspaceApp && (isAdmin(principal) || isTenantAdmin(principal));
+    const datasetTenant = principal.sourceTenantKey || principal.tenantKey;
+    const caller = { authenticated: true, principal };
     const inOrgScope = (docTenant: unknown) => {
       const t = String(docTenant || '');
-      return t === principal.tenantKey || (adminCaller && t.startsWith(`${principal.tenantKey}:`));
+      return t === principal.tenantKey || (orgAggregate && t.startsWith(`${principal.tenantKey}:`));
     };
 
     const [
@@ -1985,22 +2216,22 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       snapsRes,
       ragRes,
     ] = await Promise.all([
-      readAll<any>(client, COLLECTIONS.projectTasks, adminCaller
+      readAll<any>(client, COLLECTIONS.projectTasks, orgAggregate
         ? { limit: 2000 }
         : { where: { tenant: principal.tenantKey }, limit: 2000 }),
-      readAll<any>(client, COLLECTIONS.projects, adminCaller
+      readAll<any>(client, COLLECTIONS.projects, orgAggregate
         ? { limit: 500 }
         : { where: { tenant: principal.tenantKey }, limit: 500 }),
-      readAll<any>(client, COLLECTIONS.approvals, adminCaller
+      readAll<any>(client, COLLECTIONS.approvals, orgAggregate
         ? { limit: 1000 }
         : { where: { tenant: principal.tenantKey }, limit: 1000 }),
-      readAll<any>(client, COLLECTIONS.processInstances, adminCaller
+      readAll<any>(client, COLLECTIONS.processInstances, orgAggregate
         ? { limit: 1000 }
         : { where: { tenant: principal.tenantKey }, limit: 1000 }),
       readAll<QualityRunRecord>(client, COLLECTIONS.qualityRuns, { where: { tenant: principal.tenantKey } }),
-      readAll<any>(client, COLLECTIONS.datasets, !adminCaller
-        ? { where: { or: [{ tenant: principal.tenantKey }, { tenant: { exists: false } }] }, limit: 1000 }
-        : { limit: 1000 }),
+      readAll<any>(client, COLLECTIONS.datasets, !orgAggregate
+        ? { where: { or: [{ tenant: datasetTenant }, { tenant: { exists: false } }] } }
+        : {}),
       readAll<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
       readAll<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
       readAll<any>(client, COLLECTIONS.datasetSnapshots, { where: { tenant: principal.tenantKey } }),
@@ -2019,7 +2250,16 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
 
     const visibleDatasets = datasetsRes.items
       .map((d) => d.data)
-      .filter((d) => d.status !== 'revoked' && canAccessDataset(d, { authenticated: true, principal }) && canReadRecords(d, { authenticated: true, principal }) && (!d.tenant || inOrgScope(d.tenant) || d.tenant === principal.sourceTenantKey));
+      .filter((dataset) => {
+        if (dataset.status === 'revoked' || (dataset.tenant && dataset.tenant !== datasetTenant && !inOrgScope(dataset.tenant))) return false;
+        const taggedProduct = dataset.product === 'city' || dataset.product === 'sos' ? dataset.product : undefined;
+        if (principal.workspaceApp && taggedProduct && taggedProduct !== principal.workspaceApp) return false;
+        const requiredApp = requiredDatasetApp(dataset.id, principal);
+        if (requiredApp && !principal.workspaceProducts?.includes(requiredApp)) return false;
+        if (taggedProduct && !isTenantAdmin(principal) && !isMachineCredential(principal)
+            && !principal.workspaceProducts?.includes(taggedProduct)) return false;
+        return canAccessDataset(dataset, caller) && canReadRecords(dataset, caller);
+      });
     const visibleDatasetById = new Map<string, any>();
     for (const ds of visibleDatasets) {
       visibleDatasetById.set(String(ds.id), ds);
@@ -2215,7 +2455,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const wormLockedCount = activeFiles.filter((f) => Boolean(f.immutable)).length + snapsRes.items.length;
 
     return {
-      rowScope: targetDataset ? (canReadRecordDrafts(targetDataset, { authenticated: true, principal }) ? 'all' : 'published') : (adminCaller && !legacyTenantTasks ? 'org' : 'tenant'),
+      rowScope: targetDataset ? (canReadRecordDrafts(targetDataset, { authenticated: true, principal }) ? 'all' : 'published') : (orgAggregate && !legacyTenantTasks ? 'org' : 'tenant'),
       generatedAt: nowIso(),
       slaHours,
       days,
@@ -2282,7 +2522,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const previewFingerprint = req.query.period
       ? dssPreviewFingerprint(context.principal.tenantKey, dssSelection(req.query, data), data.items) : undefined;
     res.setHeader('cache-control', 'no-store');
-    res.json({ ...data, previewFingerprint });
+    res.json({ ...data, previewFingerprint, permissions: { canClosePeriod: hasWriteScope(context.principal) } });
   }));
 
   async function executeDssClose(context: Awaited<ReturnType<typeof writeContext>>, body: Record<string, unknown>, correlationId: string) {

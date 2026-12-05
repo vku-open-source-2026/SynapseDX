@@ -10,6 +10,7 @@
  * - 7.3.4 / 7.3.5 3-2-1 Sovereign Pull Manifest export
  */
 import { useMemo, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -31,7 +32,8 @@ import {
 } from 'lucide-react';
 import { downloadChatAttachmentFile } from '../../lib/chatApi';
 import { api } from '../../lib/api';
-import { formatApiError } from '../../lib/httpClient';
+import { useAuthStore } from '../../stores/authStore';
+import { formatApiError, getWorkspaceAppScope } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
 import { Modal } from '../Modal';
 import {
@@ -114,6 +116,7 @@ export interface DssExecutiveResponse {
     statuses: string[];
   };
   items: DssTaskItem[];
+  permissions?: { canClosePeriod: boolean };
   previewFingerprint?: string;
 }
 
@@ -143,6 +146,38 @@ const crossFilterLabels = {
   assignee: 'Nhân sự',
   date: 'Ngày tiếp nhận (UTC)',
 };
+
+function useExecutiveDss(queryParams: string) {
+  const identity = useAuthStore(state => JSON.stringify([state.context?.tenant, state.context?.user?.id, state.session?.obtainedAt]));
+  return useQuery({
+    queryKey: ['dss-executive', identity, getWorkspaceAppScope(), queryParams],
+    queryFn: () => api.get<DssExecutiveResponse>(`/v1/capabilities/dss/executive?${queryParams}`),
+    retry: false,
+    staleTime: 20_000,
+  });
+}
+
+export function WorkspaceDssSummary({ product }: { product?: 'city' | 'sos' }) {
+  const period = new Date().toISOString().slice(0, 7);
+  const query = useExecutiveDss(new URLSearchParams({ period, slaHours: '48' }).toString());
+  const data = query.data;
+  return <section aria-label="Tổng quan điều hành" className="rounded-xl border border-dx-line bg-dx-surface p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="flex items-center gap-2 text-sm font-semibold"><Gauge size={16} /> Điều hành tháng {period.slice(5)}/{period.slice(0, 4)}</h2>
+      <Link to="/workspace" search={{ product, section: 'dss', module: undefined, page: undefined, record: undefined, resource: undefined, widget: undefined }}
+        className="inline-flex min-h-10 items-center text-sm font-semibold text-dx-accent underline underline-offset-4">Mở bảng điều hành DSS</Link>
+    </div>
+    {query.isPending ? <Skeleton className="mt-2 h-12" /> : query.isError ?
+      <button type="button" className="min-h-10 text-sm text-dx-accent" onClick={() => void query.refetch()}>Chưa tải được số liệu · Thử lại</button>
+      : data?.lagging && data.leading ? <>
+        {data.activeSource && <p className="text-xs text-dx-muted">{data.activeSource.label}</p>}
+        <dl className="mt-3 grid grid-cols-3 gap-3">
+          {([['Đã tiếp nhận', data.lagging.totalReceived], ['Tồn đọng', data.leading.backlogCount], ['Quá SLA', data.leading.overdueCount]] as const)
+            .map(([label, value]) => <div key={label}><dt className="text-xs text-dx-muted">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value ?? '—'}</dd></div>)}
+        </dl>
+      </> : null}
+  </section>;
+}
 
 export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }) {
   const queryClient = useQueryClient();
@@ -186,13 +221,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
     return q.toString();
   }, [days, period, onlyOverdue, crossFilter, slaHours, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
 
-  const dssQuery = useQuery({
-    queryKey: ['dss-executive', queryParams],
-    queryFn: () => api.get<DssExecutiveResponse>(`/v1/capabilities/dss/executive?${queryParams}`),
-    retry: false,
-    staleTime: 20_000,
-  });
-
+  const dssQuery = useExecutiveDss(queryParams);
   const data = dssQuery.data;
 
   const visibleItems = data?.items ?? [];
@@ -210,7 +239,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
   const chartWorkload = (data?.workloadByAssignee ?? []).map(w => ({ label: w.label, count: w.openCount }));
 
   const previewFingerprint = data?.previewFingerprint;
-  const canClose = !closeBusy && days === -1 && Boolean(period && previewFingerprint && data?.activeSource) &&
+  const canClose = data?.permissions?.canClosePeriod === true && !closeBusy && days === -1 && Boolean(period && previewFingerprint && data?.activeSource) &&
     !dssQuery.isFetching && !dssQuery.isError;
   const previewChanged = Boolean(closePreview && closePreview.fingerprint !== previewFingerprint);
   const openClosePreview = (correcting = false) => {
@@ -488,7 +517,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
         </div>
       ) : null}
 
-      {days === -1 && data?.activeSource && previewFingerprint && (
+      {data?.permissions?.canClosePeriod && days === -1 && data.activeSource && previewFingerprint && (
         <Card className="space-y-3 p-4 print:hidden">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>

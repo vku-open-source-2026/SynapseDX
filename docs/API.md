@@ -443,6 +443,12 @@ Create a folder with `POST /v1/capabilities/para/nodes` and `{name,parentId}`. E
 
 Send `X-Workspace-App: city` or `X-Workspace-App: sos` when browsing an authorized application workspace. The returned Wiki and file references retain the source scope. An omitted header selects the organization workspace.
 
+A signed-in member has one private folder (`personal:mine`) per organization. Personal uploads start at `POST /v1/capabilities/para/personal/files` and use the returned content URL. Adding a personal file to a shared folder creates a reference with `POST /v1/capabilities/para/shares` and `{fileId,nodeId}`. Read the reference through `GET /v1/capabilities/para/shares/:id/content`. The owner can list destinations through `GET /v1/capabilities/para/personal/files/:id/shares` and revoke a reference with `DELETE /v1/capabilities/para/shares/:id`. The destination's current permissions govern access. Every member can share a personal file in `res:member-shares`.
+
+Use `PUT` or `DELETE /v1/capabilities/para/pins/file/:id` to pin or unpin a readable file for the current user. Browse `personal:pins` to see pins that are accessible in the current workspace. A personal pin confers no additional access.
+
+The member dashboard opens at `/workspace?section=dss`; adding `product=city` or `product=sos` selects that workspace. Requests to `/v1/capabilities/dss/executive` use the same workspace header as P.A.R.A. Its `permissions.canClosePeriod` field governs the period-close action shown to the member.
+
 ## Intelligence (#43, #44, #45)
 
 - `/v1/capabilities/ocr/jobs` + `/:id/redact` + `/:id/fields/:field/correct`: page/bbox provenance, low-confidence queue, PII redaction and record creation with provenance.

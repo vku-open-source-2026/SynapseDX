@@ -133,7 +133,7 @@ export function WorkspaceModule({
     retry: false,
   });
 
-  const treeNodes = paraHub.data?.nodes ?? [];
+  const treeNodes = useMemo(() => (paraHub.data?.nodes ?? []).filter(node => !node.id.startsWith('personal:')), [paraHub.data]);
   const nodeNameMap = useMemo(() => new Map(treeNodes.map((n) => [n.id, n.name])), [treeNodes]);
 
   const workspaces = useQuery({

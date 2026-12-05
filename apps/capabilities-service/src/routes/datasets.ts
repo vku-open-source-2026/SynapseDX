@@ -12,7 +12,7 @@ import { validateEntityType, validateLicense, validateRetentionDays, validateSch
 import { loadManagementSettings } from '../settings';
 import { booleanParam, parsePagination, setPageHeaders, stringParam } from '../pagination';
 import {
-  COLLECTIONS, DatasetRecord, buildEvent, claimIdempotency, correlationIdOf, emitEvent,
+  COLLECTIONS, sharedParaNodeId, DatasetRecord, buildEvent, claimIdempotency, correlationIdOf, emitEvent,
   ensureCollections, idempotencyKeyOf, collectAll, normalizeParaBucket, queryDocuments, recordAudit, requestFingerprint,
 } from '../platform';
 import {
@@ -123,7 +123,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
       throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
     }
     const paraNodeId = body.paraNodeId
-      ? String(body.paraNodeId).trim().slice(0, 128) || undefined
+      ? sharedParaNodeId(String(body.paraNodeId).trim().slice(0, 128) || undefined)
       : (requestedPara === 'resources' && publicFlag ? 'res:open-data' : undefined);
     const paraOwner = body.paraOwner !== undefined ? String(body.paraOwner).trim().slice(0, 120) : undefined;
     const license = await validateLicense(client, config, requested.license, {
@@ -227,7 +227,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
       patch.para = nextPara;
     }
     if (body.paraNodeId !== undefined) {
-      patch.paraNodeId = body.paraNodeId ? String(body.paraNodeId).trim().slice(0, 128) || undefined : undefined;
+      patch.paraNodeId = body.paraNodeId ? sharedParaNodeId(String(body.paraNodeId).trim().slice(0, 128) || undefined) : undefined;
     }
     if (body.paraOwner !== undefined) {
       patch.paraOwner = String(body.paraOwner).trim().slice(0, 120);

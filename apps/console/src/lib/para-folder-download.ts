@@ -56,7 +56,7 @@ export async function buildParaFolderZip(folderId: string, product: string, onPr
   }
   onProgress?.(0, listing.items.length);
   for (const [index, item] of listing.items.entries()) {
-    const parent = paths.get(item.paraNodeId);
+    const parent = folderId === 'personal:pins' ? '' : paths.get(item.paraNodeId);
     if (parent === undefined) throw Error('Không tìm thấy vị trí của tài liệu trong thư mục.');
     if (['wiki', 'dataset', 'file', 'snapshot'].includes(item.kind) && item.downloadable !== false) {
       const file = await readParaDownload(item);

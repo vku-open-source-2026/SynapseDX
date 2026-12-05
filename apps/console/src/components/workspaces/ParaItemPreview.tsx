@@ -21,6 +21,7 @@ export interface ParaSourceItem {
   size?: number;
   warehouseType?: 'report' | 'dashboard';
   downloadable?: boolean;
+  storageKind?: 'personal' | 'shared';
   subtitle?: string;
   sourceType?: string;
   sourceId?: string;
@@ -64,6 +65,13 @@ async function getBlob(path: string) {
   return (await httpClient.get<Blob>(path, { responseType: 'blob' })).data;
 }
 
+function fileContentPath(item: ParaSourceItem) {
+  const id = encodeURIComponent(item.id);
+  if (item.storageKind === 'personal') return API + '/para/personal/files/' + id + '/content';
+  if (item.storageKind === 'shared') return API + '/para/shares/' + id + '/content';
+  return API + '/files/' + id + '/content';
+}
+
 export async function readParaDownload(item: ParaSourceItem): Promise<{ filename: string; blob: Blob }> {
   const id = encodeURIComponent(item.id);
   if (item.kind === 'wiki') {
@@ -71,7 +79,7 @@ export async function readParaDownload(item: ParaSourceItem): Promise<{ filename
     return { filename: assetName(page.title, 'md'), blob: new Blob([page.markdown ?? ''], { type: 'text/markdown;charset=utf-8' }) };
   }
   if (item.kind === 'file' && item.downloadable !== false) {
-    return { filename: item.title, blob: await getBlob(API + '/files/' + id + '/content') };
+    return { filename: item.title, blob: await getBlob(fileContentPath(item)) };
   }
   if (item.kind === 'snapshot' && item.datasetId && item.downloadable !== false) {
     const path = API + '/datasets/' + encodeURIComponent(item.datasetId) + '/snapshots/' + id + '/content';
@@ -267,11 +275,12 @@ function DownloadAction({ item, label = 'Tải xuống' }: { item: ParaSourceIte
 
 function FilePreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
   const query = useQuery({
-    queryKey: ['para-preview', 'file', item.id, scope, item.contentType],
+    queryKey: ['para-preview', 'file', item.id, scope, item.storageKind, item.contentType],
+    ...(item.storageKind ? { gcTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
     enabled: item.downloadable !== false && !!item.contentType && !!item.size && item.size <= PREVIEW_LIMIT
       && (RASTER.test(item.contentType) || PDF.test(item.contentType) || TEXT.test(item.contentType)),
     queryFn: async () => {
-      const blob = await getBlob(API + '/files/' + encodeURIComponent(item.id) + '/content');
+      const blob = await getBlob(fileContentPath(item));
       if (blob.size > PREVIEW_LIMIT) return null;
       if (RASTER.test(blob.type) || PDF.test(blob.type)) return { blob };
       if (!TEXT.test(blob.type)) return null;
@@ -289,7 +298,9 @@ function FilePreview({ item, scope }: { item: ParaSourceItem; scope?: string }) 
     },
     retry: false,
   });
-  const binary = query.data?.blob;
+  const verifying = Boolean(item.storageKind) && query.isFetching;
+  const visible = query.isError || verifying ? undefined : query.data;
+  const binary = visible?.blob;
   const [src, setSrc] = useState<string>();
   React.useEffect(() => {
     if (!binary) { setSrc(undefined); return; }
@@ -304,22 +315,22 @@ function FilePreview({ item, scope }: { item: ParaSourceItem; scope?: string }) 
       : 'Tải xuống để đọc định dạng này hoặc mở tệp lớn hơn 2 MB.'}</p>;
   }
   return <div className="space-y-3">
-    <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
+    <PreviewState pending={query.isPending || verifying} error={query.error} retry={() => void query.refetch()} />
     {src && binary && (PDF.test(binary.type)
       ? <a href={src} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-dx-accent underline">
         <ExternalLink size={14} /> Mở PDF trong thẻ mới
       </a>
       : <img src={src} alt={item.title} className="max-h-96 max-w-full rounded-lg object-contain" />)}
-    {query.data?.table && <div className="space-y-1">
-      <p className="text-xs text-dx-muted">{query.data.table.length} / {query.data.total} dòng trong tệp CSV</p>
-      <PreviewTable rows={query.data.table} label="Dữ liệu tệp CSV" />
+    {visible?.table && <div className="space-y-1">
+      <p className="text-xs text-dx-muted">{visible.table.length} / {visible.total} dòng trong tệp CSV</p>
+      <PreviewTable rows={visible.table} label="Dữ liệu tệp CSV" />
     </div>}
-    {query.data?.text !== undefined && <div className="space-y-1">
-      {/\.md$/i.test(item.title) ? <MarkdownView text={query.data.text} />
-        : <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-dx-line p-3 text-sm">{query.data.text || 'Tệp văn bản trống.'}</pre>}
-      {query.data.truncated && <p className="text-xs text-dx-muted">Bản xem trước có tối đa 16.000 ký tự.</p>}
+    {visible?.text !== undefined && <div className="space-y-1">
+      {/\.md$/i.test(item.title) ? <MarkdownView text={visible.text} />
+        : <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-dx-line p-3 text-sm">{visible.text || 'Tệp văn bản trống.'}</pre>}
+      {visible.truncated && <p className="text-xs text-dx-muted">Bản xem trước có tối đa 16.000 ký tự.</p>}
     </div>}
-    {query.data === null && <p className="text-sm text-dx-muted">Tải xuống để đọc tệp này.</p>}
+    {visible === null && <p className="text-sm text-dx-muted">Tải xuống để đọc tệp này.</p>}
   </div>;
 }
 

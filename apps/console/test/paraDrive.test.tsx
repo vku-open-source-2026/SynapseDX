@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../src/lib/api';
+import { httpClient } from '../src/lib/httpClient';
 import { DriveModule, type ParaTreeNode } from '../src/pages/admin/modules/DriveModule';
 
 vi.mock('@tanstack/react-router', () => ({
@@ -86,4 +87,104 @@ it('shows recovery copy for inaccessible bookmarks and hides creation actions fo
   fireEvent.click(screen.getByRole('button', { name: 'Về thư mục' }));
   await screen.findByRole('list', { name: 'Thư mục con' });
   expect(within(screen.getByRole('list', { name: 'Thư mục con' })).getByRole('link', { name: /Tài nguyên/ })).toBeTruthy();
+});
+
+function personalFixture() {
+  const mine = 'personal:mine', pins = 'personal:pins', memberShares = 'res:member-shares';
+  const ownFile = { id: 'own-1', kind: 'file', title: 'Thông tin riêng.txt', para: 'resources', paraNodeId: mine,
+    storageKind: 'personal', canShare: true, canPin: true };
+  const personalNodes = [
+    ...nodes,
+    { id: mine, name: 'Tệp của tôi', source: 'personal', para: 'resources', count: 1 },
+    { id: pins, name: 'Đã ghim', source: 'personal', para: 'resources', count: 0 },
+    { id: memberShares, name: 'Tệp thành viên chia sẻ', source: 'system', parentId: 'root:resources', para: 'resources',
+      count: 0, canDeposit: false, canReceiveShare: true },
+  ];
+  let pinned = false;
+  let shared = false;
+  vi.spyOn(api, 'get').mockImplementation(async path => {
+    if (path.endsWith('/files/own-1/shares')) return { items: shared ? [{ id: 'alias-1', nodeId: memberShares }] : [] };
+    const q = new URL(path, 'http://example.test').searchParams;
+    const folder = q.get('nodeId');
+    const item = { ...ownFile, pinned };
+    const items = q.get('assetId') === item.id || folder === mine || (folder === pins && pinned) ? [item] : [];
+    return { nodes: personalNodes, items, total: items.length, permissions: { manageFolders: false, upload: false, personalUpload: true } };
+  });
+  const post = vi.spyOn(api, 'post').mockImplementation(async path => {
+    if (path === '/v1/capabilities/para/shares') shared = true;
+    if (path === '/v1/capabilities/para/personal/files') {
+      return { id: 'own-1', upload: { url: '/v1/capabilities/para/personal/files/own-1/content', contentType: 'text/plain' } };
+    }
+    return {};
+  });
+  const put = vi.spyOn(api, 'put').mockImplementation(async path => {
+    if (path.endsWith('/pins/file/own-1')) pinned = true;
+    return {};
+  });
+  const del = vi.spyOn(api, 'del').mockImplementation(async path => {
+    if (path.endsWith('/pins/file/own-1')) pinned = false;
+    if (path.endsWith('/shares/alias-1')) shared = false;
+    return {};
+  });
+  return { post, put, del };
+}
+
+it('lets a read-only member upload within the private shelf without exposing a common-folder picker', async () => {
+  const { post } = personalFixture();
+  const uploadRequest = vi.spyOn(httpClient, 'put').mockResolvedValue({} as never);
+  show({ initialFolder: 'personal:mine' });
+  const uploadButton = await screen.findByRole('button', { name: 'Tải tệp riêng lên' });
+  expect(screen.queryByRole('button', { name: 'Tải tệp lên', exact: true })).toBeNull();
+  fireEvent.click(uploadButton);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.queryByText('Thư mục đích')).toBeNull();
+  const input = dialog.getByLabelText(/Tệp cần tải lên/);
+  expect(screen.queryByRole('button', { name: 'Tạo thư mục' })).toBeNull();
+  const file = new File(['one'], 'Thông tin riêng.txt', { type: 'text/plain' });
+  fireEvent.change(input, { target: { files: [file] } });
+  fireEvent.submit(input.closest('form')!);
+  await screen.findByText('Source preview own-1');
+  expect(post).toHaveBeenCalledWith('/v1/capabilities/para/personal/files', {
+    filename: 'Thông tin riêng.txt', contentType: 'text/plain', size: 3,
+  });
+  expect(uploadRequest).toHaveBeenCalledWith('/v1/capabilities/para/personal/files/own-1/content', file, {
+    headers: { 'Content-Type': 'text/plain' },
+  });
+});
+
+it('shares with the dedicated folder, copies the recipient alias, and confirms revocation', async () => {
+  const { post, del } = personalFixture();
+  const writeText = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  show({ initialFolder: 'personal:mine', initialAsset: 'file:own-1' });
+  expect(await screen.findByText('Chỉ mình tôi')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Sao chép liên kết' })).toBeNull();
+  const share = 'Chia sẻ vào thư mục';
+  fireEvent.click(screen.getByRole('button', { name: share }));
+  const dialog = within(screen.getByRole('dialog'));
+  await dialog.findByText('Chưa chia sẻ tệp này.');
+  fireEvent.click(dialog.getByRole('button', { name: share }));
+  await dialog.findByRole('button', { name: 'Sao chép liên kết chia sẻ' });
+  expect(post).toHaveBeenCalledWith('/v1/capabilities/para/shares', { fileId: 'own-1', nodeId: 'res:member-shares' });
+  fireEvent.click(dialog.getByRole('button', { name: 'Sao chép liên kết chia sẻ' }));
+  expect(writeText.mock.calls.flat().join()).toContain('asset=file%3Aalias-1');
+  fireEvent.click(dialog.getByRole('button', { name: 'Thu hồi chia sẻ' }));
+  expect(del).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Xác nhận thu hồi' }));
+  await dialog.findByText('Chưa chia sẻ tệp này.');
+  expect(del).toHaveBeenCalledWith('/v1/capabilities/para/shares/alias-1');
+  Reflect.deleteProperty(navigator, 'clipboard');
+});
+
+it('pins a private file using server state and removes it from the pinned shelf', async () => {
+  const { put, del } = personalFixture();
+  show({ initialFolder: 'personal:mine', initialAsset: 'file:own-1' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Ghim tệp' }));
+  await screen.findByRole('button', { name: 'Bỏ ghim', exact: true });
+  expect(put).toHaveBeenCalledWith('/v1/capabilities/para/pins/file/own-1', {});
+  const nav = within(screen.getByRole('navigation', { name: 'Kho cá nhân' }));
+  fireEvent.click(nav.getByRole('link', { name: /Đã ghim/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Bỏ ghim Thông tin riêng.txt' }));
+  await screen.findByText('Chưa có tài liệu trong thư mục này');
+  expect(del).toHaveBeenCalledWith('/v1/capabilities/para/pins/file/own-1');
 });

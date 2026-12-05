@@ -11,6 +11,7 @@ import { api } from '../src/lib/api';
 function show(rows = 16) {
   const fixture: DssExecutiveResponse = {
     generatedAt: '2026-12-05T12:00:00Z', days: 30, slaHours: 48,
+    permissions: { canClosePeriod: true },
     activeSource: { id: 'tasks', label: 'Công việc' }, previewFingerprint: 'a'.repeat(64),
     lagging: { totalReceived: rows, completedCount: 1, completionRatePct: 10, avgCycleHours: 48, slaMetPct: 100, trustScorePct: null },
     leading: { backlogCount: 8, backlogRatePct: 80, overdueCount: 3, pendingApprovals: 2, runningProcesses: 0, avgOpenLagHours: 24 },

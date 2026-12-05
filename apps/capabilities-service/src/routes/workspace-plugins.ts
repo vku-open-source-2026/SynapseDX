@@ -66,7 +66,7 @@ import {
 } from "../platform";
 import { loadDataset, type DatasetDocument } from "../publication";
 import { parseTaskSourceMapping } from "../task-source";
-import { authenticatedReadContext, canUseOrganizationCommonCapabilities, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere, writeContext } from "./shared";
+import { authenticatedReadContext, canUseOrganizationCommonCapabilities, canReadCapabilityRecord, canReadRecordDrafts, personalParaIdentity, readableRecordsWhere, writeContext } from "./shared";
 import { TtlCache } from "../ttl-cache";
 import {
   WIDGET_TYPES,
@@ -2145,7 +2145,7 @@ export function registerWorkspacePluginRoutes(
         // Chat is authenticated and tenant-scoped independently of Common workspace.
         organizationModules: canUseOrganizationCommonCapabilities(context.principal)
           ? memberModules(context.principal)
-          : ["chat"],
+          : personalParaIdentity(context.principal) ? ["chat", "drive"] : ["chat"],
         isOrganizationAdmin: isWorkspaceAdministrator(context.principal),
       });
     }),

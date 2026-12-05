@@ -28,6 +28,7 @@ import { registerRecordRoutes } from './routes/records';
 import { registerSpatialRecordRoutes } from './routes/spatial';
 import { registerTabularFileRoutes } from './routes/tabular-files';
 import { registerFileRoutes } from './routes/files';
+import { registerPersonalParaRoutes } from './routes/para-personal';
 import { registerGeoRoutes } from './routes/geo';
 import { registerSecurityRoutes } from './routes/security';
 import { registerNotificationRoutes } from './routes/notifications';
@@ -54,7 +55,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   app.use((req, res, next) => {
     // File content is raw bytes for every content type (GeoJSON/CSV included);
     // the route installs express.raw itself.
-    if ((req.method === 'PUT' && /^\/v1\/capabilities\/files\/[^/]+\/content$/.test(req.path)) || (req.method === 'POST' && /^\/v1\/capabilities\/workspaces\/installed\/[^/]+\/widgets\/[^/]+\/upload$/.test(req.path))) {
+    if ((req.method === 'PUT' && /^\/v1\/capabilities\/(?:files|para\/personal\/files)\/[^/]+\/content$/.test(req.path)) || (req.method === 'POST' && /^\/v1\/capabilities\/workspaces\/installed\/[^/]+\/widgets\/[^/]+\/upload$/.test(req.path))) {
       next();
       return;
     }
@@ -77,6 +78,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerJobRoutes(app, config);
   registerAuditRoutes(app, config);
   registerFileRoutes(app, config);
+  registerPersonalParaRoutes(app, config);
   registerTabularFileRoutes(app, config);
   registerNotificationRoutes(app, config);
   registerOptimizationRoutes(app, config);

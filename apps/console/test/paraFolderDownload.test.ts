@@ -30,6 +30,17 @@ describe('folder ZIP', () => {
     expect(link).not.toContain('/');
     expect(strFromU8(archive[link])).toContain('product=sos&section=drive&asset=form%3Af%3A1');
   });
+  it('exports pinned files together while each download still uses its source', async () => {
+    const id = 'personal:pins';
+    const pinned = { kind: 'file', id: 'shared-1', title: 'Report.txt', paraNodeId: 'res:member-shares', storageKind: 'shared' };
+    vi.mocked(api.get).mockResolvedValue({ nodes: [{ id, name: 'Đã ghim' }], items: [pinned], total: 1 });
+    vi.mocked(readParaDownload).mockResolvedValue({ filename: pinned.title, blob: new Blob(['report']) });
+    const result = await buildParaFolderZip(id, 'city');
+    const archive = unzipSync(new Uint8Array(await result.blob.arrayBuffer()));
+    expect(Object.keys(archive)).toEqual(['Report.txt']);
+    expect(strFromU8(archive['Report.txt'])).toBe('report');
+    expect(readParaDownload).toHaveBeenCalledWith(pinned);
+  });
   it('fails the download if the inventory is incomplete or source access is denied', async () => {
     vi.mocked(api.get).mockResolvedValue({ nodes, items, total: 4 });
     await expect(buildParaFolderZip('root', 'dx')).rejects.toThrow('đủ danh sách');
