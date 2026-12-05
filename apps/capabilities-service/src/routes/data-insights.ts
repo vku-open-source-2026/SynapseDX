@@ -7,6 +7,8 @@
  */
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { Express } from 'express';
+import { SynapseOneError } from '@synapseone/sdk';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
 import { isValidCron, nextCronRun } from '../cron';
@@ -979,6 +981,41 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     return { para: 'resources', nodeId: 'res:library', inferred: true };
   }
 
+  const paraQueryWaiters: Array<() => void> = [];
+  let activeParaQueries = 0;
+
+  async function limitedParaQuery<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string,
+    options: Parameters<typeof queryDocuments>[2]) {
+    if (activeParaQueries < 6) activeParaQueries++;
+    else await new Promise<void>(resolve => paraQueryWaiters.push(resolve));
+    try {
+      return await queryDocuments<T>(client, collection, options);
+    } finally {
+      const next = paraQueryWaiters.shift();
+      if (next) next();
+      else activeParaQueries--;
+    }
+  }
+
+  async function queryParaCollection<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string,
+    options: Parameters<typeof queryDocuments>[2]) {
+    // SynapseOne sends collection searches as POST. Each search only reads
+    // documents, so it is safe to repeat the same page after a proxy failure.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await limitedParaQuery<T>(client, collection, options);
+      } catch (error) {
+        if (!(error instanceof SynapseOneError) || ![429, 502, 503, 504].includes(error.status ?? 0)) throw error;
+        if (attempt === 2) {
+          throw apiError(503, 'dependency_unavailable', 'The P.A.R.A catalog is temporarily unavailable', {
+            dependency: 'synapseone-base',
+          });
+        }
+        await delay(125 * 2 ** attempt + Math.random() * 125);
+      }
+    }
+  }
+
   async function buildParaTreePayload(
     client: any,
     principal: any,
@@ -986,7 +1023,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   ) {
     const tenant = principal.tenantKey;
     const scoped = async <T>(collection: string) => (
-      await readAll<T>(client, collection, { where: { tenant } })
+      await readAll<T>(client, collection, { where: { tenant } }, queryParaCollection)
     ).items.map(({ data }) => data);
     const [
       customNodes, projects, orgUnits, files, datasetsRes, workspaces,
@@ -998,7 +1035,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       scoped<any>(COLLECTIONS.files),
       readAll<any>(client, COLLECTIONS.datasets, {
         where: { or: [{ tenant: principal.sourceTenantKey || tenant }, { tenant: { exists: false } }] },
-      }),
+      }, queryParaCollection),
       scoped<any>(COLLECTIONS.workspaces),
       scoped<any>(COLLECTIONS.forms),
       scoped<ReportRecord>(COLLECTIONS.reports),
@@ -1016,7 +1053,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     for (let offset = 0; offset < workspaceIds.length; offset += 100) {
       const result = await readAll<PageRecord>(client, COLLECTIONS.pages, {
         where: [{ field: 'workspaceId', op: 'in', value: workspaceIds.slice(offset, offset + 100) }],
-      });
+      }, queryParaCollection);
       wikiPages.push(...result.items.map(({ data }) => data).filter(page => !page.tenant || page.tenant === tenant));
     }
 
@@ -1918,13 +1955,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     });
   }));
 
-  async function readAll<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string, options: Parameters<typeof queryDocuments>[2]) {
+  async function readAll<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string,
+    options: Parameters<typeof queryDocuments>[2], query: typeof queryDocuments = queryDocuments) {
     const items = [];
     const seen = new Set<string>();
     let cursor: string | undefined;
     let total: number | undefined;
     for (;;) {
-      const page: Awaited<ReturnType<typeof queryDocuments<T>>> = await queryDocuments<T>(client, collection, {
+      const page: Awaited<ReturnType<typeof queryDocuments<T>>> = await query<T>(client, collection, {
         ...options, orderBy: { field: 'id', direction: 'asc' }, cursor, offset: items.length, limit: 500,
       });
       total ??= page.total;

@@ -162,3 +162,47 @@ test('published product datasets appear only for organization readers with the n
     }
   } finally { await h.close(); }
 });
+
+test('P.A.R.A only retries transient failures of read-only catalog pages', async (context) => {
+  const h = await startHarness();
+  const fake = h.fake as unknown as {
+    handleBase(method: string, path: string, url: URL, body: unknown, response: import('node:http').ServerResponse): void;
+  };
+  const handleBase = fake.handleBase.bind(fake);
+  const failures: number[] = [];
+  const queries: unknown[] = [];
+  context.mock.method(fake, 'handleBase', (...[method, path, url, body, response]: Parameters<typeof handleBase>) => {
+    if (path === '/v1/base/collections/' + COLLECTIONS.files + '/query' && method === 'POST') {
+      queries.push(body);
+      const status = failures.shift();
+      if (status) {
+        response.writeHead(status, { 'content-type': 'text/html' });
+        response.end('<html>Proxy response</html>');
+        return;
+      }
+    }
+    handleBase(method, path, url, body, response);
+  });
+  try {
+    const list = () => api(h, '/v1/capabilities/para/tree?treeOnly=true', { token: 'user-token' });
+
+    failures.push(503, 429);
+    assert.equal((await list()).status, 200);
+    assert.equal(queries.length, 3);
+    assert.deepEqual(queries[0], queries[1]);
+    assert.deepEqual(queries[1], queries[2]);
+
+    queries.length = 0;
+    failures.push(400);
+    assert.notEqual((await list()).status, 200);
+    assert.equal(queries.length, 1);
+
+    queries.length = 0;
+    failures.push(502, 503, 504, 503);
+    const unavailable = await list();
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.error.code, 'dependency_unavailable');
+    assert.equal(queries.length, 3);
+    assert.equal(failures.length, 1);
+  } finally { await h.close(); }
+});
