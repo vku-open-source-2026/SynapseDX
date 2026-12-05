@@ -150,7 +150,7 @@ export function AuditPage() {
     queryKey: ['audit', 'snapshots', activeSnapshotDataset],
     enabled: readable && Boolean(activeSnapshotDataset),
     queryFn: () =>
-      api.get<{ items?: Array<{ id: string; datasetId: string; version?: number; recordCount?: number; sha256?: string; reason?: string; createdAt?: string; createdBy?: string }> }>(
+      api.get<{ items?: Array<{ id: string; datasetId: string; version?: number; rowCount?: number; recordCount?: number; snapshotHash?: string; sha256?: string; para?: string; reason?: string; createdAt?: string; createdBy?: string }> }>(
         `/v1/capabilities/datasets/${encodeURIComponent(activeSnapshotDataset)}/snapshots`,
       ),
     retry: false,
@@ -511,23 +511,27 @@ export function AuditPage() {
               <Th>Thời điểm</Th>
             </Thead>
             <tbody>
-              {(snapshots.data?.items ?? []).map((snap) => (
+              {(snapshots.data?.items ?? []).map((snap) => {
+                const count = snap.rowCount ?? snap.recordCount ?? 0;
+                const digest = snap.snapshotHash ?? snap.sha256 ?? '';
+                return (
                 <Tr key={snap.id}>
                   <Td className="font-mono text-xs">{snap.id.slice(0, 12)}</Td>
-                  <Td className="font-mono text-xs">v{snap.version ?? 1}</Td>
-                  <Td className="font-mono text-xs">{snap.recordCount ?? 0}</Td>
+                  <Td className="font-mono text-xs">v{snap.version ?? 1} · [{(snap.para || 'archive').toUpperCase()}]</Td>
+                  <Td className="font-mono text-xs">{count}</Td>
                   <Td className="font-mono text-xs text-emerald-700 dark:text-emerald-300">
-                    {snap.sha256 ? `${snap.sha256.slice(0, 16)}…` : '—'}
+                    {digest ? `${digest.slice(0, 16)}…` : '—'}
                   </Td>
                   <Td className="text-xs">{snap.reason || '—'}</Td>
                   <Td className="text-xs text-dx-muted">
                     <div className="flex items-center gap-1.5">
-                      <Pill tone="ok">Sealed</Pill>
+                      <Pill tone="ok">Archive WORM</Pill>
                       <span>{relativeTime(snap.createdAt)}</span>
                     </div>
                   </Td>
                 </Tr>
-              ))}
+                );
+              })}
             </tbody>
           </TableShell>
         )}

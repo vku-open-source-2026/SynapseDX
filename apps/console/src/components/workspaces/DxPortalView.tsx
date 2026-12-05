@@ -191,17 +191,27 @@ function recordPayload(rec: PortalRecord): Record<string, unknown> {
 
 export function DxPortalView({
   grantedApps,
+  isAdmin = false,
+  initialTab = 'portal',
+  initialDatasetId = '',
   onSelectApp,
   onOpenChat,
+  onOpenDrive,
+  onOpenSection,
 }: {
   grantedApps: Array<'dx' | 'city' | 'sos'>;
+  isAdmin?: boolean;
+  initialTab?: 'portal' | 'multitask';
+  initialDatasetId?: string;
   onSelectApp: (app: 'dx' | 'city' | 'sos') => void;
   onOpenChat: () => void;
+  onOpenDrive: () => void;
+  onOpenSection: (section: string) => void;
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
-  const [tab, setTab] = useState<'portal' | 'multitask'>('portal');
-  const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
+  const [tab, setTab] = useState<'portal' | 'multitask'>(initialTab);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(initialDatasetId);
   const [searchTerm, setSearchTerm] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -231,6 +241,14 @@ export function DxPortalView({
   const datasets = useQuery({
     queryKey: ['dx-portal', 'datasets'],
     queryFn: () => api.get<PortalDataset[]>('/v1/capabilities/datasets?limit=100'),
+  });
+  const paraHub = useQuery({
+    queryKey: ['para-hub', 'dx-portal'],
+    queryFn: () =>
+      api.get<{
+        counts?: { all: number; projects: number; areas: number; resources: number; archive: number };
+      }>('/v1/capabilities/para/hub'),
+    retry: false,
   });
 
   const datasetList = datasets.data ?? [];
@@ -362,6 +380,13 @@ export function DxPortalView({
           </button>
           <button
             type="button"
+            onClick={onOpenDrive}
+            className="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold text-dx-muted transition hover:text-dx-fg"
+          >
+            <FolderOpen size={14} /> P.A.R.A Data Hub
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('multitask')}
             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               tab === 'multitask'
@@ -391,15 +416,16 @@ export function DxPortalView({
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5 border-t border-dx-line pt-3">
                   {station.links.map((item) => (
-                    <Link
+                    <button
                       key={item.hash}
-                      to="/admin/modules"
-                      search={{ module: undefined }}
-                      hash={item.hash}
+                      type="button"
+                      onClick={() =>
+                        item.hash === 'drive' ? onOpenDrive() : onOpenSection(item.hash)
+                      }
                       className="inline-flex items-center gap-1 rounded-md bg-dx-subtle px-2 py-1 text-[11px] font-medium text-dx-fg hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/60"
                     >
                       {item.label} <ArrowRight size={10} />
-                    </Link>
+                    </button>
                   ))}
                 </div>
               </Card>
@@ -410,14 +436,24 @@ export function DxPortalView({
             <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <Bell size={16} className="text-indigo-500" /> Bảng tin & Phê duyệt HITL
+                  <Bell size={16} className="text-indigo-500" /> Bảng tin &amp; Phê duyệt HITL
                 </h2>
-                <Link
-                  to="/admin/approvals"
-                  className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-                >
-                  Hàng chờ duyệt →
-                </Link>
+                {isAdmin ? (
+                  <Link
+                    to="/admin/approvals"
+                    className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    Hàng chờ duyệt →
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSection('inbox')}
+                    className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    Hộp thư &amp; Duyệt →
+                  </button>
+                )}
               </div>
               <div className="mt-4 space-y-2.5">
                 {inbox.isLoading || approvals.isLoading ? (
@@ -471,17 +507,40 @@ export function DxPortalView({
             <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <BookOpen size={16} className="text-emerald-500" /> Tài liệu chuẩn & P.A.R.A Resources
+                  <BookOpen size={16} className="text-emerald-500" /> P.A.R.A Data Hub &amp; Tài nguyên chuẩn
                 </h2>
-                <Link
-                  to="/admin/modules"
-                  search={{ module: undefined }}
-                  hash="drive"
+                <button
+                  type="button"
+                  onClick={onOpenDrive}
                   className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                 >
-                  Mở P.A.R.A Drive →
-                </Link>
+                  Mở P.A.R.A Data Hub →
+                </button>
               </div>
+              {paraHub.data?.counts ? (
+                <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+                  {(
+                    [
+                      { k: 'projects', lbl: '[P] Projects' },
+                      { k: 'areas', lbl: '[A] Areas' },
+                      { k: 'resources', lbl: '[R] Resources' },
+                      { k: 'archive', lbl: '[A] Archive' },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.k}
+                      type="button"
+                      onClick={onOpenDrive}
+                      className="rounded-xl border border-dx-line bg-dx-subtle/50 p-2 hover:border-indigo-400"
+                    >
+                      <p className="font-mono text-sm font-bold text-indigo-600 dark:text-indigo-300">
+                        {paraHub.data?.counts?.[b.k] ?? 0}
+                      </p>
+                      <p className="text-[10px] text-dx-muted">{b.lbl}</p>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <div className="mt-4 space-y-2.5">
                 {workspaces.isLoading || resources.isLoading ? (
                   <Skeleton className="h-28 w-full" />
@@ -767,7 +826,7 @@ export function DxPortalView({
       {/* Mobile-first sticky bottom navigation bar */}
       <nav
         aria-label="Mobile workspace switch"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-dx-line bg-dx-surface/95 backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-dx-line bg-dx-surface/95 backdrop-blur md:hidden"
       >
         <button
           type="button"
@@ -777,6 +836,13 @@ export function DxPortalView({
           }`}
         >
           <Layers size={16} /> Portal
+        </button>
+        <button
+          type="button"
+          onClick={onOpenDrive}
+          className="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium text-dx-muted"
+        >
+          <FolderOpen size={16} /> P.A.R.A
         </button>
         <button
           type="button"
@@ -792,7 +858,7 @@ export function DxPortalView({
           onClick={onOpenChat}
           className="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium text-dx-muted"
         >
-          <BookOpen size={16} /> Chat &amp; Hộp thư
+          <BookOpen size={16} /> Chat
         </button>
       </nav>
     </div>

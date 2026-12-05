@@ -238,6 +238,29 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     assert.equal(listApps.status, 200);
     assert.ok(listApps.body.items.some((a: any) => a.slug === 'dx'));
     assert.ok(listApps.body.items.some((a: any) => a.slug === 'vku-twin'));
+
+    // Unified P.A.R.A Data Hub: datasets + snapshots + forms + reclassify across Space [D] & [H]
+    const hubAll = await api(harness, '/v1/capabilities/para/hub', { token: 'user-token' });
+    assert.equal(hubAll.status, 200, JSON.stringify(hubAll.body));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'employees' && it.para === 'areas'));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'snapshot' && it.para === 'archive' && it.immutable === true));
+    assert.ok(hubAll.body.items.some((it: any) => it.kind === 'form' && it.id === formId && it.para === 'resources'));
+
+    const reclassify = await api(harness, '/v1/capabilities/para/items/dataset/departments', {
+      method: 'PATCH',
+      token: 'user-token',
+      body: { para: 'projects' },
+    });
+    assert.equal(reclassify.status, 200);
+    assert.equal(reclassify.body.para, 'projects');
+
+    const hubProjects = await api(harness, '/v1/capabilities/para/hub?para=projects', { token: 'user-token' });
+    assert.equal(hubProjects.status, 200);
+    assert.ok(hubProjects.body.items.some((it: any) => it.kind === 'dataset' && it.id === 'departments'));
+
+    const dsFiltered = await api(harness, '/v1/capabilities/datasets?para=projects', { token: 'user-token' });
+    assert.equal(dsFiltered.status, 200);
+    assert.ok(dsFiltered.body.some((d: any) => d.id === 'departments'));
   } finally {
     await harness.close();
   }

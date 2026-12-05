@@ -83,6 +83,16 @@ export const COLLECTIONS = {
 } as const;
 
 export type DatasetStatus = 'draft' | 'published' | 'revoked';
+export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
+
+export function normalizeParaBucket(raw: unknown, fallback?: ParaBucket): ParaBucket | undefined {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const val = String(raw).trim().toLowerCase();
+  if (val === 'projects' || val === 'areas' || val === 'resources' || val === 'archive') {
+    return val;
+  }
+  return undefined;
+}
 
 export interface CapabilityEvent {
   eventId: string;
@@ -109,6 +119,8 @@ export interface DatasetRecord {
   licenseUrl?: string;
   description?: string;
   public: boolean;
+  para?: ParaBucket;
+  paraOwner?: string;
   owner?: string;
   tenant?: string;
   schemaVersion: string;

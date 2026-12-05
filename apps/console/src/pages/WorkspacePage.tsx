@@ -23,6 +23,7 @@ import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
 import { DxPortalView } from "../components/workspaces/DxPortalView";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
+import { DriveModule } from "./admin/modules/DriveModule";
 import { fetchChatRooms } from "../lib/chatApi";
 import {
   WorkspaceIcon,
@@ -156,9 +157,12 @@ export function WorkspacePage() {
       );
   const isCommon = page?.id === common?.id;
   const isChatView = (search.section || search.module) === "chat";
+  const isDriveView = (search.section || search.module) === "drive";
+  const [multitaskState, setMultitaskState] = useState<{ tab?: "portal" | "multitask"; datasetId?: string }>({});
   const modules = MODULE_CATALOG.filter(
     (module) =>
       module.id !== "chat" &&
+      module.id !== "drive" &&
       access.data?.modules.includes(module.id) &&
       common?.widgets.some(
         (widget) =>
@@ -170,9 +174,18 @@ export function WorkspacePage() {
           ),
       ),
   );
+  const directModule =
+    app === "dx" && !search.page
+      ? MODULE_CATALOG.find(
+          (m) =>
+            m.id === (search.section || search.module) &&
+            m.id !== "chat" &&
+            m.id !== "drive",
+        )
+      : undefined;
   const selectedModule = isCommon
     ? modules.find((module) => module.id === (search.section || search.module))
-    : undefined;
+    : directModule;
   const theme = app ? APPS[app] : APPS.dx;
   const go = (product: "dx" | "city" | "sos", slug?: string, module?: string, replace = false) => {
     setMobile(false);
@@ -437,10 +450,21 @@ export function WorkspacePage() {
             product={app}
             userKey={iconUserKey}
           />
+          <WorkspaceSidebarItem
+            active={isDriveView}
+            href={`/workspace?product=${encodeURIComponent(app)}&section=drive`}
+            icon={defaultWorkspaceIcon("section:drive", app)}
+            itemKey="section:drive"
+            label="P.A.R.A Data Hub"
+            onEditIcon={(target) => setIconEditor(target)}
+            onSelect={() => go(app, undefined, "drive")}
+            product={app}
+            userKey={iconUserKey}
+          />
           {common ? (
             <>
               <WorkspaceSidebarItem
-                active={isCommon && !selectedModule && !isChatView}
+                active={isCommon && !selectedModule && !isChatView && !isDriveView}
                 href={`/workspace?product=${encodeURIComponent(app)}&page=${encodeURIComponent(common.slug)}`}
                 icon={defaultWorkspaceIcon(`page:${common.slug}`, app)}
                 itemKey={`page:${common.slug}`}
@@ -541,7 +565,7 @@ export function WorkspacePage() {
           <span className="text-xs text-dx-muted">{theme.name}</span>
           <ChevronRight size={12} className="text-dx-muted" />
           <span className="truncate text-xs font-medium">
-            {isChatView ? "Chat & Hộp thư" : selectedModule?.label || page?.name || "Overview"}
+            {isChatView ? "Chat & Hộp thư" : isDriveView ? "P.A.R.A Data Hub" : selectedModule?.label || page?.name || "Overview"}
           </span>
           <div className="ml-auto flex items-center gap-3">
             <span className="hidden items-center gap-1.5 text-[10px] text-dx-muted sm:flex">
@@ -595,14 +619,29 @@ export function WorkspacePage() {
             </div>
           ) : isChatView ? (
             <ChatWorkspace product={app} initialRoomId={search.room} />
+          ) : isDriveView ? (
+            <DriveModule
+              product={app}
+              mode="member"
+              onOpenDataset={(datasetId) => {
+                setMultitaskState({ tab: "multitask", datasetId });
+                go("dx");
+              }}
+            />
           ) : app === "dx" &&
             !search.page &&
             !selectedModule &&
             !(search.module || search.section) ? (
             <DxPortalView
+              key={`${multitaskState.tab || "portal"}:${multitaskState.datasetId || ""}`}
               grantedApps={apps}
+              isAdmin={Boolean(access.data?.isOrganizationAdmin)}
+              initialTab={multitaskState.tab}
+              initialDatasetId={multitaskState.datasetId}
               onSelectApp={(nextApp) => go(nextApp)}
               onOpenChat={() => go(app, undefined, "chat")}
+              onOpenDrive={() => go(app, undefined, "drive")}
+              onOpenSection={(sectionId) => go("dx", undefined, sectionId)}
             />
           ) : search.page && !page ? (
             <EmptyState
@@ -610,9 +649,10 @@ export function WorkspacePage() {
               message="This page is not installed for your app or your role cannot access it."
             />
           ) : selectedModule &&
-            !common?.widgets.some(
-              (widget) => widget.section === selectedModule.id,
-            ) ? (
+            (Boolean(directModule) ||
+              !common?.widgets.some(
+                (widget) => widget.section === selectedModule.id,
+              )) ? (
             <>
               <div>
                 <p

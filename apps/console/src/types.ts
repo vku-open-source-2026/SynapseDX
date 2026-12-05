@@ -7,6 +7,8 @@ export interface DatasetDto {
   slug?: string;
   description?: string;
   entityType?: string;
+  para?: 'projects' | 'areas' | 'resources' | 'archive';
+  paraOwner?: string;
   license?: string;
   licenseUrl?: string;
   status?: string;

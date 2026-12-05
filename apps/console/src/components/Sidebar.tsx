@@ -329,15 +329,15 @@ export function Sidebar() {
                     );
                   })}
               {section.kind === "nav" &&
-                section.group === "H" &&
+                section.group === "D" &&
                 showIntelligenceShortcuts && (
                   <Link
                     to="/admin/modules"
                     search={{ module: undefined }}
                     hash="drive"
                     onClick={() => setIsMobileOpen(false)}
-                    title="P.A.R.A Drive"
-                    aria-label="P.A.R.A Drive"
+                    title="P.A.R.A Data Hub"
+                    aria-label="P.A.R.A Data Hub"
                     aria-current={
                       location.pathname === "/admin/modules" &&
                       currentHash === "drive"
@@ -355,7 +355,7 @@ export function Sidebar() {
                   >
                     <FolderOpen size={15} className="shrink-0" aria-hidden="true" />
                     <span className={cn("min-w-0 flex-1 truncate", labelClass)}>
-                      P.A.R.A Drive
+                      P.A.R.A Data Hub
                     </span>
                   </Link>
                 )}

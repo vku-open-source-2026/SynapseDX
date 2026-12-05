@@ -13,7 +13,7 @@ import { isValidCron, nextCronRun } from '../cron';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import {
-  COLLECTIONS, correlationIdOf, getDocumentOrNull, queryDocuments, recordAudit,
+  COLLECTIONS, ParaBucket, correlationIdOf, getDocumentOrNull, normalizeParaBucket, queryDocuments, recordAudit,
 } from '../platform';
 import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
@@ -511,10 +511,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       if (!dataset || !canAccessDataset(dataset.data, { authenticated: true, principal }) || (!isAdmin(principal) && dataset.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) throw apiError(404, 'dataset_not_found', 'dataset not found');
     }
     const indicatorRole = ['leading', 'lagging', 'operational'].includes(String(b.indicatorRole)) ? String(b.indicatorRole) as any : undefined;
+    const reportPara = normalizeParaBucket(b.para, 'areas');
+    if (b.para !== undefined && !reportPara) {
+      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive');
+    }
     const report = await createScoped(client, COLLECTIONS.reports, principal, {
       name: requiredString(b.name, 'name', 1, 200), description: optionalString(b.description, 'description', 1000),
       kind, datasetId: optionalString(b.datasetId, 'datasetId', 128), query: objectValue(b.query, 'query', 100_000),
       parameters: stringArray(b.parameters, 'parameters', 30),
+      para: reportPara || 'areas',
       ...(indicatorRole ? { indicatorRole } : {}),
     } as any) as unknown as ReportRecord;
     if (report.datasetId) {
@@ -680,8 +685,13 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       title: optionalString(widget?.title, 'widget.title', 200),
       x: Number(widget?.x) || 0, y: Number(widget?.y) || 0, w: Number(widget?.w) || 4, h: Number(widget?.h) || 2,
     })) : [];
+    const dashPara = normalizeParaBucket(b.para, 'areas');
+    if (b.para !== undefined && !dashPara) {
+      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive');
+    }
     const dashboard = await createScoped(client, COLLECTIONS.dashboards, principal, {
       name: requiredString(b.name, 'name', 1, 200), widgets, filters: objectValue(b.filters, 'filters', 20_000),
+      para: dashPara || 'areas',
     } as any) as unknown as DashboardRecord;
     for (const widget of widgets) {
       await recordLineageEdge(client, principal, { type: 'report', id: widget.reportId }, { type: 'dashboard', id: dashboard.id }, 'visualized_in');
@@ -782,6 +792,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const snapshot = await createScoped(client, COLLECTIONS.datasetSnapshots, principal, {
       datasetId: dataset.data.id,
       datasetName: dataset.data.name,
+      para: 'archive',
       reason,
       rowCount: rows.length,
       snapshotHash,
@@ -807,5 +818,258 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       where: { datasetId: dataset.data.id }, orderBy: { field: 'createdAt', direction: 'desc' }, limit: 100,
     });
     res.json({ items: result.items.map((d) => d.data), total: result.items.length });
+  }));
+
+  // ---------------- Unified P.A.R.A Data Hub (Space [H]+[D] cross-asset view) ----------------
+  app.get('/v1/capabilities/para/hub', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const paraFilter = req.query.para !== undefined ? normalizeParaBucket(req.query.para) : undefined;
+    if (req.query.para !== undefined && !paraFilter) {
+      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive');
+    }
+    const searchNeedle = String(req.query.q || '').trim().toLowerCase();
+
+    const [filesRes, datasetsRes, wsRes, pagesRes, formsRes, reportsRes, dashRes, snapsRes] = await Promise.all([
+      queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      queryDocuments<any>(
+        client,
+        COLLECTIONS.datasets,
+        !isAdmin(principal)
+          ? { where: { or: [{ tenant: principal.tenantKey }, { tenant: { exists: false } }] }, limit: 1000 }
+          : { limit: 1000 },
+      ),
+      queryDocuments<any>(client, COLLECTIONS.workspaces, { where: { tenant: principal.tenantKey }, limit: 500 }),
+      queryDocuments<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      listScoped<any>(client, COLLECTIONS.forms, principal, { limit: 500 }),
+      listScoped<ReportRecord>(client, COLLECTIONS.reports, principal, { limit: 500 }),
+      listScoped<DashboardRecord>(client, COLLECTIONS.dashboards, principal, { limit: 200 }),
+      listScoped<any>(client, COLLECTIONS.datasetSnapshots, principal, { limit: 200 }),
+    ]);
+
+    const visibleWsById = new Map<string, any>();
+    for (const doc of wsRes.items) {
+      const ws = doc.data;
+      if (
+        isAdmin(principal) ||
+        ws.visibility === 'team' ||
+        ws.owner === principal.subject ||
+        (Array.isArray(ws.members) && ws.members.includes(principal.subject))
+      ) {
+        visibleWsById.set(ws.id, ws);
+      }
+    }
+
+    const visibleDatasetIds = new Set<string>();
+    const allItems: Array<{
+      kind: 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'snapshot';
+      id: string;
+      title: string;
+      para: ParaBucket;
+      owner?: string;
+      immutable: boolean;
+      subtitle?: string;
+      status?: string;
+      folderPath?: string;
+      updatedAt?: string;
+    }> = [];
+
+    for (const doc of filesRes.items) {
+      const f = doc.data;
+      if (f.deletedAt) continue;
+      const para = normalizeParaBucket(f.para, 'resources')!;
+      allItems.push({
+        kind: 'file',
+        id: f.id,
+        title: f.filename || f.id,
+        para,
+        owner: f.owner,
+        immutable: Boolean(f.immutable),
+        subtitle: f.contentType,
+        folderPath: f.folderPath,
+        updatedAt: f.updatedAt || f.createdAt,
+      });
+    }
+
+    for (const doc of datasetsRes.items) {
+      const d = doc.data;
+      if (!canAccessDataset(d, { authenticated: true, principal })) continue;
+      if (!isAdmin(principal) && d.tenant && d.tenant !== (principal.sourceTenantKey || principal.tenantKey)) continue;
+      visibleDatasetIds.add(d.id);
+      const para = normalizeParaBucket(d.para, 'areas')!;
+      allItems.push({
+        kind: 'dataset',
+        id: d.id,
+        title: d.name || d.id,
+        para,
+        owner: d.paraOwner || d.owner,
+        immutable: false,
+        subtitle: `${d.entityType || 'Entity'} · ${d.status || 'draft'}`,
+        status: d.status,
+        updatedAt: d.updatedAt || d.createdAt,
+      });
+    }
+
+    for (const doc of pagesRes.items) {
+      const p = doc.data;
+      const ws = visibleWsById.get(p.workspaceId);
+      if (!ws) continue;
+      const para = normalizeParaBucket(p.folder, normalizeParaBucket(ws.para, 'resources')!)!;
+      allItems.push({
+        kind: 'wiki',
+        id: p.id,
+        title: p.title || p.id,
+        para,
+        owner: ws.owner,
+        immutable: false,
+        subtitle: ws.name,
+        folderPath: p.folder || ws.para || 'resources',
+        updatedAt: p.updatedAt || p.createdAt,
+      });
+    }
+
+    for (const form of formsRes.items) {
+      const para = normalizeParaBucket((form as any).para, 'resources')!;
+      allItems.push({
+        kind: 'form',
+        id: form.id,
+        title: form.name || form.id,
+        para,
+        owner: form.createdBy,
+        immutable: false,
+        subtitle: form.public ? 'Biểu mẫu công khai' : 'Biểu mẫu nội bộ',
+        status: form.published ? 'published' : 'draft',
+        updatedAt: form.updatedAt || form.createdAt,
+      });
+    }
+
+    for (const rep of reportsRes.items) {
+      const para = normalizeParaBucket((rep as any).para, 'areas')!;
+      allItems.push({
+        kind: 'report',
+        id: rep.id,
+        title: rep.name || rep.id,
+        para,
+        owner: rep.createdBy,
+        immutable: false,
+        subtitle: `${rep.kind}${rep.datasetId ? ` · ${rep.datasetId}` : ''}`,
+        updatedAt: rep.updatedAt || rep.createdAt,
+      });
+    }
+
+    for (const dash of dashRes.items) {
+      const para = normalizeParaBucket((dash as any).para, 'areas')!;
+      allItems.push({
+        kind: 'dashboard',
+        id: dash.id,
+        title: dash.name || dash.id,
+        para,
+        owner: dash.createdBy,
+        immutable: false,
+        subtitle: `${(dash.widgets || []).length} widget(s)`,
+        updatedAt: dash.updatedAt || dash.createdAt,
+      });
+    }
+
+    for (const snap of snapsRes.items) {
+      if (snap.datasetId && !visibleDatasetIds.has(snap.datasetId)) continue;
+      allItems.push({
+        kind: 'snapshot',
+        id: snap.id,
+        title: `${snap.datasetName || snap.datasetId} · Legal Snapshot`,
+        para: 'archive',
+        owner: snap.createdBy,
+        immutable: true,
+        subtitle: `${snap.rowCount ?? 0} bản ghi · SHA-256 ${String(snap.snapshotHash || '').slice(0, 12)}`,
+        updatedAt: snap.createdAt,
+      });
+    }
+
+    const counts = {
+      all: allItems.length,
+      projects: allItems.filter((i) => i.para === 'projects').length,
+      areas: allItems.filter((i) => i.para === 'areas').length,
+      resources: allItems.filter((i) => i.para === 'resources').length,
+      archive: allItems.filter((i) => i.para === 'archive').length,
+    };
+
+    const filtered = allItems
+      .filter((item) => (!paraFilter || item.para === paraFilter))
+      .filter((item) => (!searchNeedle || `${item.title} ${item.subtitle || ''} ${item.kind} ${item.id}`.toLowerCase().includes(searchNeedle)))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+
+    const byKind = {
+      file: filtered.filter((i) => i.kind === 'file').length,
+      dataset: filtered.filter((i) => i.kind === 'dataset').length,
+      wiki: filtered.filter((i) => i.kind === 'wiki').length,
+      form: filtered.filter((i) => i.kind === 'form').length,
+      report: filtered.filter((i) => i.kind === 'report').length,
+      dashboard: filtered.filter((i) => i.kind === 'dashboard').length,
+      snapshot: filtered.filter((i) => i.kind === 'snapshot').length,
+    };
+
+    res.json({
+      para: paraFilter || 'all',
+      counts,
+      byKind,
+      items: filtered,
+    });
+  }));
+
+  app.patch('/v1/capabilities/para/items/:kind/:id', handler(async (req, res) => {
+    const { principal, client } = await writeContext(req, config);
+    const kind = String(req.params.kind);
+    const id = String(req.params.id);
+    const b = (req.body || {}) as Record<string, unknown>;
+    const nextPara = normalizeParaBucket(b.para);
+    if (!nextPara) {
+      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
+    }
+    const now = nowIso();
+
+    if (kind === 'snapshot') {
+      throw apiError(409, 'file_immutable_worm', 'legal snapshots are immutable inside archive');
+    }
+
+    if (kind === 'file') {
+      const found = await getDocumentOrNull<any>(client, COLLECTIONS.files, id);
+      if (!found || found.data.deletedAt || (!isAdmin(principal) && found.data.tenant !== principal.tenantKey)) {
+        throw apiError(404, 'file_not_found', 'file not found');
+      }
+      if (found.data.immutable) {
+        throw apiError(409, 'file_immutable_worm', 'file is locked by WORM legal hold');
+      }
+      await client.base.updateDocument(COLLECTIONS.files, id, {
+        data: { ...found.data, para: nextPara, updatedAt: now },
+      });
+    } else if (kind === 'dataset') {
+      const found = await loadDataset(client, id);
+      if (!found || !canAccessDataset(found.data, { authenticated: true, principal }) || (!isAdmin(principal) && found.data.tenant && found.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) {
+        throw apiError(404, 'dataset_not_found', 'dataset not found');
+      }
+      await client.base.updateDocument(COLLECTIONS.datasets, found.data.id, {
+        data: { ...found.data, para: nextPara, updatedAt: now },
+      });
+    } else if (kind === 'form') {
+      await getScoped(client, COLLECTIONS.forms, id, principal, 'form_not_found');
+      await updateScoped(client, COLLECTIONS.forms, id, principal, { para: nextPara } as any);
+    } else if (kind === 'report') {
+      await getScoped(client, COLLECTIONS.reports, id, principal, 'report_not_found');
+      await updateScoped(client, COLLECTIONS.reports, id, principal, { para: nextPara } as any);
+    } else if (kind === 'dashboard') {
+      await getScoped(client, COLLECTIONS.dashboards, id, principal, 'dashboard_not_found');
+      await updateScoped(client, COLLECTIONS.dashboards, id, principal, { para: nextPara } as any);
+    } else {
+      throw apiError(400, 'invalid_request', `unsupported P.A.R.A item kind "${kind}"`);
+    }
+
+    await recordAudit(client, config, {
+      actor: principal.subject,
+      tenant: principal.tenantKey,
+      action: 'para.reclassify',
+      ...(kind === 'dataset' ? { datasetId: id } : {}),
+      correlationId: correlationIdOf(req),
+      details: { kind, id, para: nextPara },
+    });
+    res.json({ ok: true, kind, id, para: nextPara });
   }));
 }

@@ -921,11 +921,15 @@ function validatePokaYokeValues(
       const b = (req.body || {}) as Record<string, unknown>;
       const schema = objectValue(b.schema, "schema", 200_000);
       validateFormSchema(schema);
+      const formPara = ['projects', 'areas', 'resources', 'archive'].includes(String(b.para || '').toLowerCase())
+        ? String(b.para).toLowerCase()
+        : 'resources';
       const form = (await createScoped(client, COLLECTIONS.forms, principal, {
         name: requiredString(b.name, "name", 1, 200),
         description: optionalString(b.description, "description", 1000),
         version: 1,
         schema,
+        para: formPara,
         published: b.published === true,
         ...(b.targetDatasetId ? { targetDatasetId: optionalString(b.targetDatasetId, "targetDatasetId", 128) } : {}),
         ...(b.requireApproval === true ? { requireApproval: true } : {}),

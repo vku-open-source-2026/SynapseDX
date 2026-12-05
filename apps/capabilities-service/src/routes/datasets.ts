@@ -13,7 +13,7 @@ import { loadManagementSettings } from '../settings';
 import { booleanParam, parsePagination, setPageHeaders, stringParam } from '../pagination';
 import {
   COLLECTIONS, DatasetRecord, buildEvent, claimIdempotency, correlationIdOf, emitEvent,
-  ensureCollections, idempotencyKeyOf, collectAll, queryDocuments, recordAudit, requestFingerprint,
+  ensureCollections, idempotencyKeyOf, collectAll, normalizeParaBucket, queryDocuments, recordAudit, requestFingerprint,
 } from '../platform';
 import {
   listDatasetRecords, loadDataset, publishDataset, revokeDataset, revokeProjection, syncDatasourceMetadata,
@@ -62,6 +62,10 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     const requestedPublic = booleanParam(req.query.publicOnly) === true;
     const publicOnly = requestedPublic || !caller.authenticated;
     const status = stringParam(req.query.status, 32);
+    const paraFilter = req.query.para !== undefined ? normalizeParaBucket(req.query.para) : undefined;
+    if (req.query.para !== undefined && !paraFilter) {
+      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive');
+    }
     const where = publicOnly
       ? { public: true, status: 'published' }
       : principal && !isAdmin(principal)
@@ -75,10 +79,17 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     const all = await collectAll<DatasetRecord>(client, COLLECTIONS.datasets, {
       ...(combined ? { where: combined } : {}), orderBy: { field: 'id', direction: 'asc' },
     });
-    const visible = all.filter(item => canAccessDataset(item.data, caller));
+    const visible = all.filter(item => {
+      if (!canAccessDataset(item.data, caller)) return false;
+      if (paraFilter && (item.data.para || 'areas') !== paraFilter) return false;
+      return true;
+    });
     const offset = pagination.cursor ? Number(pagination.cursor) : pagination.offset;
     if (!Number.isSafeInteger(offset) || offset < 0) throw apiError(400, 'invalid_cursor', 'invalid dataset cursor');
-    const items = visible.slice(offset, offset + pagination.limit).map(item => ({ ...item.data }));
+    const items = visible.slice(offset, offset + pagination.limit).map(item => ({
+      ...item.data,
+      para: item.data.para || 'areas',
+    }));
     setPageHeaders(res, { total: visible.length, limit: pagination.limit, offset, ...(offset + pagination.limit < visible.length ? { nextCursor: String(offset + pagination.limit) } : {}) });
     res.json(items);
   }));
@@ -94,6 +105,11 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     if (!requested.name) throw apiError(400, 'field_required', 'name is required', { field: 'name' });
     if (!requested.entityType) throw apiError(400, 'field_required', 'entityType is required', { field: 'entityType' });
     if (!requested.license) throw apiError(400, 'field_required', 'license is required', { field: 'license' });
+    const requestedPara = body.para !== undefined ? normalizeParaBucket(body.para) : 'areas';
+    if (!requestedPara) {
+      throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
+    }
+    const paraOwner = body.paraOwner !== undefined ? String(body.paraOwner).trim().slice(0, 120) : undefined;
     const license = await validateLicense(client, config, requested.license, {
       public: publicFlag,
       ...(body.licenseUrl !== undefined ? { licenseUrl: String(body.licenseUrl) } : {}),
@@ -119,6 +135,8 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
         ...(license.licenseUrl ? { licenseUrl: license.licenseUrl } : {}),
         ...(body.description ? { description: String(body.description) } : {}),
         public: publicFlag,
+        para: requestedPara,
+        ...(paraOwner ? { paraOwner } : {}),
         owner: principal.subject,
         tenant: principal.tenantKey,
         schemaVersion: requested.schemaVersion || '1.0.0',
@@ -185,6 +203,14 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     if (body.public !== undefined) {
       if (typeof body.public !== 'boolean') throw apiError(400, 'public_must_be_boolean', 'public must be a boolean');
       patch.public = body.public;
+    }
+    if (body.para !== undefined) {
+      const nextPara = normalizeParaBucket(body.para);
+      if (!nextPara) throw apiError(400, 'invalid_request', 'para must be projects, areas, resources or archive', { field: 'para' });
+      patch.para = nextPara;
+    }
+    if (body.paraOwner !== undefined) {
+      patch.paraOwner = String(body.paraOwner).trim().slice(0, 120);
     }
     // `geo: null` explicitly removes the binding; an object replaces it.
     let clearGeo = false;

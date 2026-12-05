@@ -44,10 +44,10 @@ export const MODULE_CATALOG = [
   },
   {
     id: 'drive',
-    label: 'P.A.R.A Drive',
-    lane: 'H',
+    label: 'P.A.R.A Data Hub & Drive',
+    lane: 'D',
     icon: 'folder-open',
-    description: 'Kho lưu trữ phân loại P.A.R.A (Projects · Areas · Resources · Archive) & Virtual Data Room WORM',
+    description: 'Kho tài sản dữ liệu toàn hệ thống theo P.A.R.A (Files · Datasets · Wiki · Forms · Reports · Archive WORM)',
     component: DriveModule,
   },
   {

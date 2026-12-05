@@ -6,13 +6,18 @@
  * enforces immutable WORM legal locks, and connects directly to OCR & RAG.
  */
 import { useMemo, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
   BookMarked,
   Brain,
+  Database,
   Download,
+  ExternalLink,
   Eye,
+  FileCheck2,
+  FileText,
   FolderGit2,
   FolderKanban,
   Layers,
@@ -44,6 +49,39 @@ import { useToastStore } from '../../../stores/toastStore';
 import { useAuthStore } from '../../../stores/authStore';
 
 export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
+export type ParaAssetKind = 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'snapshot';
+
+interface ParaHubItem {
+  kind: ParaAssetKind;
+  id: string;
+  title: string;
+  para: ParaBucket;
+  owner?: string;
+  immutable: boolean;
+  subtitle?: string;
+  status?: string;
+  folderPath?: string;
+  updatedAt?: string;
+}
+
+interface ParaHubResponse {
+  para: ParaBucket | 'all';
+  counts: { all: number; projects: number; areas: number; resources: number; archive: number };
+  byKind: Record<ParaAssetKind, number>;
+  items: ParaHubItem[];
+}
+
+const KIND_META: Record<ParaAssetKind, { label: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' }> = {
+  dataset: { label: 'Dataset [D]', tone: 'ok' },
+  file: { label: 'Tệp tin', tone: 'neutral' },
+  wiki: { label: 'Wiki SOP', tone: 'neutral' },
+  form: { label: 'Biểu mẫu [P]', tone: 'warn' },
+  report: { label: 'Báo cáo [D]', tone: 'ok' },
+  dashboard: { label: 'Dashboard DSS', tone: 'ok' },
+  snapshot: { label: 'Snapshot WORM', tone: 'bad' },
+};
+
+const RECLASSIFIABLE_KINDS = new Set<ParaAssetKind>(['file', 'dataset', 'form', 'report', 'dashboard']);
 
 interface DriveFile {
   id: string;
@@ -71,11 +109,11 @@ const PARA_META: Array<{
   desc: string;
   icon: typeof FolderKanban;
 }> = [
-  { id: 'all', code: 'ALL', label: 'Tất cả kho tệp', desc: 'Toàn bộ tài liệu tổ chức', icon: Layers },
-  { id: 'projects', code: 'P', label: '[P] Dự án', desc: 'Tài liệu theo dự án có hạn hoàn thành', icon: FolderKanban },
-  { id: 'areas', code: 'A', label: '[A] Vùng trách nhiệm', desc: 'Quy chuẩn vận hành phòng ban dài hạn', icon: FolderGit2 },
-  { id: 'resources', code: 'R', label: '[R] Tài nguyên', desc: 'Tri thức tham khảo, biểu mẫu, cẩm nang', icon: BookMarked },
-  { id: 'archive', code: 'A', label: '[A] Lưu trữ tĩnh & WORM', desc: 'Hồ sơ đóng băng chống sửa xóa (Kho lạnh)', icon: Archive },
+  { id: 'all', code: 'ALL', label: 'Toàn bộ dữ liệu', desc: 'Files, Datasets, Wiki, Forms, Reports & Archive', icon: Layers },
+  { id: 'projects', code: 'P', label: '[P] Dự án', desc: 'Tài sản & dữ liệu dự án có hạn hoàn thành', icon: FolderKanban },
+  { id: 'areas', code: 'A', label: '[A] Vùng trách nhiệm', desc: 'Dataset lõi, báo cáo & vận hành liên tục', icon: FolderGit2 },
+  { id: 'resources', code: 'R', label: '[R] Tài nguyên', desc: 'Wiki SOP, biểu mẫu, tài liệu tham khảo', icon: BookMarked },
+  { id: 'archive', code: 'A', label: '[A] Lưu trữ tĩnh & WORM', desc: 'Snapshots pháp lý & hồ sơ đóng băng WORM', icon: Archive },
 ];
 
 function formatBytes(bytes: number): string {
@@ -84,13 +122,23 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function DriveModule({ product: _product = 'dx' }: { product?: string } = {}) {
+export function DriveModule({
+  product: _product = 'dx',
+  mode = 'admin',
+  onOpenDataset,
+}: {
+  product?: string;
+  mode?: 'admin' | 'member';
+  onOpenDataset?: (datasetId: string) => void;
+} = {}) {
   const client = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const userSubject = useAuthStore((s) => s.context?.user?.email || s.context?.user?.id || 'operator');
   const t = useAdminT();
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [viewMode, setViewMode] = useState<'hub' | 'files'>('hub');
+  const [kindFilter, setKindFilter] = useState<ParaAssetKind | 'all'>('all');
   const [bucket, setBucket] = useState<ParaBucket | 'all'>('all');
   const [folderFilter, setFolderFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -107,6 +155,12 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
   const [lockModalFile, setLockModalFile] = useState<DriveFile | null>(null);
   const [lockReason, setLockReason] = useState('Lưu trữ pháp lý WORM chống sửa xóa');
 
+  const hubQuery = useQuery({
+    queryKey: ['para-hub'],
+    queryFn: () => api.get<ParaHubResponse>('/v1/capabilities/para/hub'),
+    retry: false,
+  });
+
   const filesQuery = useQuery({
     queryKey: ['drive-files'],
     queryFn: () => api.get<{ items?: DriveFile[]; total?: number }>('/v1/capabilities/files?limit=200'),
@@ -120,8 +174,9 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
   });
 
   const allFiles = filesQuery.data?.items || [];
+  const hubItems = hubQuery.data?.items || [];
 
-  const counts = useMemo(() => {
+  const fileCounts = useMemo(() => {
     const c: Record<string, number> = { all: allFiles.length, projects: 0, areas: 0, resources: 0, archive: 0 };
     for (const f of allFiles) {
       const p = f.para || 'resources';
@@ -129,6 +184,21 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
     }
     return c;
   }, [allFiles]);
+
+  const counts: Record<string, number> =
+    viewMode === 'hub' && hubQuery.data?.counts ? hubQuery.data.counts : fileCounts;
+
+  const filteredHubItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return hubItems.filter((item) => {
+      if (bucket !== 'all' && item.para !== bucket) return false;
+      if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
+      if (!q) return true;
+      return `${item.title} ${item.subtitle || ''} ${item.kind} ${item.id} ${item.folderPath || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [hubItems, bucket, kindFilter, search]);
 
   const folders = useMemo(() => {
     const set = new Set<string>();
@@ -153,9 +223,24 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
 
   const refresh = async () => {
     await Promise.all([
+      client.invalidateQueries({ queryKey: ['para-hub'] }),
       client.invalidateQueries({ queryKey: ['drive-files'] }),
       client.invalidateQueries({ queryKey: ['drive-quota'] }),
+      client.invalidateQueries({ queryKey: ['datasets'] }),
     ]);
+  };
+
+  const reclassifyItem = async (item: ParaHubItem, nextPara: ParaBucket) => {
+    try {
+      await api.patch(
+        `/v1/capabilities/para/items/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`,
+        { para: nextPara },
+      );
+      await refresh();
+      pushToast(`Đã chuyển "${item.title}" sang [${nextPara.toUpperCase()}]`, 'ok');
+    } catch (err) {
+      pushToast(formatApiError(err, 'Không thể đổi phân mục P.A.R.A'), 'bad');
+    }
   };
 
   const handleUpload = async (file: File) => {
@@ -304,16 +389,36 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-indigo-500">
-            Pillar 1 · [H] Human · Không gian lưu trữ chuẩn P.A.R.A
+            [H] + [D] Unified Governance · Không gian dữ liệu hợp nhất P.A.R.A
           </p>
           <h2 className="text-xl font-bold tracking-tight text-dx-fg">
-            P.A.R.A Drive &amp; Phòng đọc ảo WORM
+            P.A.R.A Data Hub &amp; Phòng đọc ảo WORM
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-dx-muted">
-            Phân định ranh giới tuyệt đối Dự án [P] – Vùng trách nhiệm [A] – Tài nguyên [R] – Lưu trữ tĩnh [A] trực tiếp trên Kho đối tượng nội bộ, thay thế hoàn toàn Google Drive rời rạc.
+            Quy hoạch toàn bộ tài sản dữ liệu (Tệp tin, Core Datasets, Wiki SOP, Biểu mẫu, Báo cáo DSS &amp; Legal Snapshots) theo 4 ngăn Projects [P] – Areas [A] – Resources [R] – Archive [A] cho cả Quản trị &amp; Thành viên.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl border border-dx-line bg-dx-surface p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('hub')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'hub' ? 'bg-indigo-600 text-white' : 'text-dx-muted hover:text-dx-fg'
+              }`}
+            >
+              Data Hub (All P.A.R.A)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('files')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'files' ? 'bg-indigo-600 text-white' : 'text-dx-muted hover:text-dx-fg'
+              }`}
+            >
+              Kho tệp &amp; WORM
+            </button>
+          </div>
           {quotaQuery.data ? (
             <span className="rounded-xl border border-dx-line bg-dx-subtle/60 px-3 py-1.5 font-mono text-xs text-dx-muted">
               {quotaQuery.data.files} tệp · {formatBytes(quotaQuery.data.usedBytes)} / {formatBytes(quotaQuery.data.quotaBytes)}
@@ -355,7 +460,7 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
                 <p className="mt-0.5 line-clamp-2 text-[11px] text-dx-muted">{item.desc}</p>
               </div>
               <p className="mt-2 font-mono text-xs font-semibold text-blue-700 dark:text-blue-300">
-                {counts[item.id] ?? 0} tài liệu
+                {counts[item.id] ?? 0} {viewMode === 'hub' ? 'mục dữ liệu' : 'tài liệu'}
               </p>
             </button>
           );
@@ -367,25 +472,194 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Tìm theo tên tệp, thư mục hoặc thẻ…"
+          placeholder={viewMode === 'hub' ? 'Tìm kiếm tệp, dataset, wiki, biểu mẫu, báo cáo…' : 'Tìm theo tên tệp, thư mục hoặc thẻ…'}
           className={`${inputClassName} min-w-[220px] flex-1`}
         />
-        <select
-          aria-label="Lọc theo thư mục"
-          value={folderFilter}
-          onChange={(e) => setFolderFilter(e.target.value)}
-          className={`${selectClassName} w-56`}
-        >
-          <option value="">Tất cả thư mục</option>
-          {folders.map((folder) => (
-            <option key={folder} value={folder}>
-              /{folder}
-            </option>
-          ))}
-        </select>
+        {viewMode === 'hub' ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Tất cả loại' },
+                { id: 'dataset', label: 'Datasets' },
+                { id: 'file', label: 'Tệp tin' },
+                { id: 'wiki', label: 'Wiki SOP' },
+                { id: 'form', label: 'Biểu mẫu' },
+                { id: 'report', label: 'Báo cáo' },
+                { id: 'snapshot', label: 'Snapshots' },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setKindFilter(chip.id)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  kindFilter === chip.id
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                    : 'border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <select
+            aria-label="Lọc theo thư mục"
+            value={folderFilter}
+            onChange={(e) => setFolderFilter(e.target.value)}
+            className={`${selectClassName} w-56`}
+          >
+            <option value="">Tất cả thư mục</option>
+            {folders.map((folder) => (
+              <option key={folder} value={folder}>
+                /{folder}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
-      {/* File Table */}
+      {viewMode === 'hub' ? (
+        <Card className="overflow-hidden">
+          {hubQuery.isLoading ? (
+            <div className="space-y-3 p-5">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : filteredHubItems.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                title="Chưa có tài sản dữ liệu nào trong phân mục P.A.R.A này"
+                message="Mọi Dataset, Tệp tin, Wiki SOP, Biểu mẫu, Báo cáo và Snapshot đều sẽ hội tụ tại đây theo chuẩn P.A.R.A."
+                action={
+                  <Button variant="primary" onClick={() => setUploadOpen(true)}>
+                    <Upload size={14} /> Tải tệp lên P.A.R.A
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <TableShell>
+              <Thead>
+                <Th>Tài sản dữ liệu</Th>
+                <Th>Loại</Th>
+                <Th>Phân mục P.A.R.A</Th>
+                <Th>Bảo toàn</Th>
+                <Th>Thao tác</Th>
+              </Thead>
+              <tbody>
+                {filteredHubItems.map((item) => {
+                  const meta = KIND_META[item.kind] ?? { label: item.kind, tone: 'neutral' as const };
+                  const linkedFile = item.kind === 'file' ? allFiles.find((f) => f.id === item.id) : undefined;
+                  const canReclassify = !item.immutable && RECLASSIFIABLE_KINDS.has(item.kind);
+                  return (
+                    <Tr key={`${item.kind}:${item.id}`}>
+                      <Td>
+                        <div className="flex items-center gap-2">
+                          {item.kind === 'dataset' ? (
+                            <Database size={14} className="shrink-0 text-indigo-500" />
+                          ) : item.kind === 'form' ? (
+                            <FileCheck2 size={14} className="shrink-0 text-amber-500" />
+                          ) : (
+                            <FileText size={14} className="shrink-0 text-dx-muted" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-dx-fg">{item.title}</p>
+                            <p className="truncate text-[11px] text-dx-muted">
+                              {item.subtitle || item.id}
+                              {item.folderPath ? ` · /${item.folderPath}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                      </Td>
+                      <Td>
+                        <Pill tone={meta.tone}>{meta.label}</Pill>
+                      </Td>
+                      <Td>
+                        {canReclassify ? (
+                          <select
+                            aria-label={`Đổi phân mục P.A.R.A cho ${item.title}`}
+                            value={item.para}
+                            onChange={(e) => void reclassifyItem(item, e.target.value as ParaBucket)}
+                            className="rounded-lg border border-dx-line bg-dx-surface px-2 py-1 text-xs font-semibold text-dx-fg"
+                          >
+                            <option value="projects">[P] Projects</option>
+                            <option value="areas">[A] Areas</option>
+                            <option value="resources">[R] Resources</option>
+                            <option value="archive">[A] Archive</option>
+                          </select>
+                        ) : (
+                          <Pill tone="neutral">{item.para.toUpperCase()}</Pill>
+                        )}
+                      </Td>
+                      <Td>
+                        {item.immutable ? (
+                          <Pill tone="ok">
+                            <Lock size={11} className="mr-1 inline" /> WORM Bất biến
+                          </Pill>
+                        ) : (
+                          <Pill tone="neutral">Có thể cập nhật</Pill>
+                        )}
+                      </Td>
+                      <Td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {item.kind === 'file' && linkedFile ? (
+                            <button
+                              type="button"
+                              onClick={() => void openVirtualDataRoom(linkedFile)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                            >
+                              <Eye size={12} /> Phòng đọc ảo
+                            </button>
+                          ) : item.kind === 'dataset' ? (
+                            mode === 'member' && onOpenDataset ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenDataset(item.id)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
+                              >
+                                <ExternalLink size={11} /> Mở Multitask
+                              </button>
+                            ) : (
+                              <Link
+                                to="/admin/records"
+                                search={{ dataset: item.id } as never}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
+                              >
+                                <ExternalLink size={11} /> Bản ghi
+                              </Link>
+                            )
+                          ) : item.kind === 'form' ? (
+                            <Link
+                              to="/forms/$formId"
+                              params={{ formId: item.id }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                            >
+                              <ExternalLink size={11} /> Mở biểu mẫu
+                            </Link>
+                          ) : mode === 'admin' ? (
+                            <Link
+                              to={item.kind === 'snapshot' ? '/admin/audit' : '/admin/modules'}
+                              search={{} as never}
+                              hash={item.kind === 'wiki' ? 'workspace' : item.kind === 'snapshot' ? undefined : 'reports'}
+                              className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
+                            >
+                              <ExternalLink size={11} /> Mở trong Console
+                            </Link>
+                          ) : (
+                            <span className="text-[11px] text-dx-muted">Thuộc [{item.para.toUpperCase()}]</span>
+                          )}
+                        </div>
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </tbody>
+            </TableShell>
+          )}
+        </Card>
+      ) : (
+        /* File Table */
       <Card className="overflow-hidden">
         {filesQuery.isLoading ? (
           <div className="space-y-3 p-5">
@@ -515,6 +789,7 @@ export function DriveModule({ product: _product = 'dx' }: { product?: string } =
           </TableShell>
         )}
       </Card>
+      )}
 
       {/* Upload Modal */}
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Tải tài liệu vào Kho P.A.R.A">

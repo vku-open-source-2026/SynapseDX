@@ -68,6 +68,7 @@ function DatasetFormModal({
     const payload: Record<string, unknown> = {
       name: str('name').trim(),
       entityType: str('entityType').trim(),
+      para: str('para') || 'areas',
       license: str('license').trim(),
       description: str('description').trim(),
       schemaVersion: str('schemaVersion').trim() || '1.0.0',
@@ -146,13 +147,21 @@ function DatasetFormModal({
           <textarea name="description" rows={3} className={inputClassName} defaultValue={initial?.description ?? ''} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t('Phiên bản schema', 'Schema version')}>
-            <input name="schemaVersion" className={inputClassName} defaultValue={initial?.schemaVersion ?? '1.0.0'} placeholder="1.0.0" />
+          <Field label={t('Phân mục P.A.R.A', 'P.A.R.A bucket')} help={t('Quy hoạch vị trí tài sản dữ liệu trong DX-OS.', 'Unified P.A.R.A data space.')}>
+            <select name="para" className={selectClassName} defaultValue={initial?.para ?? 'areas'}>
+              <option value="projects">[P] Projects — Dự án có thời hạn</option>
+              <option value="areas">[A] Areas — Vùng trách nhiệm vận hành</option>
+              <option value="resources">[R] Resources — Tài nguyên &amp; Danh mục chuẩn</option>
+              <option value="archive">[A] Archive — Lưu trữ lịch sử</option>
+            </select>
           </Field>
           <Field label={t('Số ngày lưu trữ', 'Retention days')}>
             <input name="retentionDays" type="number" min={0} className={inputClassName} defaultValue={initial?.retentionDays ?? ''} placeholder={t('tùy chọn', 'optional')} />
           </Field>
         </div>
+        <Field label={t('Phiên bản schema', 'Schema version')}>
+          <input name="schemaVersion" className={inputClassName} defaultValue={initial?.schemaVersion ?? '1.0.0'} placeholder="1.0.0" />
+        </Field>
         <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-dx-line bg-dx-subtle/70 p-3">
           <input type="checkbox" name="public" className="mt-0.5 h-4 w-4 accent-blue-600" defaultChecked={initial?.public === true} />
           <span className="text-sm text-dx-fg">
@@ -245,6 +254,7 @@ export function DatasetsPage() {
   const search = useSearch({ from: '/admin/datasets' });
   const [query, setQuery] = useState(search.q ?? '');
   const [statusFilter, setStatusFilter] = useState(search.status ?? '');
+  const [paraFilter, setParaFilter] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DatasetDto | null>(null);
   const [reviewFor, setReviewFor] = useState<DatasetDto | null>(null);
@@ -304,9 +314,10 @@ export function DatasetsPage() {
       const haystack = `${dataset.name || ''} ${dataset.id || ''} ${dataset.slug || ''} ${dataset.entityType || ''}`.toLowerCase();
       const matchesQuery = !q || haystack.includes(q);
       const matchesStatus = !statusFilter || dataset.status === statusFilter;
-      return matchesQuery && matchesStatus;
+      const matchesPara = !paraFilter || (dataset.para || 'areas') === paraFilter;
+      return matchesQuery && matchesStatus && matchesPara;
     });
-  }, [datasets, query, statusFilter]);
+  }, [datasets, query, statusFilter, paraFilter]);
 
   const view = datasetsQuery.isLoading ? 'loading' : datasetsQuery.isError ? 'error' : 'ready';
 
@@ -435,6 +446,19 @@ export function DatasetsPage() {
           />
         </div>
         <select
+          id="dataset-para"
+          aria-label="Lọc theo P.A.R.A"
+          className={`${selectClassName} w-44`}
+          value={paraFilter}
+          onChange={(event) => setParaFilter(event.target.value)}
+        >
+          <option value="">Mọi P.A.R.A</option>
+          <option value="projects">[P] Projects</option>
+          <option value="areas">[A] Areas</option>
+          <option value="resources">[R] Resources</option>
+          <option value="archive">[A] Archive</option>
+        </select>
+        <select
           id="dataset-status"
           aria-label={t('Lọc theo trạng thái', 'Filter by status')}
           className={`${selectClassName} w-40`}
@@ -493,6 +517,7 @@ export function DatasetsPage() {
         <TableShell>
           <Thead>
             <Th>{t('Bộ dữ liệu', 'Dataset')}</Th>
+            <Th>P.A.R.A</Th>
             <Th>{t('Kiểu thực thể', 'Entity type')}</Th>
             <Th>{t('Giấy phép', 'License')}</Th>
             <Th>{t('Trạng thái', 'Status')}</Th>
@@ -512,6 +537,11 @@ export function DatasetsPage() {
                       <p className="font-mono text-[11px] text-dx-muted">{dataset.id}</p>
                       {dataset.description ? <p className="mt-0.5 line-clamp-2 text-xs text-dx-muted">{dataset.description}</p> : null}
                     </div>
+                  </Td>
+                  <Td>
+                    <Pill tone={(dataset.para || 'areas') === 'archive' ? 'ok' : (dataset.para || 'areas') === 'projects' ? 'warn' : 'neutral'}>
+                      {(dataset.para || 'areas').toUpperCase()}
+                    </Pill>
                   </Td>
                   <Td className="font-mono text-xs">{dataset.entityType || '—'}</Td>
                   <Td className="font-mono text-xs">{dataset.license || '—'}</Td>
