@@ -942,6 +942,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       }
     }
 
+    const OPEN_FORMAT_RE = /\.(md|pdf|csv|json|xml|parquet|txt|yaml|yml|svg|png|jpe?g|webp|mp4|webm|docx|xlsx)$/i;
+    const STRUCTURED_FILE_RE = /\.(csv|json|xml|parquet|xlsx)$/i;
+
     const visibleDatasetIds = new Set<string>();
     const datasetIndex = new Map<string, { para: ParaBucket; nodeId: string }>();
     const allItems: Array<{
@@ -951,6 +954,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       para: ParaBucket;
       paraNodeId: string;
       inferred?: boolean;
+      openFormat?: boolean;
+      dataClass?: 'structured' | 'unstructured';
       owner?: string;
       immutable: boolean;
       subtitle?: string;
@@ -969,6 +974,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         title: proj.name || proj.id,
         para,
         paraNodeId,
+        dataClass: 'unstructured',
         owner: proj.createdBy,
         immutable: archived,
         subtitle: `${proj.program || 'Portfolio'} · Stage ${proj.stage || 1}`,
@@ -991,6 +997,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         para: cls.para,
         paraNodeId: cls.nodeId,
         inferred: cls.inferred,
+        dataClass: 'structured',
         owner: d.paraOwner || d.owner,
         immutable: false,
         subtitle: `${d.entityType || 'Entity'} · ${d.status || 'draft'}`,
@@ -1003,13 +1010,16 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       const f = doc.data;
       if (f.deletedAt) continue;
       const cls = inferFileClassification(f, datasetIndex);
+      const fname = String(f.filename || f.id);
       allItems.push({
         kind: 'file',
         id: f.id,
-        title: f.filename || f.id,
+        title: fname,
         para: cls.para,
         paraNodeId: cls.nodeId,
         inferred: cls.inferred,
+        openFormat: OPEN_FORMAT_RE.test(fname),
+        dataClass: STRUCTURED_FILE_RE.test(fname) ? 'structured' : 'unstructured',
         owner: f.owner,
         immutable: Boolean(f.immutable),
         subtitle: f.contentType,
@@ -1232,11 +1242,18 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       });
     }
 
-    // [R] Resources branches
-    addNode({ id: 'res:knowledge', para: 'resources', name: 'Kho Tri thức SOP & RAG [I]', source: 'system' });
-    addNode({ id: 'res:forms', para: 'resources', name: 'Biểu mẫu Poka-Yoke [P]', source: 'system' });
-    addNode({ id: 'res:open-data', para: 'resources', name: 'Dữ liệu Mở & Danh mục chuẩn', source: 'system' });
-    addNode({ id: 'res:library', para: 'resources', name: 'Thư viện Tài liệu tham khảo', source: 'system' });
+    // [R] Resources branches — Chapter 7.3.3 4-zone standard hierarchy (10 Governance, 20 Experience, 30 Education, 40 Assets)
+    addNode({ id: 'res:10-governance', para: 'resources', name: '10. GOVERNANCE · Quản trị & Tiêu chuẩn', source: 'system' });
+    addNode({ id: 'res:knowledge', parentId: 'res:10-governance', para: 'resources', name: '12. SOP & Kho Tri thức RAG [I]', source: 'system' });
+    addNode({ id: 'res:forms', parentId: 'res:10-governance', para: 'resources', name: '14. Templates & Biểu mẫu Poka-Yoke [P]', source: 'system' });
+    addNode({ id: 'res:20-experience', para: 'resources', name: '20. EXPERIENCE · Kinh nghiệm & Thực chiến', source: 'system' });
+    addNode({ id: 'res:lessons', parentId: 'res:20-experience', para: 'resources', name: '21. Lessons Learned & Case Studies', source: 'system' });
+    addNode({ id: 'res:30-education', para: 'resources', name: '30. EDUCATION · Đào tạo & Tham khảo', source: 'system' });
+    addNode({ id: 'res:library', parentId: 'res:30-education', para: 'resources', name: '34. Thư viện & Tài liệu Đào tạo', source: 'system' });
+    addNode({ id: 'res:40-assets', para: 'resources', name: '40. ASSETS · Tài sản số & Data Lake', source: 'system' });
+    addNode({ id: 'res:open-data', parentId: 'res:40-assets', para: 'resources', name: '41. Structured Data (CSV/JSON/Open)', source: 'system' });
+    addNode({ id: 'res:unstructured', parentId: 'res:40-assets', para: 'resources', name: '42. Unstructured Data (Media/Scan)', source: 'system' });
+    addNode({ id: 'res:versioned', parentId: 'res:40-assets', para: 'resources', name: '44. Versioned Assets (Code/Prompts)', source: 'system' });
 
     // [A] Archive branches
     addNode({ id: 'arch:snapshots', para: 'archive', name: 'Snapshots Pháp lý Bất biến [WORM]', source: 'system' });
@@ -1256,6 +1273,27 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       });
     }
 
+    const childrenByParent = new Map<string, string[]>();
+    for (const n of treeNodes) {
+      if (n.parentId) {
+        const list = childrenByParent.get(n.parentId) || [];
+        list.push(n.id);
+        childrenByParent.set(n.parentId, list);
+      }
+    }
+    for (const n of treeNodes) {
+      const childIds = childrenByParent.get(n.id);
+      if (childIds?.length) {
+        let sum = nodeCountMap.get(n.id) || 0;
+        for (const cid of childIds) sum += nodeCountMap.get(cid) || 0;
+        n.count = sum;
+      }
+    }
+
+    const activeNodeSet = params.nodeFilter
+      ? new Set<string>([params.nodeFilter, ...(childrenByParent.get(params.nodeFilter) || [])])
+      : null;
+
     const counts = {
       all: allItems.length,
       projects: allItems.filter((i) => i.para === 'projects').length,
@@ -1264,11 +1302,24 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       archive: allItems.filter((i) => i.para === 'archive').length,
     };
 
+    const structuredCount = allItems.filter(
+      (i) =>
+        i.dataClass === 'structured' ||
+        ['dataset', 'report', 'dashboard', 'warehouse', 'snapshot'].includes(i.kind),
+    ).length;
+    const unstructuredCount = allItems.length - structuredCount;
+    const resourceFiles = allItems.filter((i) => i.para === 'resources' && i.kind === 'file');
+    const openFormatResourcesCount = resourceFiles.filter((i) => i.openFormat).length;
+    const nonOpenFormatResourcesCount = resourceFiles.length - openFormatResourcesCount;
+    const openFormatResourcesPct =
+      resourceFiles.length > 0 ? Math.round((openFormatResourcesCount / resourceFiles.length) * 100) : 100;
+    const wormLockedCount = allItems.filter((i) => i.immutable).length;
+
     const unclassifiedLegacyCount = allItems.filter((i) => i.inferred).length;
     const searchNeedle = (params.q || '').trim().toLowerCase();
     const filtered = allItems
       .filter((item) => (!params.paraFilter || item.para === params.paraFilter))
-      .filter((item) => (!params.nodeFilter || item.paraNodeId === params.nodeFilter))
+      .filter((item) => (!activeNodeSet || activeNodeSet.has(item.paraNodeId)))
       .filter((item) => {
         if (params.smart === 'worm') return item.immutable;
         if (params.smart === 'unclassified') return Boolean(item.inferred);
@@ -1296,6 +1347,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       counts,
       byKind,
       unclassifiedLegacyCount,
+      sovereignty: {
+        structuredCount,
+        unstructuredCount,
+        resourcesFilesTotal: resourceFiles.length,
+        openFormatResourcesCount,
+        nonOpenFormatResourcesCount,
+        openFormatResourcesPct,
+        wormLockedCount,
+      },
       nodes: treeNodes,
       items: filtered,
     };
@@ -1601,5 +1661,326 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       details: { kind, id, para: nextPara, paraNodeId: nextNodeId },
     });
     res.json({ ok: true, kind, id, para: nextPara, paraNodeId: nextNodeId });
+  }));
+
+  // ---------------- Chapter 7 Executive DSS & Sovereignty Endpoints ----------------
+  app.get('/v1/capabilities/dss/executive', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const days = req.query.days !== undefined ? Math.max(0, Math.min(3650, Number(req.query.days) || 0)) : 30;
+    const slaHours = req.query.slaHours !== undefined ? Math.max(1, Math.min(720, Number(req.query.slaHours) || 48)) : 48;
+    const filterStatus = typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim() : undefined;
+    const filterPriority = typeof req.query.priority === 'string' && req.query.priority.trim() ? req.query.priority.trim() : undefined;
+    const filterAssignee = typeof req.query.assignee === 'string' && req.query.assignee.trim() ? req.query.assignee.trim() : undefined;
+
+    const [
+      tasksRes,
+      projectsRes,
+      approvalsRes,
+      instancesRes,
+      qualityRes,
+      datasetsRes,
+      filesRes,
+      pagesRes,
+      snapsRes,
+      ragRes,
+    ] = await Promise.all([
+      queryDocuments<any>(client, COLLECTIONS.projectTasks, { where: { tenant: principal.tenantKey }, limit: 2000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      listScoped<any>(client, COLLECTIONS.projects, principal, { limit: 500 })
+        .catch(() => ({ items: [] as any[] })),
+      queryDocuments<any>(client, COLLECTIONS.approvals, { where: { tenant: principal.tenantKey }, limit: 1000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      queryDocuments<any>(client, COLLECTIONS.processInstances, { where: { tenant: principal.tenantKey }, limit: 1000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      listScoped<QualityRunRecord>(client, COLLECTIONS.qualityRuns, principal, { limit: 200 })
+        .catch(() => ({ items: [] as QualityRunRecord[] })),
+      queryDocuments<any>(client, COLLECTIONS.datasets, !isAdmin(principal)
+        ? { where: { or: [{ tenant: principal.tenantKey }, { tenant: { exists: false } }] }, limit: 1000 }
+        : { limit: 1000 }).catch(() => ({ items: [] as Array<{ data: any }> })),
+      queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      queryDocuments<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      listScoped<any>(client, COLLECTIONS.datasetSnapshots, principal, { limit: 200 })
+        .catch(() => ({ items: [] as any[] })),
+      listScoped<any>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 })
+        .catch(() => ({ items: [] as any[] })),
+    ]);
+
+    const projectById = new Map<string, any>(projectsRes.items.map((p) => [p.id, p]));
+    const nowMs = Date.now();
+    const cutoffMs = days > 0 ? nowMs - days * 86_400_000 : 0;
+
+    const allNormalized = tasksRes.items.map(({ data: task }) => {
+      const proj = task.projectId ? projectById.get(task.projectId) : undefined;
+      const createdAtStr = String(task.createdAt || nowIso());
+      const updatedAtStr = String(task.updatedAt || createdAtStr);
+      const createdMs = Date.parse(createdAtStr) || nowMs;
+      const closedMs = task.status === 'done' ? Date.parse(updatedAtStr) || nowMs : undefined;
+      const currentLagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
+      const priority = String(task.priority || (task.status === 'doing' ? 'high' : 'medium'));
+      const assignee = String(task.assignee || 'Chưa phân công');
+      const category = String(proj?.program || proj?.name || 'Vận hành chung');
+      const status = String(task.status || 'todo');
+      const slaBreached = status !== 'done' && currentLagHours > slaHours;
+      return {
+        id: String(task.id),
+        title: String(task.title || task.id),
+        assignee,
+        priority,
+        category,
+        status,
+        createdAt: createdAtStr,
+        updatedAt: updatedAtStr,
+        closedAt: closedMs ? updatedAtStr : undefined,
+        handlingNote: String(task.description || task.notes || task.note || ''),
+        currentLagHours,
+        slaBreached,
+        createdMs,
+      };
+    });
+
+    const dateFiltered = allNormalized.filter((row) => !cutoffMs || row.createdMs >= cutoffMs);
+    const assignees = [...new Set(dateFiltered.map((r) => r.assignee))].sort();
+    const priorities = [...new Set(dateFiltered.map((r) => r.priority))].sort();
+    const categories = [...new Set(dateFiltered.map((r) => r.category))].sort();
+    const statuses = [...new Set(dateFiltered.map((r) => r.status))].sort();
+
+    const rows = dateFiltered
+      .filter((r) => (!filterStatus || r.status === filterStatus))
+      .filter((r) => (!filterPriority || r.priority === filterPriority))
+      .filter((r) => (!filterAssignee || r.assignee === filterAssignee));
+
+    const completedRows = rows.filter((r) => r.status === 'done');
+    const openRows = rows.filter((r) => r.status !== 'done');
+    const overdueRows = openRows.filter((r) => r.slaBreached);
+    const slaMetCompleted = completedRows.filter((r) => r.currentLagHours <= slaHours).length;
+
+    const avgCycleHours = completedRows.length > 0
+      ? Math.round((completedRows.reduce((acc, r) => acc + r.currentLagHours, 0) / completedRows.length) * 10) / 10
+      : 0;
+    const avgOpenLagHours = openRows.length > 0
+      ? Math.round((openRows.reduce((acc, r) => acc + r.currentLagHours, 0) / openRows.length) * 10) / 10
+      : 0;
+
+    const qualityTotal = qualityRes.items.length;
+    const qualityPassed = qualityRes.items.filter((q) => q.status === 'passed').length;
+    const trustScorePct = qualityTotal > 0 ? Math.round((qualityPassed / qualityTotal) * 100) : 100;
+
+    const pendingApprovals = approvalsRes.items.filter((d) => d.data?.status === 'pending').length;
+    const runningProcesses = instancesRes.items.filter((d) => d.data?.status === 'running').length;
+
+    const dayMap = new Map<string, { date: string; total: number; open: number; closed: number }>();
+    for (const r of rows) {
+      const dateKey = r.createdAt.slice(0, 10);
+      const cur = dayMap.get(dateKey) || { date: dateKey, total: 0, open: 0, closed: 0 };
+      cur.total += 1;
+      if (r.status === 'done') cur.closed += 1;
+      else cur.open += 1;
+      dayMap.set(dateKey, cur);
+    }
+    const timeSeries = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const tsLen = timeSeries.length;
+    const prevSliceAvg = tsLen >= 2 ? timeSeries.slice(0, Math.ceil(tsLen / 2)).reduce((s, d) => s + d.total, 0) / Math.ceil(tsLen / 2) : 0;
+    const recentSliceAvg = tsLen >= 2 ? timeSeries.slice(Math.floor(tsLen / 2)).reduce((s, d) => s + d.total, 0) / Math.ceil(tsLen / 2) : (timeSeries[0]?.total || 0);
+    const trendDeltaPct = prevSliceAvg > 0 ? Math.round(((recentSliceAvg - prevSliceAvg) / prevSliceAvg) * 100) : 0;
+    const nextPeriodForecast = Math.max(0, Math.round(rows.length * (1 + trendDeltaPct / 100)));
+
+    const groupCount = (list: string[]) => {
+      const map = new Map<string, number>();
+      for (const item of list) map.set(item, (map.get(item) || 0) + 1);
+      return [...map.entries()]
+        .map(([label, count]) => ({ label, count }))
+        .sort((a, b) => b.count - a.count);
+    };
+
+    const workloadMap = new Map<string, { label: string; openCount: number; totalCount: number; overdueCount: number }>();
+    for (const r of rows) {
+      const cur = workloadMap.get(r.assignee) || { label: r.assignee, openCount: 0, totalCount: 0, overdueCount: 0 };
+      cur.totalCount += 1;
+      if (r.status !== 'done') cur.openCount += 1;
+      if (r.slaBreached) cur.overdueCount += 1;
+      workloadMap.set(r.assignee, cur);
+    }
+    const workloadByAssignee = [...workloadMap.values()].sort((a, b) => b.openCount - a.openCount || b.totalCount - a.totalCount);
+
+    const OPEN_FORMAT_RE = /\.(md|pdf|csv|json|xml|parquet|txt|yaml|yml|svg|png|jpe?g|webp|mp4|webm|docx|xlsx)$/i;
+    const STRUCTURED_FILE_RE = /\.(csv|json|xml|parquet|xlsx)$/i;
+    const activeFiles = filesRes.items.map((d) => d.data).filter((f) => !f.deletedAt);
+    const visibleDatasets = datasetsRes.items.map((d) => d.data).filter((d) => canAccessDataset(d, { authenticated: true, principal }));
+    const structuredFiles = activeFiles.filter((f) => STRUCTURED_FILE_RE.test(String(f.filename || f.id)));
+    const resourceFiles = activeFiles.filter((f) => (f.para || 'resources') === 'resources');
+    const openFmtResFiles = resourceFiles.filter((f) => OPEN_FORMAT_RE.test(String(f.filename || f.id)));
+
+    const structuredCount = visibleDatasets.length + snapsRes.items.length + structuredFiles.length;
+    const unstructuredCount = pagesRes.items.length + ragRes.items.length + (activeFiles.length - structuredFiles.length);
+    const wormLockedCount = activeFiles.filter((f) => Boolean(f.immutable)).length + snapsRes.items.length;
+
+    res.setHeader('cache-control', 'no-store');
+    res.json({
+      generatedAt: nowIso(),
+      slaHours,
+      days,
+      lagging: {
+        totalReceived: rows.length,
+        completedCount: completedRows.length,
+        completionRatePct: rows.length > 0 ? Math.round((completedRows.length / rows.length) * 100) : 0,
+        avgCycleHours,
+        slaMetPct: completedRows.length > 0 ? Math.round((slaMetCompleted / completedRows.length) * 100) : 100,
+        trustScorePct,
+      },
+      leading: {
+        backlogCount: openRows.length,
+        backlogRatePct: rows.length > 0 ? Math.round((openRows.length / rows.length) * 100) : 0,
+        overdueCount: overdueRows.length,
+        pendingApprovals,
+        runningProcesses,
+        avgOpenLagHours,
+      },
+      maturity: {
+        level: 3,
+        nextPeriodForecast,
+        trendDeltaPct,
+      },
+      timeSeries,
+      byPriority: groupCount(rows.map((r) => r.priority)),
+      byCategory: groupCount(rows.map((r) => r.category)),
+      workloadByAssignee,
+      sovereignty: {
+        structuredCount,
+        unstructuredCount,
+        openFormatResourcesPct: resourceFiles.length > 0 ? Math.round((openFmtResFiles.length / resourceFiles.length) * 100) : 100,
+        nonOpenFormatResourcesCount: resourceFiles.length - openFmtResFiles.length,
+        wormLockedCount,
+        legalSnapshotsCount: snapsRes.items.length,
+        qualityRunsTotal: qualityTotal,
+        qualityRunsPassed: qualityPassed,
+        trustScorePct,
+      },
+      facets: { assignees, priorities, categories, statuses },
+      items: rows
+        .sort((a, b) => Number(b.slaBreached) - Number(a.slaBreached) || b.currentLagHours - a.currentLagHours)
+        .slice(0, 200)
+        .map(({ createdMs: _ignored, ...rest }) => rest),
+    });
+  }));
+
+  app.post('/v1/capabilities/dss/period-close', handler(async (req, res) => {
+    const { principal, client } = await writeContext(req, config);
+    const b = (req.body || {}) as Record<string, unknown>;
+    const periodRaw = typeof b.period === 'string' && /^[0-9]{4}-[0-9]{2}$/.test(b.period.trim())
+      ? b.period.trim()
+      : new Date().toISOString().slice(0, 7);
+    const slaHours = b.slaHours !== undefined ? Math.max(1, Math.min(720, Number(b.slaHours) || 48)) : 48;
+    const note = typeof b.note === 'string' ? b.note.trim().slice(0, 300) : 'Chốt kỳ dữ liệu chuẩn DX-OS Chương 7.2.4';
+
+    const [tasksRes, projectsRes] = await Promise.all([
+      queryDocuments<any>(client, COLLECTIONS.projectTasks, { where: { tenant: principal.tenantKey }, limit: 2000 })
+        .catch(() => ({ items: [] as Array<{ data: any }> })),
+      listScoped<any>(client, COLLECTIONS.projects, principal, { limit: 500 })
+        .catch(() => ({ items: [] as any[] })),
+    ]);
+    const projectById = new Map<string, any>(projectsRes.items.map((p) => [p.id, p]));
+    const now = nowIso();
+    const nowMs = Date.now();
+
+    const csvHeader = ['id', 'title', 'category', 'assignee', 'priority', 'status', 'createdAt', 'currentLagHours', 'slaBreached', 'handlingNote'];
+    const csvLines = [csvHeader.join(',')];
+    for (const { data: task } of tasksRes.items) {
+      const proj = task.projectId ? projectById.get(task.projectId) : undefined;
+      const createdAt = String(task.createdAt || now);
+      const createdMs = Date.parse(createdAt) || nowMs;
+      const closedMs = task.status === 'done' ? Date.parse(String(task.updatedAt || createdAt)) || nowMs : undefined;
+      const lagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
+      const slaBreached = task.status !== 'done' && lagHours > slaHours;
+      const rowValues = [
+        task.id,
+        task.title || task.id,
+        proj?.program || proj?.name || 'Vận hành chung',
+        task.assignee || 'Chưa phân công',
+        task.priority || (task.status === 'doing' ? 'high' : 'medium'),
+        task.status || 'todo',
+        createdAt,
+        lagHours,
+        slaBreached,
+        task.description || task.notes || task.note || '',
+      ];
+      csvLines.push(rowValues.map((v) => csvCell(v)).join(','));
+    }
+
+    const csvContent = `${csvLines.join('\n')}\n`;
+    const sha256 = createHash('sha256').update(csvContent, 'utf8').digest('hex');
+    const filename = `Snapshot_DSS_${periodRaw}.csv`;
+    const fileId = newId();
+    const fileDoc = {
+      id: fileId,
+      tenant: principal.tenantKey,
+      createdBy: principal.subject,
+      owner: principal.subject,
+      filename,
+      contentType: 'text/csv',
+      size: Buffer.byteLength(csvContent, 'utf8'),
+      checksumSha256: sha256,
+      para: 'resources' as ParaBucket,
+      paraNodeId: 'res:open-data',
+      folderPath: '40-assets/41-structured-data',
+      tags: ['dss', 'period-close', 'structured-data', periodRaw],
+      immutable: true,
+      legalHoldReason: 'Chapter 7.2.4 Dual-Format Period Close',
+      lockedAt: now,
+      lockedBy: principal.subject,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await client.base.createDocument(COLLECTIONS.files, { id: fileId, data: fileDoc });
+
+    await recordAudit(client, config, {
+      actor: principal.subject,
+      tenant: principal.tenantKey,
+      action: 'dss.period_close',
+      correlationId: correlationIdOf(req),
+      details: {
+        period: periodRaw,
+        fileId,
+        filename,
+        sha256,
+        rowCount: tasksRes.items.length,
+        attestedBy: principal.subject,
+        note,
+      },
+    });
+
+    res.status(201).json({
+      fileId,
+      filename,
+      period: periodRaw,
+      sha256,
+      rowCount: tasksRes.items.length,
+      paraNodeId: 'res:open-data',
+      attestedBy: principal.subject,
+      attestedAt: now,
+      csvContent,
+    });
+  }));
+
+  app.get('/v1/capabilities/para/sovereign-manifest', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const payload = await buildParaTreePayload(client, principal, {});
+    const canonical = JSON.stringify({ nodes: payload.nodes, items: payload.items });
+    const sha256 = createHash('sha256').update(canonical, 'utf8').digest('hex');
+    res.setHeader('cache-control', 'no-store');
+    res.json({
+      generatedAt: nowIso(),
+      tenant: principal.tenantKey,
+      mode: 'one_way_read_only_pull',
+      standard: '3-2-1-sovereign-backup',
+      sha256,
+      summary: {
+        counts: payload.counts,
+        sovereignty: payload.sovereignty,
+      },
+      nodes: payload.nodes,
+      items: payload.items,
+    });
   }));
 }

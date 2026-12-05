@@ -3,8 +3,9 @@
 /** Reports lane: saved queries, creation, visual tables/KPI cards, CSV export and dashboards. */
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Play, FileDown, LayoutDashboard, Plus, Code2, BarChart3, FilterX } from 'lucide-react';
+import { Play, FileDown, LayoutDashboard, Plus, Code2, BarChart3, FilterX, Gauge } from 'lucide-react';
 import { DssChart, DssIndicatorBadge } from '../../../components/ui/DssChart';
+import { ExecutiveDssDashboard } from '../../../components/workspaces/ExecutiveDssDashboard';
 import { api } from '../../../lib/api';
 import { formatApiError } from '../../../lib/httpClient';
 import { relativeTime, previewJson } from '../../../lib/format';
@@ -183,6 +184,7 @@ export function ReportsModule() {
   const dashboardRows = (dashboards.data?.items ?? []).slice(0, 50);
   const datasetList = datasets.data ?? [];
 
+  const [viewTab, setViewTab] = useState<'dss' | 'saved'>('dss');
   const [runResult, setRunResult] = useState<ReportRunResult | null>(null);
   const [runBusy, setRunBusy] = useState<string | null>(null);
   const [openDashboard, setOpenDashboard] = useState<string | null>(null);
@@ -325,16 +327,44 @@ export function ReportsModule() {
             )}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="ghost" onClick={() => setCreateDashOpen(true)}>
-            <LayoutDashboard size={14} aria-hidden="true" /> {t('Tạo Dashboard DSS', 'New DSS Dashboard')}
-          </Button>
-          <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
-            <Plus size={14} aria-hidden="true" /> {t('Tạo báo cáo đã lưu', 'Create saved report')}
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl border border-dx-line bg-dx-surface p-1">
+            <button
+              type="button"
+              onClick={() => setViewTab('dss')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewTab === 'dss' ? 'bg-indigo-600 text-white' : 'text-dx-muted hover:text-dx-fg'
+              }`}
+            >
+              <Gauge size={13} /> Bảng điều khiển DSS (Chương 7)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewTab('saved')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewTab === 'saved' ? 'bg-indigo-600 text-white' : 'text-dx-muted hover:text-dx-fg'
+              }`}
+            >
+              <BarChart3 size={13} /> Báo cáo &amp; Dashboard tùy chỉnh
+            </button>
+          </div>
+          {viewTab === 'saved' ? (
+            <>
+              <Button type="button" variant="ghost" onClick={() => setCreateDashOpen(true)}>
+                <LayoutDashboard size={14} aria-hidden="true" /> {t('Tạo Dashboard DSS', 'New DSS Dashboard')}
+              </Button>
+              <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
+                <Plus size={14} aria-hidden="true" /> {t('Tạo báo cáo đã lưu', 'Create saved report')}
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
 
+      {viewTab === 'dss' ? (
+        <ExecutiveDssDashboard />
+      ) : (
+      <>
       <Card className="overflow-hidden">
         {reports.isLoading ? (
           <div className="grid gap-3 px-5 py-6">
@@ -458,6 +488,8 @@ export function ReportsModule() {
           </TableShell>
         )}
       </Card>
+      </>
+      )}
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} dismissible={!createBusy} title={t('Tạo báo cáo phân tích', 'Create saved report')} eyebrow="REPORTS">
         <form onSubmit={createReport} className="grid gap-3">

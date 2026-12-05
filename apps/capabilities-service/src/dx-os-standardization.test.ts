@@ -397,6 +397,51 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     assert.equal(archivedFileCheck.status, 200);
     assert.equal(archivedFileCheck.body.para, 'archive');
     assert.equal(archivedFileCheck.body.immutable, true);
+
+    // Chapter 7 P.A.R.A Hierarchy, Executive DSS Dashboard, Period Close & 3-2-1 Manifest
+    const hubCh7 = await api(harness, '/v1/capabilities/para/hub', { token: 'user-token' });
+    assert.equal(hubCh7.status, 200);
+    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:10-governance' && !n.parentId));
+    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:40-assets' && !n.parentId));
+    assert.ok(hubCh7.body.nodes.some((n: any) => n.id === 'res:open-data' && n.parentId === 'res:40-assets'));
+    assert.ok(hubCh7.body.sovereignty && typeof hubCh7.body.sovereignty.openFormatResourcesPct === 'number');
+
+    const dssTask = await api(harness, `/v1/capabilities/projects/${projId}/tasks`, {
+      method: 'POST',
+      token: 'user-token',
+      body: { title: 'Xu ly su co he thong', status: 'doing' },
+    });
+    assert.equal(dssTask.status, 201);
+
+    const dssExec = await api(harness, '/v1/capabilities/dss/executive?days=30&slaHours=48', { token: 'user-token' });
+    assert.equal(dssExec.status, 200, JSON.stringify(dssExec.body));
+    assert.ok(dssExec.body.lagging && typeof dssExec.body.lagging.totalReceived === 'number');
+    assert.ok(dssExec.body.leading && typeof dssExec.body.leading.backlogCount === 'number');
+    assert.ok(Array.isArray(dssExec.body.workloadByAssignee));
+    assert.ok(Array.isArray(dssExec.body.byPriority));
+    assert.ok(Array.isArray(dssExec.body.items));
+    assert.ok(dssExec.body.sovereignty && typeof dssExec.body.sovereignty.trustScorePct === 'number');
+
+    const closeRes = await api(harness, '/v1/capabilities/dss/period-close', {
+      method: 'POST',
+      token: 'user-token',
+      body: { period: '2026-12', slaHours: 48, note: 'Test period close' },
+    });
+    assert.equal(closeRes.status, 201, JSON.stringify(closeRes.body));
+    assert.equal(closeRes.body.filename, 'Snapshot_DSS_2026-12.csv');
+    assert.equal(closeRes.body.paraNodeId, 'res:open-data');
+    assert.ok(closeRes.body.sha256);
+    assert.ok(String(closeRes.body.csvContent).includes('Xu ly su co he thong'));
+
+    const closedFile = await api(harness, `/v1/capabilities/files/${closeRes.body.fileId}`, { token: 'user-token' });
+    assert.equal(closedFile.status, 200);
+    assert.equal(closedFile.body.para, 'resources');
+    assert.equal(closedFile.body.immutable, true);
+
+    const manifestRes = await api(harness, '/v1/capabilities/para/sovereign-manifest', { token: 'user-token' });
+    assert.equal(manifestRes.status, 200, JSON.stringify(manifestRes.body));
+    assert.equal(manifestRes.body.mode, 'one_way_read_only_pull');
+    assert.ok(manifestRes.body.sha256);
   } finally {
     await harness.close();
   }

@@ -11,6 +11,7 @@ import {
   Database,
   ExternalLink,
   FolderOpen,
+  Gauge,
   Layers,
   LayoutGrid,
   Plus,
@@ -22,6 +23,7 @@ import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
 import { Card, EmptyState, Pill, Skeleton, SmallButton, inputClassName } from '../ui';
+import { ExecutiveDssDashboard } from './ExecutiveDssDashboard';
 
 interface InboxItem {
   id: string;
@@ -201,7 +203,7 @@ export function DxPortalView({
 }: {
   grantedApps: Array<'city' | 'sos'>;
   isAdmin?: boolean;
-  initialTab?: 'portal' | 'multitask';
+  initialTab?: 'portal' | 'multitask' | 'dss';
   initialDatasetId?: string;
   onSelectApp: (app: 'city' | 'sos') => void;
   onOpenChat: () => void;
@@ -210,7 +212,7 @@ export function DxPortalView({
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
-  const [tab, setTab] = useState<'portal' | 'multitask'>(initialTab);
+  const [tab, setTab] = useState<'portal' | 'multitask' | 'dss'>(initialTab);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>(initialDatasetId);
   const [searchTerm, setSearchTerm] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -396,10 +398,23 @@ export function DxPortalView({
           >
             <Smartphone size={14} /> Multitask App
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('dss')}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              tab === 'dss'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-dx-muted hover:text-dx-fg'
+            }`}
+          >
+            <Gauge size={14} /> Radar DSS (Chương 7)
+          </button>
         </div>
       </div>
 
-      {tab === 'portal' ? (
+      {tab === 'dss' ? (
+        <ExecutiveDssDashboard compact />
+      ) : tab === 'portal' ? (
         <>
           <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {HPDI_STATIONS.map((station) => (

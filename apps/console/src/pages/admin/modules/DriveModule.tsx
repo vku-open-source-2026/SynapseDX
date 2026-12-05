@@ -23,10 +23,12 @@ import {
   FolderKanban,
   FolderPlus,
   FolderTree,
+  HardDriveDownload,
   Layers,
   Lock,
   ScanText,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -84,6 +86,8 @@ interface ParaHubItem {
   para: ParaBucket;
   paraNodeId: string;
   inferred?: boolean;
+  openFormat?: boolean;
+  dataClass?: 'structured' | 'unstructured';
   owner?: string;
   immutable: boolean;
   subtitle?: string;
@@ -98,6 +102,15 @@ interface ParaHubResponse {
   counts: { all: number; projects: number; areas: number; resources: number; archive: number };
   byKind: Record<ParaAssetKind, number>;
   unclassifiedLegacyCount: number;
+  sovereignty?: {
+    structuredCount: number;
+    unstructuredCount: number;
+    resourcesFilesTotal: number;
+    openFormatResourcesCount: number;
+    nonOpenFormatResourcesCount: number;
+    openFormatResourcesPct: number;
+    wormLockedCount: number;
+  };
   nodes: ParaTreeNode[];
   items: ParaHubItem[];
 }
@@ -226,6 +239,7 @@ export function DriveModule({
   const hubItems = hubQuery.data?.items || [];
   const treeNodes = hubQuery.data?.nodes || [];
   const unclassifiedCount = hubQuery.data?.unclassifiedLegacyCount ?? 0;
+  const sovereignty = hubQuery.data?.sovereignty;
 
   const nodesByBucket = useMemo(() => {
     const map: Record<ParaBucket, ParaTreeNode[]> = {
@@ -240,10 +254,41 @@ export function DriveModule({
     return map;
   }, [treeNodes]);
 
+  const childNodeIdsByParent = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const n of treeNodes) {
+      if (n.parentId) {
+        const arr = map.get(n.parentId) || [];
+        arr.push(n.id);
+        map.set(n.parentId, arr);
+      }
+    }
+    return map;
+  }, [treeNodes]);
+
   const selectedNode = useMemo(
     () => treeNodes.find((n) => n.id === selectedNodeId) || null,
     [treeNodes, selectedNodeId],
   );
+
+  const exportSovereignManifest = async () => {
+    setBusy(true);
+    try {
+      const manifest = await api.get<Record<string, unknown>>('/v1/capabilities/para/sovereign-manifest');
+      const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `synapsedx-para-sovereign-321-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast('Đã xuất Manifest Chủ quyền 3-2-1 (One-way Pull)', 'ok');
+    } catch (err) {
+      pushToast(formatApiError(err, 'Không thể xuất Manifest 3-2-1'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const fileCounts = useMemo(() => {
     const c: Record<string, number> = { all: allFiles.length, projects: 0, areas: 0, resources: 0, archive: 0 };
@@ -259,18 +304,21 @@ export function DriveModule({
 
   const filteredHubItems = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const allowedNodeIds = selectedNodeId
+      ? new Set<string>([selectedNodeId, ...(childNodeIdsByParent.get(selectedNodeId) || [])])
+      : null;
     return hubItems.filter((item) => {
       if (smartView === 'worm' && !item.immutable) return false;
       if (smartView === 'unclassified' && !item.inferred) return false;
       if (bucket !== 'all' && item.para !== bucket) return false;
-      if (selectedNodeId && item.paraNodeId !== selectedNodeId) return false;
+      if (allowedNodeIds && !allowedNodeIds.has(item.paraNodeId)) return false;
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (!q) return true;
       return `${item.title} ${item.subtitle || ''} ${item.kind} ${item.id} ${item.folderPath || ''} ${item.paraNodeId}`
         .toLowerCase()
         .includes(q);
     });
-  }, [hubItems, smartView, bucket, selectedNodeId, kindFilter, search]);
+  }, [hubItems, smartView, bucket, selectedNodeId, childNodeIdsByParent, kindFilter, search]);
 
   const folders = useMemo(() => {
     const set = new Set<string>();
@@ -626,6 +674,39 @@ export function DriveModule({
         })}
       </div>
 
+      {viewMode === 'hub' && sovereignty ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dx-line bg-dx-surface px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-dx-fg">
+              <ShieldCheck size={14} className="text-emerald-600" />
+              Chủ quyền Số &amp; Mỏ vàng kép (Chương 7.3):
+            </span>
+            <span className="rounded-lg bg-dx-subtle px-2.5 py-1 text-dx-muted">
+              Có cấu trúc: <strong className="text-dx-fg">{sovereignty.structuredCount}</strong> · Phi cấu trúc:{' '}
+              <strong className="text-dx-fg">{sovereignty.unstructuredCount}</strong>
+            </span>
+            <span
+              className={`rounded-lg px-2.5 py-1 font-semibold ${
+                sovereignty.nonOpenFormatResourcesCount > 0
+                  ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
+                  : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+              }`}
+            >
+              Định dạng Mở [R]: {sovereignty.openFormatResourcesPct}%
+              {sovereignty.nonOpenFormatResourcesCount > 0
+                ? ` (${sovereignty.nonOpenFormatResourcesCount} tệp cần xuất .csv/.md/.pdf)`
+                : ' (Đạt chuẩn)'}
+            </span>
+            <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200">
+              WORM: {sovereignty.wormLockedCount}
+            </span>
+          </div>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => void exportSovereignManifest()}>
+            <HardDriveDownload size={13} /> Xuất Manifest 3-2-1 (NAS)
+          </Button>
+        </div>
+      ) : null}
+
       {viewMode === 'hub' && mode === 'admin' && unclassifiedCount > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
           <div className="flex items-center gap-2">
@@ -765,41 +846,87 @@ export function DriveModule({
                       </button>
                     </div>
                     <div className="space-y-0.5 pl-2">
-                      {branchNodes.map((node) => {
-                        const isSelected = selectedNodeId === node.id;
-                        return (
-                          <div key={node.id} className="group flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBucket(node.para);
-                                setSelectedNodeId(node.id);
-                                setSmartView('all');
-                              }}
-                              className={`flex min-w-0 flex-1 items-center justify-between rounded-lg px-2 py-1 text-left text-[11px] transition ${
-                                isSelected
-                                  ? 'bg-indigo-600 font-semibold text-white'
-                                  : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg'
-                              }`}
-                            >
-                              <span className="truncate">{node.name}</span>
-                              <span className="ml-1.5 shrink-0 font-mono text-[10px] opacity-80">
-                                {node.count}
-                              </span>
-                            </button>
-                            {node.source === 'custom' && node.count === 0 ? (
-                              <button
-                                type="button"
-                                title="Xóa nhánh rỗng"
-                                onClick={() => void deleteCustomNode(node)}
-                                className="rounded p-1 text-rose-500 opacity-70 hover:bg-rose-50 hover:opacity-100"
-                              >
-                                <Trash2 size={11} />
-                              </button>
-                            ) : null}
-                          </div>
-                        );
-                      })}
+                      {branchNodes
+                        .filter((node) => !node.parentId)
+                        .map((node) => {
+                          const isSelected = selectedNodeId === node.id;
+                          const children = branchNodes.filter((c) => c.parentId === node.id);
+                          return (
+                            <div key={node.id} className="space-y-0.5">
+                              <div className="group flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBucket(node.para);
+                                    setSelectedNodeId(node.id);
+                                    setSmartView('all');
+                                  }}
+                                  className={`flex min-w-0 flex-1 items-center justify-between rounded-lg px-2 py-1 text-left text-[11px] transition ${
+                                    isSelected
+                                      ? 'bg-indigo-600 font-semibold text-white'
+                                      : children.length > 0
+                                        ? 'font-semibold text-dx-fg hover:bg-dx-subtle'
+                                        : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg'
+                                  }`}
+                                >
+                                  <span className="truncate">{node.name}</span>
+                                  <span className="ml-1.5 shrink-0 font-mono text-[10px] opacity-80">
+                                    {node.count}
+                                  </span>
+                                </button>
+                                {node.source === 'custom' && node.count === 0 ? (
+                                  <button
+                                    type="button"
+                                    title="Xóa nhánh rỗng"
+                                    onClick={() => void deleteCustomNode(node)}
+                                    className="rounded p-1 text-rose-500 opacity-70 hover:bg-rose-50 hover:opacity-100"
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                ) : null}
+                              </div>
+                              {children.length > 0 ? (
+                                <div className="space-y-0.5 border-l border-dx-line/80 pl-2.5 ml-1.5">
+                                  {children.map((child) => {
+                                    const childSelected = selectedNodeId === child.id;
+                                    return (
+                                      <div key={child.id} className="group flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setBucket(child.para);
+                                            setSelectedNodeId(child.id);
+                                            setSmartView('all');
+                                          }}
+                                          className={`flex min-w-0 flex-1 items-center justify-between rounded-lg px-2 py-1 text-left text-[11px] transition ${
+                                            childSelected
+                                              ? 'bg-indigo-600 font-semibold text-white'
+                                              : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg'
+                                          }`}
+                                        >
+                                          <span className="truncate">{child.name}</span>
+                                          <span className="ml-1.5 shrink-0 font-mono text-[10px] opacity-80">
+                                            {child.count}
+                                          </span>
+                                        </button>
+                                        {child.source === 'custom' && child.count === 0 ? (
+                                          <button
+                                            type="button"
+                                            title="Xóa nhánh rỗng"
+                                            onClick={() => void deleteCustomNode(child)}
+                                            className="rounded p-1 text-rose-500 opacity-70 hover:bg-rose-50 hover:opacity-100"
+                                          >
+                                            <Trash2 size={11} />
+                                          </button>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
                     </div>
                   </div>
                 );
@@ -1289,6 +1416,12 @@ export function DriveModule({
               <option value="archive">[A] Lưu trữ tĩnh (Archive)</option>
             </select>
           </label>
+          {uploadPara === 'resources' ? (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-[11px] text-teal-900 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200">
+              <strong>Chuẩn Chương 7.3 [R] Resources:</strong> Ưu tiên định dạng Mở phi phụ thuộc (
+              <code className="font-mono">.md, .pdf, .csv, .json, .xml, .parquet, .png, .mp4</code>) để phục vụ AI &amp; đối soát dài hạn.
+            </div>
+          ) : null}
           <label className="block">
             <span className="text-xs font-semibold text-dx-muted">Nhánh con P.A.R.A (Node)</span>
             <select

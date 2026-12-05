@@ -241,6 +241,14 @@ export function OverviewPage() {
                 {t('Khám phá luồng H-P-D-I', 'Explore H-P-D-I flow')} <ArrowRight size={14} aria-hidden="true" />
               </Link>
               <Link
+                to="/admin/modules"
+                search={{ module: undefined }}
+                hash="reports"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/95 underline-offset-4 hover:underline"
+              >
+                {t('Mở Bảng điều khiển DSS', 'Open Executive DSS')} <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+              <Link
                 to="/admin/audit"
                 className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/90 underline-offset-4 hover:underline"
               >
