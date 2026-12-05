@@ -154,16 +154,14 @@ export function WorkspaceModule({
         ? (page.folder as ParaBucket)
         : 'resources';
       const res = await api.post<{ chunks?: number }>('/v1/capabilities/rag/documents', {
-        title: `[Wiki SOP] ${page.title}`.slice(0, 230),
         sourceType: 'wiki',
         sourceId: page.id,
         para: paraBucket,
         ...(page.paraNodeId ? { paraNodeId: page.paraNodeId } : {}),
-        text: page.markdown,
       });
       void queryClient.invalidateQueries({ queryKey: ['rag-documents'] });
       void queryClient.invalidateQueries({ queryKey: ['para-hub'] });
-      push(`Đã đồng bộ trang Wiki vào Kho tri thức AI RAG (${res.chunks ?? 1} đoạn).`);
+      push(`Đã đồng bộ trang Wiki vào Kho tri thức AI RAG (${res.chunks ?? 0} đoạn).`);
     } catch (failure) {
       push(formatApiError(failure, t('Không thể nạp trang Wiki vào RAG.', 'The wiki page could not be indexed.')), 'bad');
     } finally {

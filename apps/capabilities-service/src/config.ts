@@ -47,6 +47,7 @@ export interface TurnstileConfig {
 }
 
 export interface ServiceConfig {
+  incidentTaskDatasets?: Partial<Record<"city" | "sos", string>>;
   port: number;
   tier1BaseUrl: string;
   eventsQueue: string;
@@ -423,6 +424,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     }
   }
   return {
+    incidentTaskDatasets: {
+      city: env.SYNAPSEDX_CITY_INCIDENT_DATASET?.trim() || undefined,
+      sos: env.SYNAPSEDX_SOS_INCIDENT_DATASET?.trim() || undefined,
+    },
     port: intValue(env.PORT, 8082, 1, 65535),
     tier1BaseUrl,
     eventsQueue: env.SYNAPSEDX_EVENTS_QUEUE?.trim() || 'synapsedx-capability-events',

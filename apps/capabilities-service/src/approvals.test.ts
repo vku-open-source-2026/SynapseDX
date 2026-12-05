@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { COLLECTIONS } from './platform';
 import { api, startHarness } from './testing/harness';
 
 async function createApproval(harness: any, overrides: Record<string, unknown> = {}, token = 'user-token') {
@@ -135,5 +136,100 @@ test('only the requester or an administrator can cancel a pending approval', asy
     assert.equal(again.status, 409);
   } finally {
     await harness.close();
+  }
+});
+
+test('concurrent authorized decisions both count toward quorum', async () => {
+  const h = await startHarness();
+  try {
+    const created = await createApproval(h, { requiredApprovals: 2, approverRoles: ['moderator', 'admin'] });
+    const path = `/v1/capabilities/approvals/${created.body.approval.id}`;
+    const decisions = await Promise.all(['moderator-token', 'admin-token'].map(token =>
+      api(h, path + '/decide', { method: 'POST', token, body: { decision: 'approve' } })));
+    for (const response of decisions) assert.equal(response.status, 200, JSON.stringify(response.body));
+    const result = await api(h, path, { token: 'user-token' });
+    assert.equal(result.body.approval.status, 'approved');
+    assert.deepEqual(result.body.approval.decisions.map((d: any) => d.actor).sort(), ['admin-1', 'moderator-1']);
+  } finally {
+    await h.close();
+  }
+});
+
+
+test('linked approval preserves the decision when its parent update fails and retries it once', async () => {
+  const h = await startHarness();
+  try {
+    const entityId = 'timesheet-qa';
+    const created = await createApproval(h, { module: 'people.timesheet', entityId });
+    assert.equal(created.status, 201);
+    const { id, tenant, createdAt } = created.body.approval;
+    const path = `/v1/capabilities/approvals/${id}`;
+    h.fake.collections.set(COLLECTIONS.timesheets, new Map());
+    const timesheets = h.fake.collections.get(COLLECTIONS.timesheets)!;
+    timesheets.set(entityId, {
+      id: entityId, version: 1, createdAt, updatedAt: createdAt,
+      data: { id: entityId, tenant, approvalId: id, status: 'submitted' },
+    });
+
+    h.fake.failBaseUpdateOnCall = h.fake.baseDocumentUpdateCalls + 2;
+    const decision = await api(h, path + '/decide', {
+      method: 'POST', token: 'moderator-token', body: { decision: 'approve', note: 'Reviewed hours' },
+    });
+    assert.equal(decision.status, 200, JSON.stringify(decision.body));
+    assert.equal(decision.body.approval.status, 'approved');
+    assert.deepEqual(decision.body.approval.synchronization, { status: 'pending', reason: 'dependency_unavailable' });
+    assert.equal(timesheets.get(entityId)?.data.status, 'submitted');
+    const listed = await api(h, '/v1/capabilities/approvals?status=approved', { token: 'moderator-token' });
+    assert.equal(listed.body.items[0].canRetrySync, true);
+    const get = await api(h, path, { token: 'user-token' });
+    assert.deepEqual(get.body.approval.synchronization, decision.body.approval.synchronization);
+    assert.equal(get.body.approval.canRetrySync, undefined);
+    const retry = (token: string) => api(h, path + '/retry-sync', { method: 'POST', token });
+    assert.equal((await retry('user-token')).status, 403);
+    assert.equal((await retry('other-token')).status, 404);
+    const results = await Promise.all([retry('moderator-token'), retry('moderator-token')]);
+    for (const result of results) {
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.approval.synchronization.status, 'applied');
+      assert.deepEqual(result.body.approval.decisions, decision.body.approval.decisions);
+    }
+    assert.equal(timesheets.get(entityId)?.data.status, 'approved');
+    assert.equal(timesheets.get(entityId)?.data.note, 'Reviewed hours');
+    assert.equal(timesheets.get(entityId)?.version, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test('legacy terminal approval rechecks the current parent link before marking synchronization applied', async () => {
+  const h = await startHarness();
+  try {
+    const entityId = 'legacy-timesheet';
+    const created = await createApproval(h, { module: 'timesheets', entityId });
+    assert.equal(created.status, 201);
+    const { id, tenant, createdAt } = created.body.approval;
+    const path = `/v1/capabilities/approvals/${id}`;
+    const approval = h.fake.collections.get(COLLECTIONS.approvals)!.get(id)!;
+    Object.assign(approval.data, {
+      status: 'rejected', decisions: [{ actor: 'moderator-1', decision: 'reject', at: createdAt }],
+    });
+    h.fake.collections.set(COLLECTIONS.timesheets, new Map());
+    const timesheets = h.fake.collections.get(COLLECTIONS.timesheets)!;
+    const parent = {
+      id: entityId, version: 1, createdAt, updatedAt: createdAt,
+      data: { id: entityId, tenant, approvalId: 'different-approval', status: 'rejected' },
+    };
+    timesheets.set(entityId, parent);
+    const retry = () => api(h, path + '/retry-sync', { method: 'POST', token: 'moderator-token' });
+    const conflict = await retry();
+    assert.equal(conflict.status, 200, JSON.stringify(conflict.body));
+    assert.deepEqual(conflict.body.approval.synchronization, { status: 'pending', reason: 'target_changed' });
+    assert.equal(timesheets.get(entityId)?.data.approvalId, 'different-approval');
+    parent.data.approvalId = id;
+    const synced = await retry();
+    assert.equal(synced.body.approval.synchronization.status, 'applied');
+    assert.equal(timesheets.get(entityId)?.version, 1);
+  } finally {
+    await h.close();
   }
 });

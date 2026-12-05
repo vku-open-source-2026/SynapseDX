@@ -876,7 +876,9 @@ export function AiAssistantDock({
           .filter((c) => c.id || c.title)
           .slice(0, 8);
         if (!answer) throw assistantUnconfiguredError(input.page);
-        return { text: answer, citations };
+        const uncitedChat = node?.generator === "llm" && !citations.length;
+        const label = lang === "vi" ? "Phản hồi AI không có nguồn trích dẫn" : "AI response without cited sources";
+        return { text: uncitedChat ? `${label}\n\n${answer}` : answer, citations };
       } catch (e) {
         if (e instanceof Error && (e as { code?: string }).code === ASSISTANT_UNCONFIGURED) throw e;
         // If RAG is unreachable, surface honest error (not fake unconfigured).

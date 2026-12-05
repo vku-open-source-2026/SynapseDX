@@ -10,7 +10,7 @@
  *    - Bảng kê mua sắm -> Register City Infrastructure Assets (prefill asset-create)
  *    - Biên bản sự cố -> Redact PII, open City Incident/Maintenance & index into RAG
  */
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -147,6 +147,8 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
   const [ingestTab, setIngestTab] = useState<IngestTab>('presets');
   const [filterKind, setFilterKind] = useState<FilterKind>('all');
   const [scan, setScan] = useState<File | null>(null);
+  const textRetries = useRef(new Map<string, string>());
+  const uploadedScan = useRef<{ file: File; id: string } | null>(null);
   const [scanBusy, setScanBusy] = useState(false);
   const [fileInputKey, setFileInputKey] = useState(0);
 
@@ -187,11 +189,16 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
     if (!cleanText) return;
     if (busyKey) setPresetBusyId(busyKey);
     else setScanBusy(true);
+    const request = JSON.stringify([filename.trim(), cleanText]);
+    const idempotencyKey = textRetries.current.get(request) || crypto.randomUUID();
+    textRetries.current.set(request, idempotencyKey);
     try {
       const result = await api.post<{ job: OcrJob }>('/v1/capabilities/ocr/jobs', {
-        fileId: cleanName,
+        fileId: filename.trim() || `doc-${idempotencyKey}.txt`,
+        idempotencyKey,
         text: cleanText,
       });
+      textRetries.current.delete(request);
       const pending = (result.job.fields ?? []).filter((f) => f.status === 'pending').length;
       push(`Đã bóc tách ${result.job.fields?.length ?? 0} trường từ "${cleanName}" (${pending} trường cần duyệt).`);
       invalidate();
@@ -209,13 +216,16 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
     if (!scan || scanBusy) return;
     setScanBusy(true);
     try {
-      const created = await api.post<{ id: string; upload: { url: string } }>('/v1/capabilities/files', {
-        filename: scan.name,
-        contentType: scan.type,
-        size: scan.size,
-      });
-      await httpClient.put(created.upload.url, scan, { headers: { 'content-type': scan.type } });
-      const result = await api.post<{ job: OcrJob }>('/v1/capabilities/ocr/jobs', { fileId: created.id });
+      if (uploadedScan.current?.file !== scan) {
+        const created = await api.post<{ id: string; upload: { url: string } }>('/v1/capabilities/files', {
+          filename: scan.name, contentType: scan.type, size: scan.size,
+        });
+        await httpClient.put(created.upload.url, scan, { headers: { 'content-type': scan.type } });
+        uploadedScan.current = { file: scan, id: created.id };
+      }
+      const fileId = uploadedScan.current.id;
+      const result = await api.post<{ job: OcrJob }>('/v1/capabilities/ocr/jobs', { fileId, idempotencyKey: fileId });
+      uploadedScan.current = null;
       const pending = (result.job.fields ?? []).filter((field) => field.status === 'pending').length;
       push(`OCR read ${result.job.fields?.length ?? 0} fields; ${pending} need review.`);
       setScan(null);

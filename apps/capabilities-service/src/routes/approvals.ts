@@ -4,16 +4,16 @@
  * Generic human-in-the-loop approvals.
  *
  * A request is tenant-scoped, has an explicit approver role set and a required
- * approval count, and records every decision. It does not execute domain
- * effects itself; the caller applies the approved action and keeps its own
- * domain state. Publication review remains a separate dataset lane.
+ * approval count, and records every decision. Registered integrations
+ * synchronize the outcome with their linked entity. Publication review
+ * remains a separate dataset lane.
  */
 import { Express } from 'express';
 import { randomUUID } from 'crypto';
 import { SynapseOneClient, SynapseOneError } from '@synapseone/sdk';
 import { CallerPrincipal, hasReadScope, hasWriteScope, isAdmin, isModerator, isTenantAdmin, requireAuthenticated } from '../auth';
 import { ServiceConfig } from '../config';
-import { apiError } from '../errors';
+import { ApiError, apiError } from '../errors';
 import { handler } from '../http';
 import {
   COLLECTIONS, correlationIdOf, getDocumentOrNull, queryDocuments, recordAudit,
@@ -30,6 +30,10 @@ export interface ApprovalDecision {
   at: string;
 }
 
+type ApprovalSynchronization =
+  | { status: 'pending'; reason?: 'target_unavailable' | 'target_changed' | 'dependency_unavailable' | 'version_conflict' }
+  | { status: 'applied'; appliedAt: string };
+
 export interface ApprovalRecord {
   id: string;
   tenant: string;
@@ -44,6 +48,7 @@ export interface ApprovalRecord {
   requiredApprovals: number;
   status: ApprovalStatus;
   decisions: ApprovalDecision[];
+  synchronization?: ApprovalSynchronization;
   dueAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -123,6 +128,152 @@ async function saveApproval(
       throw apiError(409, 'version_conflict', 'the approval was modified by another request');
     }
     throw error;
+  }
+}
+
+function syncCollection(approval: ApprovalRecord): string | undefined {
+  if (!approval.entityId) return undefined;
+  switch (approval.module) {
+    case 'people.timesheet':
+    case 'timesheets': return COLLECTIONS.timesheets;
+    case 'projects.gate': return COLLECTIONS.projects;
+    case 'agents': return approval.entityType === 'agent_run' ? COLLECTIONS.agentRuns : undefined;
+    case 'forms': return COLLECTIONS.formSubmissions;
+    default: return undefined;
+  }
+}
+
+// Older terminal approvals may already have updated their parent. Replaying
+// verifies that state without creating a second decision.
+function withSyncState(approval: ApprovalRecord): ApprovalRecord {
+  if (approval.status === 'pending' || approval.synchronization || !syncCollection(approval)) return approval;
+  return { ...approval, synchronization: { status: 'pending' } };
+}
+
+function canRetrySync(principal: CallerPrincipal, approval: ApprovalRecord): boolean {
+  return isTenantAdmin(principal)
+    || (approval.status === 'cancelled' && approval.requester === principal.subject)
+    || (isConfiguredApprover(principal, approval.approverRoles)
+      && approval.decisions.some((decision) => decision.actor === principal.subject));
+}
+
+function approvalForCaller(approval: ApprovalRecord, principal: CallerPrincipal) {
+  const projected = withSyncState(approval);
+  return projected.synchronization?.status === 'pending' && canRetrySync(principal, projected)
+    ? { ...projected, canRetrySync: true }
+    : projected;
+}
+
+async function syncApprovalTarget(
+  client: SynapseOneClient, approval: ApprovalRecord, collection: string, entityId: string,
+): Promise<'target_unavailable' | 'target_changed' | undefined> {
+  let parentId = entityId;
+  if (collection === COLLECTIONS.formSubmissions) {
+    const submissions = await queryDocuments(client, collection, {
+      where: { tenant: approval.tenant, approvalId: approval.id, formId: entityId }, limit: 1,
+    });
+    if (!submissions.items.length) return 'target_unavailable';
+    parentId = submissions.items[0].id;
+  }
+  const last = approval.decisions[approval.decisions.length - 1];
+  const cancelled = approval.status === 'cancelled';
+  const decisionFields = last && !cancelled
+    ? { decidedAt: last.at, decidedBy: last.actor, ...(last.note ? { note: last.note } : {}) } : {};
+  for (let attempt = 0; ; attempt++) {
+    const parent = await getDocumentOrNull<Record<string, any>>(client, collection, parentId);
+    if (!parent || parent.data.tenant !== approval.tenant) return 'target_unavailable';
+    const data = parent.data;
+    let patch: Record<string, unknown>;
+    if (collection === COLLECTIONS.projects) {
+      const gate = data.gates?.find((item: any) => item.approvalId === approval.id);
+      const status = cancelled ? 'pending' : approval.status;
+      if (!gate) return 'target_changed';
+      if (gate.status === status) return;
+      patch = { gates: data.gates.map((item: any) => item === gate ? { ...gate, ...decisionFields, status } : item) };
+    } else {
+      if (data.approvalId !== approval.id) return 'target_changed';
+      if (collection === COLLECTIONS.agentRuns) {
+        if (data.approvalStatus === approval.status) return;
+        patch = { approvalStatus: approval.status, ...(approval.status !== 'approved' ? { status: 'denied' } : {}) };
+      } else {
+        const status = cancelled && collection === COLLECTIONS.timesheets ? 'draft' : approval.status;
+        if (data.status === status) return;
+        patch = { status, ...decisionFields };
+      }
+    }
+    try {
+      await client.base.updateDocument(collection, parentId, {
+        data: { ...data, ...patch, updatedAt: new Date().toISOString() }, ifVersion: parent.version,
+      });
+      return;
+    } catch (error) {
+      if (!(error instanceof SynapseOneError && error.status === 409 && attempt < 4)) throw error;
+    }
+  }
+}
+
+async function syncApproval(client: SynapseOneClient, recorded: ApprovalRecord): Promise<ApprovalRecord> {
+  const collection = syncCollection(recorded);
+  if (!collection || !recorded.entityId || recorded.status === 'pending' || recorded.synchronization?.status === 'applied') {
+    return recorded;
+  }
+
+  let synchronization: ApprovalSynchronization;
+  try {
+    const reason = await syncApprovalTarget(client, recorded, collection, recorded.entityId);
+    synchronization = reason
+      ? { status: 'pending', reason }
+      : { status: 'applied', appliedAt: new Date().toISOString() };
+  } catch (error) {
+    const reason = error instanceof SynapseOneError && error.status === 409 ? 'version_conflict' : 'dependency_unavailable';
+    synchronization = { status: 'pending', reason };
+  }
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const { approval, version } = await loadApproval(client, recorded.id);
+      if (approval.synchronization?.status === 'applied') return approval;
+      return await saveApproval(client, { ...approval, synchronization }, version);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'version_conflict')) break;
+    }
+  }
+  // The outcome remains retryable even if persisting the sync result failed.
+  return withSyncState(recorded);
+}
+
+export async function decideApproval(
+  client: SynapseOneClient, verified: CallerPrincipal, id: string, body: Record<string, unknown>,
+) {
+  const decision = String(body.decision || '').toLowerCase();
+  if (decision !== 'approve' && decision !== 'reject') throw apiError(400, 'invalid_request', 'decision must be approve or reject');
+  const note = String(body.note ?? '').trim();
+  if (note.length > 2000) throw apiError(400, 'invalid_request', 'note is too long');
+  for (let attempt = 0; ; attempt++) {
+    const { approval, version } = await loadApproval(client, id);
+    if (!canSee(verified, approval)) throw apiError(404, 'approval_not_found', 'approval not found');
+    if (approval.requester === verified.subject) throw apiError(403, 'self_approval_forbidden', 'the requester cannot decide their own approval');
+    if (!isConfiguredApprover(verified, approval.approverRoles)) throw apiError(403, 'approver_role_required', 'this approval requires one of the configured approvers');
+    const previous = approval.decisions.find((item) => item.actor === verified.subject);
+    if (approval.status !== 'pending') {
+      if (previous?.decision === decision && approval.entityId && approval.status !== 'cancelled') {
+        return syncApproval(client, approval);
+      }
+      throw apiError(409, 'approval_not_pending', 'this approval is no longer pending');
+    }
+    if (previous) throw apiError(409, 'duplicate_decision', 'this principal already decided this approval');
+    const at = new Date().toISOString();
+    const decisions: ApprovalDecision[] = [...approval.decisions, { actor: verified.subject, decision, ...(note ? { note } : {}), at }];
+    const status = decision === 'reject' ? 'rejected'
+      : decisions.filter((item) => item.decision === 'approve').length >= approval.requiredApprovals ? 'approved' : 'pending';
+    let saved: ApprovalRecord;
+    try {
+      saved = await saveApproval(client, withSyncState({ ...approval, status, decisions, updatedAt: at }), version);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'version_conflict' && attempt < 4) continue;
+      throw error;
+    }
+    return syncApproval(client, saved);
   }
 }
 
@@ -211,7 +362,7 @@ export function registerApprovalRoutes(app: Express, config: ServiceConfig): voi
       items = items.filter((item) => item.status === 'pending' && isConfiguredApprover(verified, item.approverRoles));
     }
     res.setHeader('cache-control', 'no-store');
-    res.json({ items, total: items.length });
+    res.json({ items: items.map((approval) => approvalForCaller(approval, verified)), total: items.length });
   }));
 
   app.get('/v1/capabilities/approvals/:id', handler(async (req, res) => {
@@ -221,103 +372,19 @@ export function registerApprovalRoutes(app: Express, config: ServiceConfig): voi
     if (!canSee(verified, approval)) throw apiError(404, 'approval_not_found', 'approval not found');
     res.setHeader('etag', `"${version}"`);
     res.setHeader('cache-control', 'no-store');
-    res.json({ approval, version });
+    res.json({ approval: approvalForCaller(approval, verified), version });
   }));
 
   app.post('/v1/capabilities/approvals/:id/decide', handler(async (req, res) => {
     const { caller, client } = await readContext(req, config);
     const verified = requireAuthenticated(caller);
-    const { approval, version } = await loadApproval(client, String(req.params.id));
-    if (!canSee(verified, approval)) throw apiError(404, 'approval_not_found', 'approval not found');
-    if (approval.status !== 'pending') throw apiError(409, 'approval_not_pending', 'this approval is no longer pending');
-    const body = (req.body || {}) as Record<string, unknown>;
-    const decision = String(body.decision || '').toLowerCase();
-    if (!['approve', 'reject'].includes(decision)) throw apiError(400, 'invalid_request', 'decision must be approve or reject');
-    if (approval.requester === verified.subject) {
-      throw apiError(403, 'self_approval_forbidden', 'the requester cannot decide their own approval');
-    }
-    if (!isConfiguredApprover(verified, approval.approverRoles)) {
-      throw apiError(403, 'approver_role_required', 'this approval requires one of the configured approvers', {
-        approverRoles: approval.approverRoles,
-      });
-    }
-    if (approval.decisions.some((item) => item.actor === verified.subject)) {
-      throw apiError(409, 'duplicate_decision', 'this principal already decided this approval');
-    }
-    const note = body.note === undefined ? '' : String(body.note).trim();
-    if (note.length > 2000) throw apiError(400, 'invalid_request', 'note is too long');
-    const now = new Date().toISOString();
-    const decisions = [...approval.decisions, {
-      actor: verified.subject,
-      decision: decision as 'approve' | 'reject',
-      ...(note ? { note } : {}),
-      at: now,
-    }];
-    const approvals = decisions.filter((item) => item.decision === 'approve').length;
-    const next: ApprovalRecord = {
-      ...approval,
-      decisions,
-      status: decision === 'reject' ? 'rejected' : approvals >= approval.requiredApprovals ? 'approved' : 'pending',
-      updatedAt: now,
-    };
-    const saved = await saveApproval(client, next, version);
-    // Synchronize parent business entities when an approval reaches a terminal state.
+    const saved = await decideApproval(client, verified, String(req.params.id), req.body || {});
+    const last = saved.decisions[saved.decisions.length - 1];
+    const { decision, note, at: now } = last;
     if (saved.status === 'approved' || saved.status === 'rejected') {
-      if (saved.module === 'timesheets' && saved.entityId) {
-        try {
-          const tsDoc = await getDocumentOrNull<Record<string, any>>(client, COLLECTIONS.timesheets, saved.entityId);
-          if (tsDoc && tsDoc.data.tenant === saved.tenant && tsDoc.data.status === 'submitted') {
-            await client.base.updateDocument(COLLECTIONS.timesheets, saved.entityId, {
-              data: {
-                ...tsDoc.data,
-                status: saved.status,
-                decidedAt: now,
-                decidedBy: verified.subject,
-                ...(note ? { note } : {}),
-                updatedAt: now,
-              },
-              ifVersion: tsDoc.version,
-            });
-          }
-        } catch {
-          /* best-effort state sync */
-        }
-      } else if (saved.module === 'projects.gate' && saved.entityId) {
-        try {
-          const projDoc = await getDocumentOrNull<Record<string, any>>(client, COLLECTIONS.projects, saved.entityId);
-          if (projDoc && projDoc.data.tenant === saved.tenant && Array.isArray(projDoc.data.gates)) {
-            const gates = projDoc.data.gates.map((gate: any) =>
-              gate.approvalId === saved.id ? { ...gate, status: saved.status, decidedAt: now, decidedBy: verified.subject } : gate,
-            );
-            await client.base.updateDocument(COLLECTIONS.projects, saved.entityId, {
-              data: { ...projDoc.data, gates, updatedAt: now },
-              ifVersion: projDoc.version,
-            });
-          }
-        } catch {
-          /* best-effort state sync */
-        }
-      } else if (saved.module === 'agents' && saved.entityType === 'agent_run' && saved.entityId) {
-        try {
-          const runDoc = await getDocumentOrNull<Record<string, any>>(client, COLLECTIONS.agentRuns, saved.entityId);
-          if (runDoc && runDoc.data.tenant === saved.tenant) {
-            await client.base.updateDocument(COLLECTIONS.agentRuns, saved.entityId, {
-              data: {
-                ...runDoc.data,
-                approvalStatus: saved.status,
-                updatedAt: now,
-                ...(saved.status === 'rejected' ? { status: 'denied' } : {}),
-              },
-              ifVersion: runDoc.version,
-            });
-          }
-        } catch {
-          /* best-effort state sync */
-        }
-      }
       // Best-effort inbox notification to requester.
       try {
-        const inboxId = randomUUID();
+        const inboxId = `approval.decided:${saved.id}`;
         await client.base.createDocument(COLLECTIONS.inbox, {
           id: inboxId,
           data: {
@@ -347,9 +414,23 @@ export function registerApprovalRoutes(app: Express, config: ServiceConfig): voi
       tenant: verified.tenantKey,
       action: 'approval.decide',
       correlationId: correlationIdOf(req),
-      details: { approvalId: approval.id, decision, status: saved.status },
+      details: { approvalId: saved.id, decision, status: saved.status },
     });
-    res.json({ approval: saved });
+    res.json({ approval: approvalForCaller(saved, verified) });
+  }));
+
+  app.post('/v1/capabilities/approvals/:id/retry-sync', handler(async (req, res) => {
+    const { caller, client } = await readContext(req, config);
+    const verified = requireAuthenticated(caller);
+    const { approval } = await loadApproval(client, String(req.params.id));
+    if (!canSee(verified, approval)) throw apiError(404, 'approval_not_found', 'approval not found');
+    if (!canRetrySync(verified, approval)) {
+      throw apiError(403, 'approver_role_required', 'synchronization can be retried by the decision maker or a tenant administrator');
+    }
+    if (!withSyncState(approval).synchronization) {
+      throw apiError(409, 'invalid_transition', 'approval has no finalized linked decision to synchronize');
+    }
+    res.json({ approval: approvalForCaller(await syncApproval(client, approval), verified) });
   }));
 
   app.post('/v1/capabilities/approvals/:id/cancel', handler(async (req, res) => {
@@ -360,8 +441,13 @@ export function registerApprovalRoutes(app: Express, config: ServiceConfig): voi
     if (approval.requester !== verified.subject && !isTenantAdmin(verified)) {
       throw apiError(403, 'cancel_forbidden', 'only the requester or an administrator can cancel');
     }
+    if (approval.status === 'cancelled' && approval.entityId) {
+      res.json({ approval: approvalForCaller(await syncApproval(client, approval), verified) });
+      return;
+    }
     if (approval.status !== 'pending') throw apiError(409, 'approval_not_pending', 'this approval is no longer pending');
-    const saved = await saveApproval(client, { ...approval, status: 'cancelled', updatedAt: new Date().toISOString() }, version);
+    const saved = await saveApproval(client, withSyncState({ ...approval, status: 'cancelled', updatedAt: new Date().toISOString() }), version);
+    const synchronized = await syncApproval(client, saved);
     await recordAudit(client, config, {
       actor: verified.subject,
       tenant: verified.tenantKey,
@@ -369,6 +455,6 @@ export function registerApprovalRoutes(app: Express, config: ServiceConfig): voi
       correlationId: correlationIdOf(req),
       details: { approvalId: approval.id },
     });
-    res.json({ approval: saved });
+    res.json({ approval: approvalForCaller(synchronized, verified) });
   }));
 }

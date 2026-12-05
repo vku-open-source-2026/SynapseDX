@@ -34,7 +34,7 @@ interface TelemetryReading {
   metadata?: Record<string, unknown>;
 }
 
-function normalizeReading(entry: unknown, index: number): { record: Omit<CapabilityRecord, 'createdAt' | 'updatedAt'> & { createdAt?: string; updatedAt?: string }; sensorId: string; value: number; timestamp: string } {
+export function normalizeReading(entry: unknown, index: number): { record: Omit<CapabilityRecord, 'createdAt' | 'updatedAt'> & { createdAt?: string; updatedAt?: string }; sensorId: string; value: number; timestamp: string } {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     throw apiError(400, 'invalid_request', `readings[${index}] must be an object`);
   }
@@ -43,7 +43,11 @@ function normalizeReading(entry: unknown, index: number): { record: Omit<Capabil
   if (!sensorId || sensorId.length > 128) {
     throw apiError(400, 'invalid_request', `readings[${index}].sensor_id is required (1..128 chars)`);
   }
-  const value = Number(row.value);
+  const rawValue = row.value;
+  if (typeof rawValue !== 'number' && (typeof rawValue !== 'string' || !rawValue.trim())) {
+    throw apiError(400, 'invalid_request', `readings[${index}].value must be a number`);
+  }
+  const value = Number(rawValue);
   if (!Number.isFinite(value)) {
     throw apiError(400, 'invalid_request', `readings[${index}].value must be a number`);
   }

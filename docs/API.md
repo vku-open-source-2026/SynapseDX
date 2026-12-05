@@ -433,6 +433,8 @@ fallback rules. SDK: `dx.plans.*`.
 | POST/GET | `/v1/capabilities/datasets/:id/quality[/run]` | Run and inspect quality results. |
 | POST/GET | `/v1/capabilities/lineage[/:type/:id]` | Tenant-scoped upstream/downstream traversal. |
 
+For a monthly DSS close, configure the report schedule with `{"cron":"0 6 1 * *","dssClose":{"priority":"high"}}`. The report's dataset (or `tasks` when omitted) and the DSS filters determine the rows. The scheduler identity that configures the schedule calls `report-schedules/run-due` in the same tenant. Each occurrence closes the preceding UTC calendar month through the manual close implementation, stores the CSV and PDF in Drive, and records both file IDs in `schedule.lastClose`. A failed occurrence stays due for retry. The optional filters are `priority`, `status`, `category`, `assignee`, `onlyOverdue` and `slaHours`.
+
 ## Intelligence (#43, #44, #45)
 
 - `/v1/capabilities/ocr/jobs` + `/:id/redact` + `/:id/fields/:field/correct`: page/bbox provenance, low-confidence queue, PII redaction and record creation with provenance.

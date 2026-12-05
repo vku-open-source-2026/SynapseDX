@@ -13,14 +13,19 @@ import { isValidCron, nextCronRun } from '../cron';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import {
-  COLLECTIONS, ParaBucket, correlationIdOf, getDocumentOrNull, normalizeParaBucket, queryDocuments, recordAudit,
+  COLLECTIONS, ParaBucket, correlationIdOf, eventIdFor, isConflict, getDocumentOrNull, normalizeParaBucket, queryDocuments, recordAudit,
 } from '../platform';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { readDatasetArchive, readLegacyArchive, writeDatasetArchive } from '../dataset-archive';
+import { datasetFingerprint } from '../dataset-evidence';
+import { ensureOcsBucket } from './files';
 import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
 import { assertRecipientBinding, readNotificationPreference } from './notifications';
 import { validateFormSchema } from '../form-schema';
 import { readContext, writeContext } from './shared';
-import { canReadRecords, authenticatedReadContext, readableRecordsWhere } from './shared';
+import { canReadRecords, authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere } from './shared';
 import {
   createScoped, deleteScoped, getScoped, listScoped, newId, nowIso, objectValue, optionalString,
   requiredString, stringArray, updateScoped,
@@ -42,6 +47,7 @@ interface QualityRuleRecord {
 }
 interface QualityRunRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
+  dataFingerprint?: string; rulesVersion?: number;
   datasetId: string; status: 'passed' | 'failed'; results: Array<Record<string, any>>; checked: number; failed: number;
   /** Rules that could not be evaluated (e.g. invalid_pattern), separate from row failures. */
   ruleErrors?: Array<{ name: string; type: string; field: string; ruleError: string }>;
@@ -60,6 +66,8 @@ interface ReportRecord {
     format: 'csv' | 'json' | 'ndjson';
     recipient?: string;
     enabled: boolean;
+    dssClose?: { filters: Record<string, unknown>; subject: string };
+    lastClose?: { period: string; fileId: string; pdfFileId: string; rowCount: number };
     lastRunAt?: string;
     nextRunAt?: string;
     lastError?: string;
@@ -120,26 +128,21 @@ export async function recordLineageEdge(
   to: { type: string; id: string },
   relation = 'derived_from',
 ): Promise<void> {
+  const edge = {
+    from: { type: String(from.type).slice(0, 64), id: String(from.id).slice(0, 256) },
+    to: { type: String(to.type).slice(0, 64), id: String(to.id).slice(0, 256) },
+    relation: String(relation).slice(0, 64),
+  };
+  const id = eventIdFor([JSON.stringify([principal.tenantKey, edge])]);
   try {
-    const existing = await queryDocuments<LineageRecord>(client, COLLECTIONS.lineage, {
-      where: { tenant: principal.tenantKey },
-      limit: 500,
-    });
-    const duplicate = existing.items.some((item) =>
-      item.data.from?.type === from.type &&
-      item.data.from?.id === from.id &&
-      item.data.to?.type === to.type &&
-      item.data.to?.id === to.id &&
-      item.data.relation === relation,
-    );
-    if (duplicate) return;
-    await createScoped(client, COLLECTIONS.lineage, principal as any, {
-      from: { type: String(from.type).slice(0, 64), id: String(from.id).slice(0, 256) },
-      to: { type: String(to.type).slice(0, 64), id: String(to.id).slice(0, 256) },
-      relation: String(relation).slice(0, 64),
-    } as any);
-  } catch {
-    /* lineage emission is best-effort and never blocks primary write */
+    await createScoped(client, COLLECTIONS.lineage, principal as any, { id, ...edge });
+  } catch (error) {
+    if (!isConflict(error)) throw error;
+    const existing = await getDocumentOrNull<LineageRecord>(client, COLLECTIONS.lineage, id);
+    if (!existing || existing.data.tenant !== principal.tenantKey ||
+        existing.data.from.id !== edge.from.id || existing.data.to.id !== edge.to.id ||
+        existing.data.from.type !== edge.from.type || existing.data.to.type !== edge.to.type ||
+        existing.data.relation !== edge.relation) throw error;
   }
 }
 
@@ -170,6 +173,14 @@ export async function assertDatasetPublishable(client: any, dataset: { id: strin
       },
     );
   }
+  const currentRows: Array<Record<string, any>> = [];
+  const timeRules = config.rules.filter(rule => rule.type === 'freshness');
+  const fingerprint = await datasetFingerprint(client, dataset.id, timeRules.length
+    ? row => currentRows.push(row.data) : undefined);
+  if (latest.dataFingerprint !== fingerprint || latest.rulesVersion !== rules.items[0].version ||
+      evaluateRules(timeRules, currentRows).some(result => result.failed > 0)) {
+    throw apiError(409, 'quality_run_required', 'data, rules or freshness changed; run quality checks again');
+  }
 }
 
 function evaluateRules(rules: Array<Record<string, any>>, records: Array<Record<string, any>>): Array<Record<string, any>> {
@@ -193,13 +204,17 @@ function evaluateRules(rules: Array<Record<string, any>>, records: Array<Record<
       }
     }
     const values = records.map((record) => record[field]);
+    const frequencies = new Map<unknown, number>();
+    if (type === 'unique') {
+      for (const value of values) frequencies.set(value, (frequencies.get(value) || 0) + 1);
+    }
     let failed = 0;
     const examples: any[] = [];
     for (let index = 0; index < records.length; index++) {
       const value = values[index];
       let ok = true;
       if (type === 'required') ok = value !== undefined && value !== null && value !== '';
-      else if (type === 'unique') ok = values.filter((item) => item === value).length === 1;
+      else if (type === 'unique') ok = frequencies.get(value) === 1;
       else if (type === 'range') ok = typeof value === 'number' && (rule.min === undefined || value >= Number(rule.min)) && (rule.max === undefined || value <= Number(rule.max));
       else if (type === 'regex') ok = typeof value === 'string' && compiled!.test(value);
       else if (type === 'freshness') {
@@ -417,10 +432,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     if (!dataset || !canAccessDataset(dataset.data, { authenticated: true, principal }) || (!isAdmin(principal) && dataset.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) throw apiError(404, 'dataset_not_found', 'dataset not found');
     const rulesDoc = await queryDocuments<QualityRuleRecord>(client, COLLECTIONS.qualityRules, { where: { datasetId: dataset.data.id }, limit: 1 });
     const rules = rulesDoc.items[0]?.data.rules || [];
-    const records = await queryDocuments<{ data: Record<string, any> }>(client, COLLECTIONS.records, {
-      where: { datasetId: dataset.data.id }, limit: 5000,
-    });
-    const rows = records.items.map((item) => item.data?.data || {});
+    const rows: Array<Record<string, any>> = [];
+    const dataFingerprint = await datasetFingerprint(client, dataset.data.id, row => rows.push(row.data || {}));
     const results = evaluateRules(rules, rows);
     const failed = results.reduce((sum, result) => sum + Number(result.failed || 0), 0);
     // Rule errors (e.g. a regex that cannot compile) are kept apart from row
@@ -431,7 +444,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const run = await createScoped(client, COLLECTIONS.qualityRuns, principal, {
       datasetId: dataset.data.id,
       status: failed > 0 || ruleErrors.length > 0 ? 'failed' : 'passed',
-      results, checked: rows.length, failed,
+      results, checked: rows.length, failed, dataFingerprint, rulesVersion: rulesDoc.items[0]?.version,
       ...(ruleErrors.length ? { ruleErrors } : {}),
     } as any) as unknown as QualityRunRecord;
     await recordAudit(client, config, {
@@ -471,10 +484,19 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const direction = String(req.query.direction || 'downstream');
     if (!['upstream', 'downstream'].includes(direction)) throw apiError(400, 'invalid_request', 'direction must be upstream or downstream');
     const depth = Math.min(Math.max(Number(req.query.depth) || 3, 1), 10);
-    const all = await queryDocuments<LineageRecord>(client, COLLECTIONS.lineage, {
-      where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 10_000,
-    });
-    const links = all.items.map((item) => item.data);
+    const byEdge = new Map<string, LineageRecord>();
+    let cursor: string | undefined;
+    do {
+      const page = await queryDocuments<LineageRecord>(client, COLLECTIONS.lineage, {
+        where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 500, cursor,
+      });
+      for (const { data: link } of page.items) {
+        byEdge.set(JSON.stringify([link.tenant, link.from.type, link.from.id, link.to.type, link.to.id, link.relation]), link);
+      }
+      if (cursor && cursor === page.nextCursor) throw apiError(503, 'dependency_unavailable', 'incomplete lineage scan');
+      cursor = page.nextCursor || undefined;
+    } while (cursor);
+    const links = [...byEdge.values()];
     const start = { type: String(req.params.type), id: String(req.params.id) };
     const nodes = new Map<string, { type: string; id: string; depth: number }>();
     nodes.set(`${start.type}:${start.id}`, { ...start, depth: 0 });
@@ -587,11 +609,28 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const enabled = b.enabled !== false;
     const recipient = optionalString(b.recipient, 'recipient', 320);
     if (recipient) assertRecipientBinding(principal, recipient, config);
+    let dssClose: NonNullable<ReportRecord['schedule']>['dssClose'];
+    if (b.dssClose !== undefined) {
+      if (!b.dssClose || Array.isArray(b.dssClose) || typeof b.dssClose !== 'object' || recipient) {
+        throw apiError(400, 'invalid_request', 'dssClose requires a filter object and stores its artifacts in Drive');
+      }
+      if (principal.tenantKey !== report.tenant) throw apiError(403, 'forbidden', 'schedule the close in the source tenant');
+      const filters = objectValue(b.dssClose, 'dssClose', 4_000);
+      const allowed = ['priority', 'status', 'category', 'assignee', 'onlyOverdue', 'slaHours'];
+      if (Object.keys(filters).some(key => !allowed.includes(key)) ||
+          ['priority', 'status', 'category', 'assignee'].some(key => filters[key] !== undefined && typeof filters[key] !== 'string') ||
+          (filters.onlyOverdue !== undefined && typeof filters.onlyOverdue !== 'boolean') ||
+          (filters.slaHours !== undefined && (!Number.isInteger(filters.slaHours) || filters.slaHours < 1 || filters.slaHours > 720))) {
+        throw apiError(400, 'invalid_request', 'invalid DSS schedule filter');
+      }
+      dssClose = { filters, subject: principal.subject };
+    }
     const now = new Date();
     const schedule = {
       cron,
       format,
       ...(recipient ? { recipient } : {}),
+      ...(dssClose ? { dssClose } : {}),
       enabled,
       // Persist the next occurrence so run-due can select only due schedules.
       ...(enabled ? { nextRunAt: nextCronRun(cron, now) } : {}),
@@ -601,13 +640,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   }));
 
   app.post('/v1/capabilities/report-schedules/run-due', handler(async (req, res) => {
-    const { principal, client } = await writeContext(req, config);
-    const reports = await queryDocuments<ReportRecord>(client, COLLECTIONS.reports, {
-      where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 1000,
+    const context = await writeContext(req, config);
+    const { principal, client } = context;
+    const reports = await readAll<ReportRecord>(client, COLLECTIONS.reports, {
+      where: isAdmin(principal) ? {} : { tenant: principal.tenantKey },
     });
     const now = new Date();
     const deliveries: Array<Record<string, unknown>> = [];
-    for (const report of reports.items.map((item) => item.data)) {
+    for (const snapshot of reports.items) {
+      const report = snapshot.data;
       const schedule = report.schedule;
       if (!schedule?.enabled || !isValidCron(schedule.cron)) continue;
       // Legacy schedules (created before nextRunAt was stored) are seeded from
@@ -616,6 +657,27 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       const scheduledFor = schedule.nextRunAt
         || nextCronRun(schedule.cron, new Date(schedule.lastRunAt || report.createdAt || now.toISOString()));
       if (Date.parse(scheduledFor) > now.getTime()) continue;
+      if (schedule.dssClose) {
+        // The scheduler uses the same caller, dataset and row visibility as the manual close.
+        if (report.tenant !== principal.tenantKey || schedule.dssClose.subject !== principal.subject) continue;
+        const occurrence = new Date(scheduledFor);
+        occurrence.setUTCDate(0);
+        const period = occurrence.toISOString().slice(0, 7);
+        try {
+          const sealed = await executeDssClose(context, {
+            ...schedule.dssClose.filters, datasetId: report.datasetId || 'tasks', period,
+          }, correlationIdOf(req));
+          const lastClose = { period, fileId: sealed.fileId, pdfFileId: sealed.pdfFileId, rowCount: sealed.rowCount };
+          await client.base.updateDocument(COLLECTIONS.reports, report.id, { ifVersion: snapshot.version,
+            data: { ...report, updatedAt: now.toISOString(), schedule: { ...schedule,
+              lastClose, lastRunAt: now.toISOString(), nextRunAt: nextCronRun(schedule.cron, new Date(scheduledFor)) } } });
+          deliveries.push({ reportId: report.id, ...lastClose, duplicate: sealed.replayed });
+        } catch (error) {
+          // Keep this occurrence due if sealing or committing its schedule state failed.
+          deliveries.push({ reportId: report.id, period, error: (error as { code?: string }).code || 'close_failed' });
+        }
+        continue;
+      }
       const key = `schedule:${report.id}:${scheduledFor}`;
       const existing = await queryDocuments<ReportRunRecord>(client, COLLECTIONS.reportRuns, {
         where: { tenant: report.tenant, reportId: report.id, idempotencyKey: key }, limit: 1,
@@ -784,28 +846,47 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
     const b = (req.body || {}) as Record<string, unknown>;
     const reason = optionalString(b.reason, 'reason', 300) || 'Cold vault legal snapshot';
-    const recs = await queryDocuments<any>(client, COLLECTIONS.records, {
-      where: { datasetId: dataset.data.id }, orderBy: { field: 'id', direction: 'asc' }, limit: 5000,
-    });
-    const rows = recs.items.map((item) => ({ id: item.id, version: item.version, data: item.data?.data || {}, updatedAt: item.data?.updatedAt }));
-    const snapshotHash = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+    const id = newId();
+    await ensureOcsBucket(client, config);
+    const archive = await writeDatasetArchive(client, config, dataset.data.id, principal.tenantKey, id);
+    const { rowCount, snapshotHash, records } = archive;
     const snapshot = await createScoped(client, COLLECTIONS.datasetSnapshots, principal, {
-      datasetId: dataset.data.id,
-      datasetName: dataset.data.name,
-      para: 'archive',
-      reason,
-      rowCount: rows.length,
-      snapshotHash,
-      immutable: true,
-      records: rows.slice(0, 500),
-      truncated: rows.length > 500,
-    } as any);
+      id, datasetId: dataset.data.id, datasetName: dataset.data.name, para: 'archive', reason,
+      ...archive, immutable: true, archiveComplete: true, truncated: records.length < rowCount,
+    });
     await recordLineageEdge(client, principal, { type: 'dataset', id: dataset.data.id }, { type: 'snapshot', id: (snapshot as any).id }, 'frozen_as_cold_snapshot');
     await recordAudit(client, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'data.dataset.snapshot',
-      datasetId: dataset.data.id, correlationId: correlationIdOf(req), details: { snapshotId: (snapshot as any).id, snapshotHash, rowCount: rows.length, reason },
+      datasetId: dataset.data.id, correlationId: correlationIdOf(req), details: { snapshotId: (snapshot as any).id, snapshotHash, rowCount, reason },
     });
     res.status(201).json({ snapshot });
+  }));
+
+  app.get('/v1/capabilities/datasets/:id/snapshots/:snapshotId/content', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const dataset = await loadDataset(client, String(req.params.id));
+    if (!dataset || !canAccessDataset(dataset.data, { authenticated: true, principal }) ||
+        (!isAdmin(principal) && dataset.data.tenant !== (principal.sourceTenantKey || principal.tenantKey))) {
+      throw apiError(404, 'dataset_not_found', 'dataset not found');
+    }
+    const found = await getDocumentOrNull<any>(client, COLLECTIONS.datasetSnapshots, String(req.params.snapshotId));
+    if (!found || found.data.datasetId !== dataset.data.id || (!isAdmin(principal) &&
+        found.data.tenant !== principal.tenantKey && found.data.tenant !== principal.sourceTenantKey)) {
+      throw apiError(404, 'not_found', 'snapshot not found');
+    }
+    const snap = found.data;
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.type('application/json');
+    const filename = `snapshot-${found.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+    if (!snap.archive) {
+      const bytes = readLegacyArchive(snap);
+      res.setHeader('X-Checksum-Sha256', snap.snapshotHash);
+      res.attachment(filename).send(bytes);
+      return;
+    }
+    res.setHeader('X-Checksum-Sha256', snap.snapshotHash);
+    res.attachment(filename).setHeader('Content-Length', snap.archive.size);
+    await pipeline(Readable.from(readDatasetArchive(client, snap.archive, snap.snapshotHash)), res);
   }));
 
   app.get('/v1/capabilities/datasets/:id/snapshots', handler(async (req, res) => {
@@ -1663,15 +1744,42 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     res.json({ ok: true, kind, id, para: nextPara, paraNodeId: nextNodeId });
   }));
 
+  async function readAll<T>(client: Awaited<ReturnType<typeof writeContext>>['client'], collection: string, options: Parameters<typeof queryDocuments>[2]) {
+    const items = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    let total: number | undefined;
+    for (;;) {
+      const page: Awaited<ReturnType<typeof queryDocuments<T>>> = await queryDocuments<T>(client, collection, {
+        ...options, orderBy: { field: 'id', direction: 'asc' }, cursor, offset: items.length, limit: 500,
+      });
+      total ??= page.total;
+      if (total !== page.total) throw apiError(409, 'version_conflict', 'collection changed while reading; retry');
+      for (const item of page.items) {
+        if (seen.has(item.id)) throw apiError(409, 'version_conflict', 'duplicate item while reading; retry');
+        seen.add(item.id);
+        items.push(item);
+      }
+      if (!page.nextCursor && items.length === total) return { items };
+      if (!page.items.length || items.length > total || (cursor && cursor === page.nextCursor)) {
+        throw apiError(503, 'dependency_unavailable', 'incomplete collection scan');
+      }
+      cursor = page.nextCursor || undefined;
+    }
+  }
+
   // ---------------- Chapter 7 Executive DSS & Sovereignty Endpoints ----------------
-  app.get('/v1/capabilities/dss/executive', handler(async (req, res) => {
-    const { principal, client } = await authenticatedReadContext(req, config);
-    const days = req.query.days !== undefined ? Math.max(0, Math.min(3650, Number(req.query.days) || 0)) : 30;
-    const slaHours = req.query.slaHours !== undefined ? Math.max(1, Math.min(720, Number(req.query.slaHours) || 48)) : 48;
-    const filterStatus = typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim() : undefined;
-    const filterPriority = typeof req.query.priority === 'string' && req.query.priority.trim() ? req.query.priority.trim() : undefined;
-    const filterAssignee = typeof req.query.assignee === 'string' && req.query.assignee.trim() ? req.query.assignee.trim() : undefined;
-    const requestedDatasetId = typeof req.query.datasetId === 'string' && req.query.datasetId.trim() ? req.query.datasetId.trim() : '';
+  async function executive({ principal, client }: Awaited<ReturnType<typeof authenticatedReadContext>>, query: Record<string, unknown>, legacyTenantTasks = false) {
+    const period = query.period;
+    if (period !== undefined && (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period))) {
+      throw apiError(400, 'invalid_request', 'period must be a calendar month (YYYY-MM)');
+    }
+    const days = query.days !== undefined ? Math.max(0, Math.min(3650, Number(query.days) || 0)) : 30;
+    const slaHours = query.slaHours !== undefined ? Math.max(1, Math.min(720, Number(query.slaHours) || 48)) : 48;
+    const filterStatus = typeof query.status === 'string' && query.status.trim() ? query.status.trim() : undefined;
+    const filterPriority = typeof query.priority === 'string' && query.priority.trim() ? query.priority.trim() : undefined;
+    const filterAssignee = typeof query.assignee === 'string' && query.assignee.trim() ? query.assignee.trim() : undefined;
+    const requestedDatasetId = typeof query.datasetId === 'string' && query.datasetId.trim() ? query.datasetId.trim() : '';
     const adminCaller = isAdmin(principal) || isTenantAdmin(principal);
     const inOrgScope = (docTenant: unknown) => {
       const t = String(docTenant || '');
@@ -1690,38 +1798,29 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       snapsRes,
       ragRes,
     ] = await Promise.all([
-      queryDocuments<any>(client, COLLECTIONS.projectTasks, adminCaller
+      readAll<any>(client, COLLECTIONS.projectTasks, adminCaller
         ? { limit: 2000 }
-        : { where: { tenant: principal.tenantKey }, limit: 2000 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      queryDocuments<any>(client, COLLECTIONS.projects, adminCaller
+        : { where: { tenant: principal.tenantKey }, limit: 2000 }),
+      readAll<any>(client, COLLECTIONS.projects, adminCaller
         ? { limit: 500 }
-        : { where: { tenant: principal.tenantKey }, limit: 500 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      queryDocuments<any>(client, COLLECTIONS.approvals, adminCaller
+        : { where: { tenant: principal.tenantKey }, limit: 500 }),
+      readAll<any>(client, COLLECTIONS.approvals, adminCaller
         ? { limit: 1000 }
-        : { where: { tenant: principal.tenantKey }, limit: 1000 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      queryDocuments<any>(client, COLLECTIONS.processInstances, adminCaller
+        : { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      readAll<any>(client, COLLECTIONS.processInstances, adminCaller
         ? { limit: 1000 }
-        : { where: { tenant: principal.tenantKey }, limit: 1000 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      listScoped<QualityRunRecord>(client, COLLECTIONS.qualityRuns, principal, { limit: 200 })
-        .catch(() => ({ items: [] as QualityRunRecord[] })),
-      queryDocuments<any>(client, COLLECTIONS.datasets, !adminCaller
+        : { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      readAll<QualityRunRecord>(client, COLLECTIONS.qualityRuns, { where: { tenant: principal.tenantKey } }),
+      readAll<any>(client, COLLECTIONS.datasets, !adminCaller
         ? { where: { or: [{ tenant: principal.tenantKey }, { tenant: { exists: false } }] }, limit: 1000 }
-        : { limit: 1000 }).catch(() => ({ items: [] as Array<{ data: any }> })),
-      queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      queryDocuments<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      listScoped<any>(client, COLLECTIONS.datasetSnapshots, principal, { limit: 200 })
-        .catch(() => ({ items: [] as any[] })),
-      listScoped<any>(client, COLLECTIONS.ragDocuments, principal, { limit: 500 })
-        .catch(() => ({ items: [] as any[] })),
+        : { limit: 1000 }),
+      readAll<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      readAll<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
+      readAll<any>(client, COLLECTIONS.datasetSnapshots, { where: { tenant: principal.tenantKey } }),
+      readAll<any>(client, COLLECTIONS.ragDocuments, { where: { tenant: principal.tenantKey } }),
     ]);
 
-    const scopedTasks = tasksRes.items.filter((d) => inOrgScope(d.data?.tenant));
+    const scopedTasks = tasksRes.items.filter((d) => legacyTenantTasks ? d.data?.tenant === principal.tenantKey : inOrgScope(d.data?.tenant));
     const scopedProjects = projectsRes.items.filter((d) => inOrgScope(d.data?.tenant)).map((d) => d.data);
     const scopedApprovals = approvalsRes.items.filter((d) => inOrgScope(d.data?.tenant));
     const scopedInstances = instancesRes.items.filter((d) => inOrgScope(d.data?.tenant));
@@ -1733,20 +1832,22 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
 
     const visibleDatasets = datasetsRes.items
       .map((d) => d.data)
-      .filter((d) => canAccessDataset(d, { authenticated: true, principal }) && (adminCaller || !d.tenant || d.tenant === (principal.sourceTenantKey || principal.tenantKey)));
+      .filter((d) => d.status !== 'revoked' && canAccessDataset(d, { authenticated: true, principal }) && canReadRecords(d, { authenticated: true, principal }) && (!d.tenant || inOrgScope(d.tenant) || d.tenant === principal.sourceTenantKey));
     const visibleDatasetById = new Map<string, any>();
     for (const ds of visibleDatasets) {
       visibleDatasetById.set(String(ds.id), ds);
-      if (ds.slug) visibleDatasetById.set(String(ds.slug), ds);
+    }
+    for (const ds of visibleDatasets) {
+      if (ds.slug && !visibleDatasetById.has(String(ds.slug))) visibleDatasetById.set(String(ds.slug), ds);
     }
 
     const normalizeTask = ({ data: task }: { data: any }) => {
       const proj = task.projectId ? projectById.get(task.projectId) : undefined;
-      const createdAtStr = String(task.createdAt || nowIso());
+      const createdAtStr = String(task.createdAt || '');
       const updatedAtStr = String(task.updatedAt || createdAtStr);
-      const createdMs = Date.parse(createdAtStr) || nowMs;
+      const createdMs = Date.parse(createdAtStr);
       const isDone = TERMINAL_STATUS_RE.test(String(task.status || ''));
-      const closedMs = isDone ? Date.parse(updatedAtStr) || nowMs : undefined;
+      const closedMs = isDone ? Date.parse(String(task.closedAt || task.completedAt || task.resolvedAt || '')) : undefined;
       const currentLagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
       const priority = String(task.priority || (task.status === 'doing' ? 'high' : 'medium'));
       const assignee = String(task.assignee || 'Chưa phân công');
@@ -1760,9 +1861,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         priority,
         category,
         status,
-        createdAt: createdAtStr,
+        createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : createdAtStr,
         updatedAt: updatedAtStr,
-        closedAt: closedMs ? updatedAtStr : undefined,
+        closedAt: Number.isFinite(closedMs) ? new Date(closedMs!).toISOString() : undefined,
         handlingNote: String(task.description || task.notes || task.note || ''),
         currentLagHours,
         slaBreached,
@@ -1776,34 +1877,29 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const targetDataset =
       requestedDatasetId && requestedDatasetId !== 'tasks'
         ? visibleDatasetById.get(requestedDatasetId)
-        : undefined;
+        : !requestedDatasetId && !allNormalized.length ? visibleDatasets[0] : undefined;
+    if (requestedDatasetId && requestedDatasetId !== 'tasks' && !targetDataset) {
+      throw apiError(404, 'dataset_not_found', 'Selected DSS dataset is unavailable');
+    }
 
-    if (targetDataset || (requestedDatasetId !== 'tasks' && allNormalized.length === 0 && visibleDatasets.length > 0)) {
-      const recsRes = targetDataset
-        ? await queryDocuments<any>(client, COLLECTIONS.records, {
-            where: readableRecordsWhere(targetDataset, { authenticated: true, principal }),
-            limit: 500,
-          }).catch(() => ({ items: [] as Array<{ id: string; data: any }> }))
-        : await queryDocuments<any>(client, COLLECTIONS.records, {
-            limit: 500,
-          }).catch(() => ({ items: [] as Array<{ id: string; data: any }> }));
+    if (targetDataset) {
+      const recsRes = await readAll<any>(client, COLLECTIONS.records, {
+        where: readableRecordsWhere(targetDataset, { authenticated: true, principal }),
+      });
 
       const datasetRecords = recsRes.items
         .filter(({ data: rec }) => {
-          const ds = visibleDatasetById.get(String(rec?.datasetId || ''));
-          if (!ds) return false;
-          if (!adminCaller && !canReadRecords(ds, { authenticated: true, principal }) && !rec.published) return false;
-          return true;
+          return rec?.datasetId === targetDataset.id && canReadCapabilityRecord(targetDataset, { authenticated: true, principal }, rec);
         })
         .map(({ id: docId, data: rec }) => {
           const payload = (rec?.data && typeof rec.data === 'object' ? rec.data : {}) as Record<string, any>;
           const ds = visibleDatasetById.get(String(rec.datasetId || ''));
-          const createdAtStr = String(rec.createdAt || payload.createdAt || payload.reportedAt || nowIso());
+          const createdAtStr = String(payload.createdAt || payload.reportedAt || rec.createdAt || '');
           const updatedAtStr = String(rec.updatedAt || payload.updatedAt || createdAtStr);
-          const createdMs = Date.parse(createdAtStr) || nowMs;
+          const createdMs = Date.parse(createdAtStr);
           const rawStatus = String(payload.status || payload.state || (rec.published ? 'published' : 'open'));
           const isDone = TERMINAL_STATUS_RE.test(rawStatus);
-          const closedMs = isDone ? Date.parse(updatedAtStr) || nowMs : undefined;
+          const closedMs = isDone ? Date.parse(String(payload.closedAt || payload.completedAt || payload.resolvedAt || '')) : undefined;
           const currentLagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
           const title = String(
             payload.title || payload.name || payload.summary || payload.incidentType || payload.type || payload.code || docId,
@@ -1822,9 +1918,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
             priority,
             category,
             status: isDone ? 'done' : rawStatus,
-            createdAt: createdAtStr,
+            createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : createdAtStr,
             updatedAt: updatedAtStr,
-            closedAt: closedMs ? updatedAtStr : undefined,
+            closedAt: Number.isFinite(closedMs) ? new Date(closedMs!).toISOString() : undefined,
             handlingNote,
             currentLagHours,
             slaBreached,
@@ -1832,21 +1928,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
           };
         });
 
-      if (targetDataset) {
-        allNormalized = datasetRecords;
-        activeSource = { id: String(targetDataset.id), label: String(targetDataset.name || targetDataset.id) };
-      } else if (datasetRecords.length > 0) {
-        allNormalized = datasetRecords;
-        activeSource = { id: 'datasets', label: 'Dữ liệu Bản ghi từ các Bộ dữ liệu lõi (Datasets)' };
-      }
+      allNormalized = datasetRecords;
+      activeSource = { id: String(targetDataset.id), label: String(targetDataset.name || targetDataset.id) };
     }
 
     const availableDatasets = visibleDatasets
-      .filter((d) => d.status !== 'revoked')
-      .slice(0, 40)
       .map((d) => ({ id: String(d.id), name: String(d.name || d.id) }));
 
-    const dateFiltered = allNormalized.filter((row) => !cutoffMs || row.createdMs >= cutoffMs);
+    const dateFiltered = allNormalized.filter((row) => period ? row.createdAt.slice(0, 7) === period && Number.isFinite(row.createdMs) : !cutoffMs || row.createdMs >= cutoffMs);
     const assignees = [...new Set(dateFiltered.map((r) => r.assignee))].sort();
     const priorities = [...new Set(dateFiltered.map((r) => r.priority))].sort();
     const categories = [...new Set(dateFiltered.map((r) => r.category))].sort();
@@ -1855,42 +1944,59 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const rows = dateFiltered
       .filter((r) => (!filterStatus || r.status === filterStatus))
       .filter((r) => (!filterPriority || r.priority === filterPriority))
-      .filter((r) => (!filterAssignee || r.assignee === filterAssignee));
+      .filter((r) => (!filterAssignee || r.assignee === filterAssignee))
+      .filter((r) => {
+        const dim = query.crossDim;
+        if (!dim) return true;
+        if (dim === 'date') return r.createdAt.slice(0, 10) === query.crossValue;
+        return (dim === 'category' || dim === 'priority' || dim === 'assignee') && r[dim] === query.crossValue;
+      })
+      .filter((r) => !query.category || r.category === query.category)
+      .filter((r) => !query.date || r.createdAt.slice(0, 10) === query.date)
+      .filter((r) => String(query.onlyOverdue) !== 'true' || r.slaBreached);
 
     const completedRows = rows.filter((r) => r.status === 'done');
     const openRows = rows.filter((r) => r.status !== 'done');
     const overdueRows = openRows.filter((r) => r.slaBreached);
-    const slaMetCompleted = completedRows.filter((r) => r.currentLagHours <= slaHours).length;
+    const measured = completedRows.filter(r => Number.isFinite(r.currentLagHours));
+    const slaMetCompleted = measured.filter((r) => r.currentLagHours <= slaHours).length;
 
-    const avgCycleHours = completedRows.length > 0
-      ? Math.round((completedRows.reduce((acc, r) => acc + r.currentLagHours, 0) / completedRows.length) * 10) / 10
-      : 0;
-    const avgOpenLagHours = openRows.length > 0
-      ? Math.round((openRows.reduce((acc, r) => acc + r.currentLagHours, 0) / openRows.length) * 10) / 10
-      : 0;
+    const avgCycleHours = measured.length > 0
+      ? Math.round((measured.reduce((acc, r) => acc + r.currentLagHours, 0) / measured.length) * 10) / 10
+      : null;
+    const measuredOpen = openRows.filter(r => Number.isFinite(r.currentLagHours));
+    const avgOpenLagHours = measuredOpen.length > 0
+      ? Math.round((measuredOpen.reduce((acc, r) => acc + r.currentLagHours, 0) / measuredOpen.length) * 10) / 10
+      : null;
 
     const qualityTotal = qualityRes.items.length;
-    const qualityPassed = qualityRes.items.filter((q) => q.status === 'passed').length;
-    const trustScorePct = qualityTotal > 0 ? Math.round((qualityPassed / qualityTotal) * 100) : 100;
+    const qualityPassed = qualityRes.items.filter((q) => q.data.status === 'passed').length;
+    const trustScorePct = qualityTotal > 0 ? Math.round((qualityPassed / qualityTotal) * 100) : null;
 
     const pendingApprovals = scopedApprovals.filter((d) => d.data?.status === 'pending').length;
     const runningProcesses = scopedInstances.filter((d) => d.data?.status === 'running').length;
 
     const dayMap = new Map<string, { date: string; total: number; open: number; closed: number }>();
-    for (const r of rows) {
-      const dateKey = r.createdAt.slice(0, 10);
-      const cur = dayMap.get(dateKey) || { date: dateKey, total: 0, open: 0, closed: 0 };
-      cur.total += 1;
-      if (r.status === 'done') cur.closed += 1;
-      else cur.open += 1;
-      dayMap.set(dateKey, cur);
+    function day(date: string) {
+      const point = dayMap.get(date) ?? { date, total: 0, open: 0, closed: 0 };
+      dayMap.set(date, point);
+      return point;
+    }
+    for (const row of rows) {
+      if (Number.isFinite(row.createdMs)) {
+        const received = day(row.createdAt.slice(0, 10));
+        received.total++;
+        if (row.status !== 'done') received.open++;
+      }
+      if (row.closedAt && (!period || row.closedAt.startsWith(period))) day(row.closedAt.slice(0, 10)).closed++;
     }
     const timeSeries = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date));
-    const tsLen = timeSeries.length;
-    const prevSliceAvg = tsLen >= 2 ? timeSeries.slice(0, Math.ceil(tsLen / 2)).reduce((s, d) => s + d.total, 0) / Math.ceil(tsLen / 2) : 0;
-    const recentSliceAvg = tsLen >= 2 ? timeSeries.slice(Math.floor(tsLen / 2)).reduce((s, d) => s + d.total, 0) / Math.ceil(tsLen / 2) : (timeSeries[0]?.total || 0);
-    const trendDeltaPct = prevSliceAvg > 0 ? Math.round(((recentSliceAvg - prevSliceAvg) / prevSliceAvg) * 100) : 0;
-    const nextPeriodForecast = Math.max(0, Math.round(rows.length * (1 + trendDeltaPct / 100)));
+    const arrivals = timeSeries.filter(point => point.total > 0);
+    const half = Math.floor(arrivals.length / 2);
+    const previous = arrivals.slice(0, half).reduce((sum, point) => sum + point.total, 0);
+    const recent = half ? arrivals.slice(-half).reduce((sum, point) => sum + point.total, 0) : 0;
+    const trendDeltaPct = previous ? Math.round((recent - previous) * 100 / previous) : null;
+    const nextPeriodForecast = trendDeltaPct === null ? null : Math.max(0, Math.round(rows.length * (1 + trendDeltaPct / 100)));
 
     const groupCount = (list: string[]) => {
       const map = new Map<string, number>();
@@ -1921,8 +2027,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const unstructuredCount = pagesRes.items.length + ragRes.items.length + (activeFiles.length - structuredFiles.length);
     const wormLockedCount = activeFiles.filter((f) => Boolean(f.immutable)).length + snapsRes.items.length;
 
-    res.setHeader('cache-control', 'no-store');
-    res.json({
+    return {
+      rowScope: targetDataset ? (canReadRecordDrafts(targetDataset, { authenticated: true, principal }) ? 'all' : 'published') : (adminCaller && !legacyTenantTasks ? 'org' : 'tenant'),
       generatedAt: nowIso(),
       slaHours,
       days,
@@ -1931,14 +2037,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       lagging: {
         totalReceived: rows.length,
         completedCount: completedRows.length,
-        completionRatePct: rows.length > 0 ? Math.round((completedRows.length / rows.length) * 100) : 0,
+        completionRatePct: rows.length > 0 ? Math.round((completedRows.length / rows.length) * 100) : null,
         avgCycleHours,
-        slaMetPct: completedRows.length > 0 ? Math.round((slaMetCompleted / completedRows.length) * 100) : 100,
+        slaMetPct: measured.length > 0 ? Math.round((slaMetCompleted / measured.length) * 100) : null,
         trustScorePct,
       },
       leading: {
         backlogCount: openRows.length,
-        backlogRatePct: rows.length > 0 ? Math.round((openRows.length / rows.length) * 100) : 0,
+        backlogRatePct: rows.length > 0 ? Math.round((openRows.length / rows.length) * 100) : null,
         overdueCount: overdueRows.length,
         pendingApprovals,
         runningProcesses,
@@ -1956,7 +2062,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       sovereignty: {
         structuredCount,
         unstructuredCount,
-        openFormatResourcesPct: resourceFiles.length > 0 ? Math.round((openFmtResFiles.length / resourceFiles.length) * 100) : 100,
+        openFormatResourcesPct: resourceFiles.length > 0 ? Math.round((openFmtResFiles.length / resourceFiles.length) * 100) : null,
         nonOpenFormatResourcesCount: resourceFiles.length - openFmtResFiles.length,
         wormLockedCount,
         legalSnapshotsCount: snapsRes.items.length,
@@ -1967,107 +2073,60 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       facets: { assignees, priorities, categories, statuses },
       items: rows
         .sort((a, b) => Number(b.slaBreached) - Number(a.slaBreached) || b.currentLagHours - a.currentLagHours)
-        .slice(0, 200)
+
         .map(({ createdMs: _ignored, ...rest }) => rest),
-    });
+    };
+  }
+
+
+  function dssSelection(query: Record<string, unknown>, data: Awaited<ReturnType<typeof executive>>) {
+    return {
+      period: String(query.period), datasetId: data.activeSource.id, slaHours: data.slaHours, rowScope: data.rowScope,
+      status: query.status || '', priority: query.priority || '', assignee: query.assignee || '',
+      crossDim: query.crossDim || '', crossValue: query.crossValue || '', category: query.category || '',
+      date: query.date || '', onlyOverdue: String(query.onlyOverdue) === 'true',
+    };
+  }
+
+  app.get('/v1/capabilities/dss/executive', handler(async (req, res) => {
+    const context = await authenticatedReadContext(req, config);
+    const data = await executive(context, req.query);
+    const { dssPreviewFingerprint } = await import('./dss-artifacts');
+    const previewFingerprint = req.query.period
+      ? dssPreviewFingerprint(context.principal.tenantKey, dssSelection(req.query, data), data.items) : undefined;
+    res.setHeader('cache-control', 'no-store');
+    res.json({ ...data, previewFingerprint });
   }));
 
-  app.post('/v1/capabilities/dss/period-close', handler(async (req, res) => {
-    const { principal, client } = await writeContext(req, config);
-    const b = (req.body || {}) as Record<string, unknown>;
-    const periodRaw = typeof b.period === 'string' && /^[0-9]{4}-[0-9]{2}$/.test(b.period.trim())
-      ? b.period.trim()
-      : new Date().toISOString().slice(0, 7);
-    const slaHours = b.slaHours !== undefined ? Math.max(1, Math.min(720, Number(b.slaHours) || 48)) : 48;
-    const note = typeof b.note === 'string' ? b.note.trim().slice(0, 300) : 'Chốt kỳ dữ liệu chuẩn DX-OS Chương 7.2.4';
-
-    const [tasksRes, projectsRes] = await Promise.all([
-      queryDocuments<any>(client, COLLECTIONS.projectTasks, { where: { tenant: principal.tenantKey }, limit: 2000 })
-        .catch(() => ({ items: [] as Array<{ data: any }> })),
-      listScoped<any>(client, COLLECTIONS.projects, principal, { limit: 500 })
-        .catch(() => ({ items: [] as any[] })),
-    ]);
-    const projectById = new Map<string, any>(projectsRes.items.map((p) => [p.id, p]));
-    const now = nowIso();
-    const nowMs = Date.now();
-
-    const csvHeader = ['id', 'title', 'category', 'assignee', 'priority', 'status', 'createdAt', 'currentLagHours', 'slaBreached', 'handlingNote'];
-    const csvLines = [csvHeader.join(',')];
-    for (const { data: task } of tasksRes.items) {
-      const proj = task.projectId ? projectById.get(task.projectId) : undefined;
-      const createdAt = String(task.createdAt || now);
-      const createdMs = Date.parse(createdAt) || nowMs;
-      const closedMs = task.status === 'done' ? Date.parse(String(task.updatedAt || createdAt)) || nowMs : undefined;
-      const lagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
-      const slaBreached = task.status !== 'done' && lagHours > slaHours;
-      const rowValues = [
-        task.id,
-        task.title || task.id,
-        proj?.program || proj?.name || 'Vận hành chung',
-        task.assignee || 'Chưa phân công',
-        task.priority || (task.status === 'doing' ? 'high' : 'medium'),
-        task.status || 'todo',
-        createdAt,
-        lagHours,
-        slaBreached,
-        task.description || task.notes || task.note || '',
-      ];
-      csvLines.push(rowValues.map((v) => csvCell(v)).join(','));
+  async function executeDssClose(context: Awaited<ReturnType<typeof writeContext>>, body: Record<string, unknown>, correlationId: string) {
+    const query: Record<string, unknown> = { period: new Date().toISOString().slice(0, 7), datasetId: 'tasks', ...body };
+    for (const key of ['datasetId', 'status', 'priority', 'assignee', 'category', 'date', 'crossDim', 'crossValue']) {
+      if (query[key] !== undefined && typeof query[key] !== 'string') throw apiError(400, 'invalid_request', 'Invalid ' + key);
     }
+    if (typeof query.datasetId !== 'string' || !query.datasetId.trim() || query.days !== undefined ||
+        (query.onlyOverdue !== undefined && ![true, false, 'true', 'false'].some(value => value === query.onlyOverdue)) ||
+        (Boolean(query.crossDim) !== Boolean(query.crossValue)) ||
+        (query.crossDim && !['date', 'assignee', 'category', 'priority'].includes(String(query.crossDim)))) {
+      throw apiError(400, 'invalid_request', 'Invalid period close selection');
+    }
+    const previewFingerprint = optionalString(query.previewFingerprint, 'previewFingerprint', 64);
+    const supersedesFileId = optionalString(query.supersedesFileId, 'supersedesFileId', 72);
+    const correctionReason = optionalString(query.correctionReason, 'correctionReason', 300);
+    if ((previewFingerprint && !/^[a-f0-9]{64}$/.test(previewFingerprint)) ||
+        (supersedesFileId && !/^dss-[a-f0-9]{64}-csv$/.test(supersedesFileId)) ||
+        (Boolean(supersedesFileId) !== Boolean(correctionReason)) || (supersedesFileId && !previewFingerprint)) {
+      throw apiError(400, 'invalid_request', 'Invalid preview or correction details');
+    }
+    const data = await executive(context, query, body.datasetId === undefined);
+    const { closeDssPeriod } = await import('./dss-artifacts');
+    return closeDssPeriod(context, config, dssSelection(query, data), data.items, correlationId,
+      typeof query.note === 'string' ? query.note.trim().slice(0, 300) : undefined,
+      { previewFingerprint, supersedesFileId, correctionReason });
+  }
 
-    const csvContent = `${csvLines.join('\n')}\n`;
-    const sha256 = createHash('sha256').update(csvContent, 'utf8').digest('hex');
-    const filename = `Snapshot_DSS_${periodRaw}.csv`;
-    const fileId = newId();
-    const fileDoc = {
-      id: fileId,
-      tenant: principal.tenantKey,
-      createdBy: principal.subject,
-      owner: principal.subject,
-      filename,
-      contentType: 'text/csv',
-      size: Buffer.byteLength(csvContent, 'utf8'),
-      checksumSha256: sha256,
-      para: 'resources' as ParaBucket,
-      paraNodeId: 'res:open-data',
-      folderPath: '40-assets/41-structured-data',
-      tags: ['dss', 'period-close', 'structured-data', periodRaw],
-      immutable: true,
-      legalHoldReason: 'Chapter 7.2.4 Dual-Format Period Close',
-      lockedAt: now,
-      lockedBy: principal.subject,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await client.base.createDocument(COLLECTIONS.files, { id: fileId, data: fileDoc });
-
-    await recordAudit(client, config, {
-      actor: principal.subject,
-      tenant: principal.tenantKey,
-      action: 'dss.period_close',
-      correlationId: correlationIdOf(req),
-      details: {
-        period: periodRaw,
-        fileId,
-        filename,
-        sha256,
-        rowCount: tasksRes.items.length,
-        attestedBy: principal.subject,
-        note,
-      },
-    });
-
-    res.status(201).json({
-      fileId,
-      filename,
-      period: periodRaw,
-      sha256,
-      rowCount: tasksRes.items.length,
-      paraNodeId: 'res:open-data',
-      attestedBy: principal.subject,
-      attestedAt: now,
-      csvContent,
-    });
+  app.post('/v1/capabilities/dss/period-close', handler(async (req, res) => {
+    const result = await executeDssClose(await writeContext(req, config), req.body || {}, correlationIdOf(req));
+    res.status(result.replayed ? 200 : 201).json(result);
   }));
 
   app.get('/v1/capabilities/para/sovereign-manifest', handler(async (req, res) => {

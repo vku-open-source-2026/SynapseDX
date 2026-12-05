@@ -65,6 +65,7 @@ import {
   serviceClient,
 } from "../platform";
 import { loadDataset, type DatasetDocument } from "../publication";
+import { parseTaskSourceMapping } from "../task-source";
 import { authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, readableRecordsWhere, writeContext } from "./shared";
 import { TtlCache } from "../ttl-cache";
 import {
@@ -4874,6 +4875,11 @@ export function registerWorkspacePluginRoutes(
       const name = String(b.name || "").trim().slice(0, 120);
       if (!name) throw apiError(400, "field_required", "name is required", { field: "name" });
       const tenant = principal.org || principal.tenantKey;
+      const taskSource = b.taskSource === undefined ? undefined : parseTaskSourceMapping(b.taskSource);
+      if (taskSource) {
+        const dataset = await loadDataset(client, taskSource.datasetId);
+        if (dataset?.data.tenant !== tenant) throw apiError(404, "dataset_not_found", "dataset not found");
+      }
       const id = `ws-app:${tenant}:${slug}`;
       const existing = await getDocumentOrNull(client, COLLECTIONS.workspaceApps, id);
       if (existing) throw apiError(409, "app_already_exists", `workspace app '${slug}' is already registered`);
@@ -4886,6 +4892,7 @@ export function registerWorkspacePluginRoutes(
         baseUrl: String(b.baseUrl || "").trim().slice(0, 300),
         roles: Array.isArray(b.roles) && b.roles.length ? b.roles.map(String).slice(0, 20) : ["admin", "manager", "operator", "viewer"],
         resources: Array.isArray(b.resources) ? b.resources.slice(0, 50) : [],
+        ...(taskSource ? { taskSource } : {}),
         tenant,
         createdBy: principal.subject,
         createdAt: now,

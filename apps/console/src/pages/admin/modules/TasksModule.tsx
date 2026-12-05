@@ -8,7 +8,6 @@ import { formatApiError } from '../../../lib/httpClient';
 import { useAdminT } from '../../../lib/i18n-context';
 import { Button, EmptyState, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { Modal } from '../../../components/Modal';
-import { useAuthStore } from '../../../stores/authStore';
 import { CommonDashboard } from '../../../components/workspaces/CommonDashboard';
 import { ScheduleTimeline } from '../../../components/ScheduleTimeline';
 import {
@@ -42,6 +41,7 @@ interface Task {
   status: 'todo' | 'doing' | 'done';
   assignee?: string;
   incidentId?: string;
+  source?: { app: string; datasetId: string; recordId: string };
   assetId?: string;
   assetName?: string;
   location?: string;
@@ -89,6 +89,7 @@ function formatDate(value?: string): string {
 function taskContext(task: Task): string {
   const parts = [
     task.incidentId ? `Incident ${task.incidentId}` : '',
+    task.source ? `${task.source.app} · ${task.source.datasetId}/${task.source.recordId}` : '',
     task.assetName || task.assetId ? `Tài sản: ${task.assetName || task.assetId}` : '',
     task.location || '',
   ].filter(Boolean);
@@ -104,13 +105,13 @@ function historyLabel(entry: TaskHistoryEntry): string {
 
 export function TasksModule() {
   const client = useQueryClient();
-  const context = useAuthStore((state) => state.context);
   const t = useAdminT();
   const [search, setSearch] = useState('');
   const [title, setTitle] = useState('');
   const [project, setProject] = useState('');
   const [assignee, setAssignee] = useState('');
   const [incidentId, setIncidentId] = useState('');
+  const [sourceApp, setSourceApp] = useState('');
   const [assetId, setAssetId] = useState('');
   const [location, setLocation] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -132,12 +133,13 @@ export function TasksModule() {
   const [suggestBusy, setSuggestBusy] = useState(false);
 
   const tasks = useQuery({
-    queryKey: ['shared-tasks', offset, mineOnly, statusFilter, memberFilter],
+    queryKey: ['shared-tasks', offset, mineOnly, statusFilter, memberFilter, search],
     queryFn: () => {
       const params = new URLSearchParams({
         limit: '200',
         offset: String(offset),
       });
+      if (search.trim()) params.set('search', search.trim());
       if (mineOnly) params.set('mine', '1');
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (memberFilter !== 'all') params.set('assignee', memberFilter);
@@ -147,14 +149,10 @@ export function TasksModule() {
     },
     retry: false,
   });
-  const allTasks = useQuery({
-    queryKey: ['shared-tasks-all'],
-    queryFn: () =>
-      api.get<{ items: Task[]; total: number }>(
-        '/v1/capabilities/project-tasks?limit=200&offset=0',
-      ),
+  const overview = useQuery({
+    queryKey: ['shared-tasks', 'overview'],
+    queryFn: () => api.get<{ items: Task[] }>('/v1/capabilities/project-tasks/overview'),
     retry: false,
-    staleTime: 30_000,
   });
   const projects = useQuery({
     queryKey: ['projects'],
@@ -162,6 +160,13 @@ export function TasksModule() {
       api.get<{ items: Array<{ id: string; name: string }> }>('/v1/capabilities/projects'),
     retry: false,
   });
+  const sourceApps = useQuery({
+    queryKey: ['workspace-apps'],
+    queryFn: () =>
+      api.get<{ items?: Array<{ slug: string; name: string; taskSource?: { datasetId: string } }> }>('/v1/capabilities/workspace-apps'),
+    retry: false,
+  });
+  const taskSources = (sourceApps.data?.items ?? []).filter(app => app.taskSource);
   const people = useQuery({
     queryKey: ['people-options'],
     queryFn: () => api.get<{ items: DirectoryPerson[] }>('/v1/capabilities/people'),
@@ -221,7 +226,6 @@ export function TasksModule() {
     try {
       await run();
       await client.invalidateQueries({ queryKey: ['shared-tasks'] });
-      await client.invalidateQueries({ queryKey: ['shared-tasks-all'] });
       if (selectedTaskId) await client.invalidateQueries({ queryKey: ['shared-task', selectedTaskId] });
     } catch (failure) {
       setError(formatApiError(failure, t('Không thể cập nhật công việc.', 'Task action failed.')));
@@ -230,21 +234,7 @@ export function TasksModule() {
     }
   };
 
-  const me = useMemo(() => {
-    const ids = [context?.user?.id, context?.user?.email, context?.user?.displayName]
-      .filter(Boolean)
-      .map((value) => String(value).toLowerCase());
-    return new Set(ids);
-  }, [context?.user?.id, context?.user?.email, context?.user?.displayName]);
-  const rows = (tasks.data?.items ?? []).filter((task) => {
-    if (mineOnly) {
-      const haystack = `${task.assignee ?? ''} ${task.createdBy ?? ''}`.toLowerCase();
-      if (![...me].some((id) => id && haystack.includes(id))) {
-        if (me.size > 0 && task.assignee && task.createdBy) return false;
-      }
-    }
-    return `${task.title} ${task.assignee ?? ''}`.toLowerCase().includes(search.toLowerCase());
-  });
+  const rows = tasks.data?.items ?? [];
 
   const projectName = (projectId: string) =>
     projects.data?.items.find((p) => p.id === projectId)?.name ?? 'Project';
@@ -255,25 +245,19 @@ export function TasksModule() {
   );
 
   const memberStats = useMemo(
-    () => summarizeAssignees(allTasks.data?.items ?? [], operatorOptions),
-    [allTasks.data, operatorOptions],
+    () => summarizeAssignees(overview.data?.items ?? [], operatorOptions),
+    [overview.data, operatorOptions],
   );
   const roleOf = (assignee?: string) =>
     memberStats.find((entry) => entry.aliases.some((alias) => alias === assignee))?.role || 'legacy';
 
-  const scheduleTasks = useMemo(() => {
-    const items = (memberFilter === 'all' ? (allTasks.data?.items ?? []) : rows).filter((task) => task.startDate || task.endDate);
-    const times = items.flatMap((task) => [task.startDate, task.endDate].filter(Boolean).map((value) => Date.parse(value!))).filter(Number.isFinite);
-    if (!times.length) return { items: [], min: 0, max: 0 };
-    const min = Math.min(...times);
-    const max = Math.max(...times, min + 86400000);
-    return { items: [...items].sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || ''))), min, max };
-  }, [allTasks.data, rows, memberFilter]);
-
-  const scheduleGroups = useMemo(
-    () => groupTasksByAssignee(scheduleTasks.items, operatorOptions),
-    [scheduleTasks, operatorOptions],
-  );
+  const scheduleGroups = useMemo(() => {
+    const scheduled = (overview.data?.items ?? []).filter((task) => task.startDate || task.endDate);
+    const groups = groupTasksByAssignee(scheduled, operatorOptions);
+    return memberFilter === 'all' ? groups : groups.filter((group) =>
+      group.value === memberFilter || group.value === `legacy:${memberFilter}` ||
+      (group.value === 'unassigned' && memberFilter === 'Unassigned'));
+  }, [overview.data, operatorOptions, memberFilter]);
 
   const updateTaskStatus = async (task: Task, status: Task['status']) => {
     await mutate(async () => {
@@ -411,7 +395,7 @@ export function TasksModule() {
               aria-label="Search tasks"
               className="bg-transparent text-sm outline-none"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setOffset(0); }}
               placeholder="Search this page…"
             />
           </label>
@@ -426,7 +410,9 @@ export function TasksModule() {
             await api.post(`/v1/capabilities/projects/${encodeURIComponent(project)}/tasks`, {
               title,
               assignee: assignee || undefined,
-              incident_id: incidentId || undefined,
+              ...(sourceApp
+                ? { source: { app: sourceApp, recordId: incidentId.trim() } }
+                : { incident_id: incidentId || undefined }),
               asset_id: assetId || undefined,
               location: location || undefined,
               startDate: startDate || undefined,
@@ -435,6 +421,7 @@ export function TasksModule() {
             });
             setTitle('');
             setIncidentId('');
+            setSourceApp('');
             setAssetId('');
             setLocation('');
             setStartDate('');
@@ -472,12 +459,28 @@ export function TasksModule() {
             ))}
           </select>
         </label>
+        {taskSources.length > 0 && (
+          <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
+            <span>{t('Ứng dụng nguồn', 'Source application')}</span>
+            <select className={selectClassName} value={sourceApp} onChange={(e) => {
+              setSourceApp(e.target.value);
+              setIncidentId('');
+            }}>
+              <option value="">{t('Sự cố mặc định', 'Default incident source')}</option>
+              {taskSources.map(app => (
+                <option key={app.slug} value={app.slug}>{app.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
-          <span>{t('Tham chiếu quy trình', 'Reference ID')}</span>
+          <span>{t('Mã hồ sơ nguồn', 'Source record ID')}</span>
           <input
             aria-label="Tham chiếu liên quan"
             className={`${inputClassName} !w-48`}
-            placeholder="Mã tham chiếu (tuỳ chọn)"
+            placeholder={sourceApp ? 'Mã hồ sơ' : 'Mã tham chiếu (tuỳ chọn)'}
+            required={Boolean(sourceApp)}
+            maxLength={128}
             value={incidentId}
             onChange={(e) => setIncidentId(e.target.value)}
           />
@@ -619,15 +622,16 @@ export function TasksModule() {
           onSelect={setSelectedTaskId}
         />
       </div>
-      {error || tasks.isError || projects.isError ? (
+      {error || tasks.isError || overview.isError || projects.isError ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
-          <span>{error || (tasks.error ?? projects.error)?.message}</span>
-          {tasks.isError || projects.isError ? (
+          <span>{error || (tasks.error ?? overview.error ?? projects.error)?.message}</span>
+          {tasks.isError || overview.isError || projects.isError ? (
             <Button
               type="button"
               variant="ghost"
               onClick={() => {
                 if (tasks.isError) void tasks.refetch();
+                if (overview.isError) void overview.refetch();
                 if (projects.isError) void projects.refetch();
               }}
             >

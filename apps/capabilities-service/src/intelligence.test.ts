@@ -41,6 +41,11 @@ test('OCR queues low-confidence fields and writes approved records with provenan
         assert.ok(corrected.body.record?.provenance?.pages.some((page: any) => page.field === 'Amount' && page.page === 1));
       }
     }
+    const repeated = await api(harness, `/v1/capabilities/ocr/jobs/${jobId}/fields/Amount/correct`, {
+      method: 'POST', token: 'user-token', body: { value: '100', decision: 'approve' },
+    });
+    assert.equal(repeated.status, 200);
+    assert.equal(repeated.body.record.data.Amount, '100');
     const records = harness.fake.collections.get(COLLECTIONS.records);
     assert.equal(records?.size, 1);
 
@@ -79,7 +84,7 @@ test('agents deny unknown tools, enforce HITL pause/resume on high risk, and exe
       method: 'POST', token: 'user-token',
       body: {
         input: { incident: 'INC-1', password: 'super-secret' },
-        toolCalls: [{ tool: 'read_dataset', args: { token: 'abc', dataset: 'incidents' } }],
+        toolCalls: [{ tool: 'read_dataset', args: { token: 'abc' } }],
       },
     });
     assert.equal(paused.status, 202, JSON.stringify(paused.body));
@@ -111,6 +116,17 @@ test('agents deny unknown tools, enforce HITL pause/resume on high risk, and exe
       body: { name: 'Lookup agent', model: 'tier1/inference', promptVersion: 'v1', tools: ['read_dataset'], riskTier: 'low' },
     });
     assert.equal(lowAgent.status, 201);
+    const custom = await api(harness, '/v1/capabilities/agents', {
+      method: 'POST', token: 'user-token', body: { name: 'Custom', model: 'test', promptVersion: 'v1', tools: ['custom.execute'], riskTier: 'high' },
+    });
+    const unsupported = await api(harness, `/v1/capabilities/agents/${custom.body.agent.id}/runs`, {
+      method: 'POST', token: 'user-token', body: { toolCalls: [{ tool: 'custom.execute' }] },
+    });
+    assert.equal(unsupported.status, 501);
+    const empty = await api(harness, `/v1/capabilities/agents/${lowAgent.body.agent.id}/runs`, {
+      method: 'POST', token: 'user-token', body: { toolCalls: [] },
+    });
+    assert.equal(empty.status, 400);
     const direct = await api(harness, `/v1/capabilities/agents/${lowAgent.body.agent.id}/runs`, {
       method: 'POST', token: 'user-token',
       body: { input: { topic: 'datasets' }, toolCalls: [{ tool: 'read_dataset', args: {} }] },
@@ -286,10 +302,71 @@ test('rag/query supports allowChat conversational LLM fallback with pageContext 
     });
     assert.equal(chatRes.status, 200, JSON.stringify(chatRes.body));
     assert.equal(chatRes.body.noAnswer, false);
+    assert.equal(chatRes.body.confidence, 0);
+    assert.equal(chatRes.body.grounded, false);
+    assert.deepEqual(chatRes.body.citations, []);
     assert.equal(chatRes.body.generator, 'llm');
     assert.match(chatRes.body.answer, /City operations command center/);
     const lastChat: any = harness.fake.chatRequests[harness.fake.chatRequests.length - 1];
     assert.ok(lastChat?.messages?.some((m: any) => /city-operations-overview/.test(String(m?.content || ''))));
+  } finally {
+    await harness.close();
+  }
+});
+
+test('Wiki indexing uses the stored page and checks membership and revision on reads', async () => {
+  const harness = await startHarness();
+  try {
+    const post = (path: string, body: unknown) => api(harness, path, { token: 'user-token', method: 'POST', body });
+    const ws = await post('/v1/capabilities/workspaces', { name: 'Restricted' });
+    const page = await post(`/v1/capabilities/workspaces/${ws.body.workspace.id}/pages`, { title: 'Private plan', markdown: 'Aqueduct renewal' });
+    const id = page.body.page.id;
+    const index = () => post('/v1/capabilities/rag/documents', { sourceType: 'wiki', sourceId: id, acl: ['*'], title: 'Forged', text: 'Wrong' });
+    const indexed = await index();
+    assert.equal(indexed.status, 201);
+    assert.equal(indexed.body.document.text, 'Aqueduct renewal');
+    const list = async (token: string) => (await api(harness, '/v1/capabilities/rag/documents', { token })).body.items;
+    assert.equal((await list('read-token')).length, 0);
+    assert.equal((await list('user-token')).length, 1);
+    const query = (token: string) => api(harness, '/v1/capabilities/rag/query', { method: 'POST', token, body: { question: 'Aqueduct', generate: false } });
+    assert.equal((await query('read-token')).body.citations.length, 0);
+    assert.equal((await query('user-token')).body.citations.length, 1);
+    const updated = await api(harness, `/v1/capabilities/pages/${id}`, { token: 'user-token', method: 'PUT', body: { markdown: 'Reservoir survey' } });
+    assert.equal(updated.status, 200);
+    assert.equal((await list('user-token')).length, 0);
+    assert.equal((await query('user-token')).body.citations.length, 0);
+    assert.equal((await index()).status, 201);
+    assert.equal((await list('user-token')).length, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('OCR replays a keyed request and adopts a legacy output on correction', async () => {
+  const harness = await startHarness();
+  try {
+    const dataset = await createDataset(harness, { slug: 'retry-data', public: false });
+    const body = { datasetId: dataset.body.id, fileId: 'scan', text: 'Amount: 20', idempotencyKey: 'same-scan' };
+    const post = (payload: typeof body) => api(harness, '/v1/capabilities/ocr/jobs', { method: 'POST', token: 'user-token', body: payload });
+    const created = await post(body);
+    assert.equal(created.status, 201);
+    const replay = await post(body);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.job.id, created.body.job.id);
+    assert.equal((await post({ ...body, text: 'Amount: 30' })).status, 409);
+    const jobs = harness.fake.collections.get(COLLECTIONS.ocrJobs)!;
+    delete jobs.get(created.body.job.id)!.data.recordId;
+    const records = harness.fake.collections.get(COLLECTIONS.records)!;
+    const old = records.get(created.body.job.recordId)!;
+    records.delete(old.id);
+    records.set('legacy', { ...old, id: 'legacy', data: { ...old.data, id: 'legacy', provenance: { fileId: 'scan' } } });
+    const corrected = await api(harness, `/v1/capabilities/ocr/jobs/${created.body.job.id}/fields/Amount/correct`, {
+      method: 'POST', token: 'user-token', body: { value: '30' },
+    });
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+    assert.equal(corrected.body.record.id, 'legacy');
+    assert.equal(records.size, 1);
+    assert.equal(corrected.body.record.data.Amount, '30');
   } finally {
     await harness.close();
   }

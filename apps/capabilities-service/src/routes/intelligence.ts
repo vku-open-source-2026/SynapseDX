@@ -4,16 +4,20 @@
  * I-layer intelligence: OCR correction queue (#43), agent governance (#44)
  * and a grounded RAG assistant (#45). All state is Tier-1 Base documents.
  */
+import { createHash } from 'node:crypto';
+import { SynapseOneError } from '@synapseone/sdk';
 import { Express } from 'express';
 import { isAdmin } from '../auth';
 import { ServiceConfig } from '../config';
-import { apiError } from '../errors';
+import { ApiError, apiError } from '../errors';
 import { handler } from '../http';
 import { OcrPage, recognizeImage } from '../ocr';
 import {
-  COLLECTIONS, correlationIdOf, getDocumentOrNull, queryDocuments, recordAudit,
+  AuditRecord, collectAll, verifyAuditChain, COLLECTIONS, correlationIdOf, getDocumentOrNull, queryDocuments, recordAudit,
 } from '../platform';
-import { loadDataset } from '../publication';
+import { loadPage } from './collaboration';
+import type { CallerPrincipal } from '../auth';
+import type { SynapseOneClient } from '@synapseone/sdk';
 import {
   LEGACY_EMBEDDING_MODEL, SEMANTIC_MIN_SCORE, cosine, embedTexts, embeddingProvider,
   generateAnswer, generateConversationalAnswer, legacyEmbed, lexicalScore, tokenize,
@@ -32,6 +36,7 @@ interface OcrJobRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
   fileId: string; datasetId?: string; status: 'needs_correction' | 'approved' | 'rejected';
   pages: OcrPage[];
+  recordId?: string; requestHash?: string;
   fields: OcrField[]; redacted: boolean;
   source?: 'client_text' | 'engine';
   engine?: { name: string; languages: string; durationMs: number };
@@ -49,6 +54,7 @@ interface AgentRunRecord {
 interface RagDocumentRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
   title: string; sourceType: string; sourceId: string; acl: string[]; text: string;
+  sourceVersion?: number;
   para?: 'projects' | 'areas' | 'resources' | 'archive';
   paraNodeId?: string;
 }
@@ -56,6 +62,7 @@ interface RagChunkRecord {
   id: string; tenant: string; createdBy: string; createdAt: string; updatedAt: string;
   documentId: string; title: string; sourceType: string; sourceId: string; acl: string[]; text: string; embedding: number[]; index: number;
   /** Absent on chunks written before Tier-1 embeddings (= legacy hash). */
+  sourceVersion?: number;
   embeddingModel?: string;
 }
 interface RagQueryRecord {
@@ -117,21 +124,61 @@ function extractFields(pages: OcrPage[]): OcrField[] {
 }
 
 function allowedByAcl(record: { acl?: string[] }, principal: { subject: string; tenantKey: string; org?: string; account?: string }): boolean {
-  if (!record.acl?.length || record.acl.includes('*')) return true;
+  if (record.acl === undefined) return true;
+  if (!Array.isArray(record.acl) || !record.acl.every(entry => typeof entry === 'string')) return false;
+  if (!record.acl.length || record.acl.includes('*')) return true;
   return record.acl.includes(principal.subject)
     || (!!principal.org && record.acl.includes(`org:${principal.org}`))
     || (!!principal.account && record.acl.includes(`account:${principal.account}`));
 }
 
-/**
- * Single availability switch for agent execution on this deployment (#79).
- *
- * It stays `false` while `agentExecutionUnavailable()` is the behavior: no
- * model/tool runtime is configured, so runs and resumes answer 501 and the
- * form submit gate must refuse the agent lane instead of promising an
- * executable action. The runtime wave flips only this function; the
- * governance surface (registry, kill switch, run history) is real either way.
- */
+async function persistOcrRecord(client: SynapseOneClient, job: OcrJobRecord, version: number) {
+  const recordId = job.recordId || `ocr-${job.id}`;
+  const prior = await getDocumentOrNull<any>(client, COLLECTIONS.records, recordId);
+  if (prior && (prior.data.datasetId !== job.datasetId || prior.data.provenance?.ocrJobId !== job.id)) {
+    throw apiError(409, 'version_conflict', 'OCR record identity conflict');
+  }
+  if (prior && prior.data.provenance.jobVersion >= version) return prior.data;
+  const accepted = job.fields.filter(field => field.status === 'approved' || field.status === 'auto');
+  const record = {
+    createdAt: nowIso(), published: false, ...prior?.data,
+    id: recordId, datasetId: job.datasetId, updatedAt: nowIso(),
+    data: Object.fromEntries(accepted.map(field => [field.name, field.value])),
+    provenance: { fileId: job.fileId, ocrJobId: job.id, jobVersion: version,
+      pages: accepted.map(field => ({ field: field.name, page: field.page, bbox: field.bbox })) },
+  };
+  if (prior) await client.base.updateDocument(COLLECTIONS.records, recordId, { data: record, ifVersion: prior.version });
+  else await client.base.createDocument(COLLECTIONS.records, { id: recordId, data: record });
+  return record;
+}
+
+/** Recheck Wiki membership and page version on every read, including agent lookups. */
+export async function visibleRagSources<T extends Pick<RagDocumentRecord, 'tenant' | 'sourceType' | 'sourceId' | 'acl' | 'sourceVersion'>>(
+  client: SynapseOneClient, principal: CallerPrincipal, rows: T[],
+): Promise<T[]> {
+  const revisions = new Map<string, number>();
+  const visible: T[] = [];
+  for (const row of rows) {
+    if ((!isAdmin(principal) && row.tenant !== principal.tenantKey) || typeof row.sourceType !== 'string') continue;
+    if (row.sourceType !== 'wiki' && !allowedByAcl(row, principal)) continue;
+    if (row.sourceType === 'wiki') {
+      if (row.tenant !== principal.tenantKey || typeof row.sourceVersion !== 'number' || !Number.isSafeInteger(row.sourceVersion) || row.sourceVersion < 1) continue;
+      if (!revisions.has(row.sourceId)) {
+        try {
+          const { version } = await loadPage(client, row.sourceId, row.tenant, principal.subject, isAdmin(principal));
+          revisions.set(row.sourceId, version);
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+          revisions.set(row.sourceId, -1);
+        }
+      }
+      if (row.sourceVersion !== revisions.get(row.sourceId)) continue;
+    }
+    visible.push(row);
+  }
+  return visible;
+}
+
 export function agentExecutionAvailable(): boolean {
   return true;
 }
@@ -145,6 +192,19 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     if (b.datasetId) {
       await accessibleDataset(client, String(b.datasetId), { authenticated: true, principal }, 'write');
     }
+    const key = optionalString(req.header('idempotency-key') || b.idempotencyKey, 'idempotencyKey', 200);
+    const id = key && createHash('sha256').update(JSON.stringify([principal.tenantKey, principal.subject, key])).digest('hex');
+    const requestHash = id && createHash('sha256').update(JSON.stringify([fileId, b.datasetId, b.pages, b.text, b.bbox])).digest('hex');
+    async function replay() {
+      if (!id) return false;
+      const prior = await getDocumentOrNull<OcrJobRecord>(client, COLLECTIONS.ocrJobs, id);
+      if (!prior) return false;
+      if (prior.data.requestHash !== requestHash) throw apiError(409, 'version_conflict', 'OCR request key already used for different input');
+      if (prior.data.status === 'approved' && prior.data.datasetId) await persistOcrRecord(client, prior.data, prior.version);
+      res.json({ job: prior.data });
+      return true;
+    }
+    if (await replay()) return;
     const clientText = (Array.isArray(b.pages) && b.pages.length > 0) || (typeof b.text === 'string' && b.text.trim() !== '');
     let pages: OcrPage[];
     let engine: OcrJobRecord['engine'];
@@ -168,10 +228,20 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     const fields = extractFields(pages);
     if (!fields.length) throw apiError(400, 'ocr_empty', 'no key/value fields were extracted', engine ? { text: pages.map((page) => page.text).join('\n').slice(0, 2000) } : undefined);
     const status = fields.some((field) => field.status === 'pending') ? 'needs_correction' : 'approved';
-    const job = await createScoped(client, COLLECTIONS.ocrJobs, principal, {
-      fileId, ...(b.datasetId ? { datasetId: String(b.datasetId) } : {}), status, pages, fields, redacted: false,
-      source: engine ? 'engine' : 'client_text', ...(engine ? { engine } : {}),
-    } as any) as unknown as OcrJobRecord;
+    let job: OcrJobRecord;
+    const jobId = id || newId();
+    try {
+      job = await createScoped(client, COLLECTIONS.ocrJobs, principal, {
+        id: jobId, fileId, status, pages, fields, redacted: false,
+        ...(requestHash ? { requestHash } : {}),
+        ...(b.datasetId ? { datasetId: String(b.datasetId), recordId: `ocr-${jobId}` } : {}),
+        source: engine ? 'engine' : 'client_text', ...(engine ? { engine } : {}),
+      });
+    } catch (error) {
+      if (error instanceof SynapseOneError && error.status === 409 && await replay()) return;
+      throw error;
+    }
+    if (status === 'approved' && job.datasetId) await persistOcrRecord(client, job, 1);
     await recordAudit(client, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.ocr.create',
       correlationId: correlationIdOf(req),
@@ -208,7 +278,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
 
   app.post('/v1/capabilities/ocr/jobs/:id/fields/:field/correct', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
-    const { record: job } = await getScoped<OcrJobRecord>(client, COLLECTIONS.ocrJobs, String(req.params.id), principal, 'ocr_job_not_found');
+    const { record: job, version } = await getScoped<OcrJobRecord>(client, COLLECTIONS.ocrJobs, String(req.params.id), principal, 'ocr_job_not_found');
     const index = job.fields.findIndex((field) => field.name === req.params.field);
     if (index < 0) throw apiError(404, 'field_not_found', 'extracted field not found');
     const b = (req.body || {}) as Record<string, unknown>;
@@ -220,19 +290,39 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       ...(b.note ? { note: String(b.note).slice(0, 500) } : {}),
     } : field);
     const pending = fields.some((field) => field.status === 'pending');
-    const status = pending ? 'needs_correction' : fields.some((field) => field.status === 'approved') ? 'approved' : 'rejected';
-    const updated = await updateScoped(client, COLLECTIONS.ocrJobs, job.id, principal, { fields, status } as any);
-
-    let record: any = null;
-    if (status === 'approved' && job.datasetId) {
+    const status = pending ? 'needs_correction' : fields.some((field) => field.status === 'approved' || field.status === 'auto') ? 'approved' : 'rejected';
+    let recordId = job.recordId;
+    if (job.datasetId) {
       await accessibleDataset(client, job.datasetId, { authenticated: true, principal }, 'write');
-      const data = Object.fromEntries(fields.filter((field) => field.status === 'approved' || field.status === 'auto').map((field) => [field.name, field.value]));
-      record = {
-        id: newId(), datasetId: job.datasetId, data,
-        provenance: { fileId: job.fileId, pages: fields.filter((f) => f.status === 'approved').map((f) => ({ field: f.name, page: f.page, bbox: f.bbox })) },
-        createdAt: nowIso(), updatedAt: nowIso(), published: false,
-      };
-      await client.base.createDocument(COLLECTIONS.records, { id: record.id, data: record });
+      // Older jobs wrote random record IDs with only file provenance. Never adopt
+      // a record when multiple jobs or records could be the source.
+      if (!recordId) {
+        const records = await collectAll<any>(client, COLLECTIONS.records, { where: { datasetId: job.datasetId, 'provenance.fileId': job.fileId } });
+        const matches = records.filter(row => row.data.provenance?.ocrJobId === job.id ||
+          (!row.data.provenance?.ocrJobId && row.data.provenance?.fileId === job.fileId));
+        if (matches.length > 1 || records.length >= 20000) throw apiError(409, 'version_conflict', 'Ambiguous legacy OCR records');
+        if (matches.length) {
+          const match = matches[0];
+          if (!match.data.provenance.ocrJobId) {
+            const jobs = await queryDocuments(client, COLLECTIONS.ocrJobs, { where: { tenant: job.tenant, datasetId: job.datasetId, fileId: job.fileId }, limit: 2 });
+            if (jobs.total !== 1) throw apiError(409, 'version_conflict', 'Ambiguous legacy OCR source');
+            await client.base.updateDocument(COLLECTIONS.records, match.id, { ifVersion: match.version,
+              data: { ...match.data, provenance: { ...match.data.provenance, ocrJobId: job.id } } });
+          }
+          recordId = match.id;
+        } else recordId = `ocr-${job.id}`;
+      }
+    }
+    const changed = status !== job.status || recordId !== job.recordId ||
+      fields[index].status !== job.fields[index].status || value !== job.fields[index].value ||
+      fields[index].note !== job.fields[index].note;
+    const updated = changed
+      ? await updateScoped<OcrJobRecord>(client, COLLECTIONS.ocrJobs, job.id, principal,
+          { fields, status, ...(recordId ? { recordId } : {}) }, version)
+      : job;
+    let record = null;
+    if (job.datasetId && (status === 'approved' || await getDocumentOrNull(client, COLLECTIONS.records, recordId!))) {
+      record = await persistOcrRecord(client, updated, changed ? version + 1 : version);
       await recordLineageEdge(client, principal, { type: 'file', id: job.fileId }, { type: 'ocr_job', id: job.id }, 'ocr_extracted');
       await recordLineageEdge(client, principal, { type: 'ocr_job', id: job.id }, { type: 'dataset', id: job.datasetId }, 'ingests_ocr');
     }
@@ -285,7 +375,14 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     res.json({ ok: true, enabled });
   }));
 
-  const MUTATING_TOOLS = new Set(['tasks.create', 'approvals.create', 'datasets.snapshot']);
+  function requireExecutableTools(calls: Array<{ tool: string }>) {
+    const supported = ['rag.query', 'datasets.query', 'read_dataset', 'files.list', 'audit.verify', 'tasks.create', 'approvals.create'];
+    if (!calls.length) throw apiError(400, 'invalid_request', 'Select a tool to execute');
+    for (const call of calls) {
+      if (!supported.includes(call.tool)) throw apiError(501, 'not_implemented', `Tool '${call.tool}' has no executor`);
+    }
+  }
+  const MUTATING_TOOLS = new Set(['tasks.create', 'approvals.create']);
 
   async function executeAllowlistedTools(
     client: any,
@@ -293,6 +390,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     toolCalls: Array<{ tool: string; args?: Record<string, any> }>,
     input: Record<string, any>,
   ): Promise<{ results: Array<{ tool: string; ok: boolean; data: unknown }>; summary: string }> {
+    requireExecutableTools(toolCalls);
     const results: Array<{ tool: string; ok: boolean; data: unknown }> = [];
     for (const call of toolCalls) {
       const args = call.args || {};
@@ -302,13 +400,15 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
           where: isAdmin(principal) ? {} : { tenant: principal.tenantKey },
           limit: 50,
         });
-        const matches = docs.items
-          .filter((d) => !q || `${d.data.title} ${d.data.text}`.toLowerCase().includes(q.toLowerCase()))
+        const visible = await visibleRagSources(client, principal, docs.items.map((d) => d.data));
+        const matches = visible
+          .filter((d) => !q || `${d.title} ${d.text}`.toLowerCase().includes(q.toLowerCase()))
           .slice(0, 5)
-          .map((d) => ({ id: d.data.id, title: d.data.title }));
+          .map((d) => ({ id: d.id, title: d.title }));
         results.push({ tool: call.tool, ok: true, data: { matches, count: matches.length } });
       } else if (call.tool === 'datasets.query' || call.tool === 'read_dataset') {
         const datasetId = String(args.datasetId || args.dataset || '').trim();
+        if (datasetId) await accessibleDataset(client, datasetId, { authenticated: true, principal }, 'records');
         const recs = datasetId
           ? await queryDocuments<any>(client, COLLECTIONS.records, { where: { datasetId }, limit: 20 })
           : await queryDocuments<any>(client, COLLECTIONS.datasets, { where: isAdmin(principal) ? {} : { tenant: principal.tenantKey }, limit: 20 });
@@ -317,8 +417,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         const files = await queryDocuments<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 20 });
         results.push({ tool: call.tool, ok: true, data: { total: files.total, files: files.items.slice(0, 10).map((f) => ({ id: f.id, filename: f.data.filename, para: f.data.para, immutable: f.data.immutable })) } });
       } else if (call.tool === 'audit.verify') {
-        const auditDocs = await queryDocuments<any>(client, COLLECTIONS.audit, { where: { tenant: principal.tenantKey }, orderBy: { field: 'at', direction: 'desc' }, limit: 50 });
-        results.push({ tool: call.tool, ok: true, data: { recentCount: auditDocs.items.length, headHash: auditDocs.items.find((d) => d.data?.entryHash)?.data?.entryHash || null } });
+        const docs = await collectAll<AuditRecord>(client, COLLECTIONS.audit, { where: { tenant: principal.tenantKey }, orderBy: { field: 'at', direction: 'desc' } }, 500, 10000);
+        results.push({ tool: call.tool, ok: true, data: verifyAuditChain(docs.map(doc => doc.data)) });
       } else if (call.tool === 'tasks.create') {
         const title = String(args.title || input.title || 'Agent-suggested action item').slice(0, 200);
         const task = await createScoped(client, COLLECTIONS.projectTasks, principal, {
@@ -343,12 +443,10 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         } as any);
         results.push({ tool: call.tool, ok: true, data: { approvalId: (appDoc as any).id } });
       } else {
-        results.push({ tool: call.tool, ok: true, data: { note: 'allowlisted custom tool acknowledged', args: redactObject(args) } });
+        throw apiError(501, 'not_implemented', 'Tool has no executor');
       }
     }
-    const summary = results.length
-      ? `Executed ${results.length} allowlisted tool(s): ${results.map((r) => r.tool).join(', ')}.`
-      : 'Agent completed prompt reasoning with no tool calls.';
+    const summary = `Executed ${results.length} allowlisted tool(s): ${results.map((r) => r.tool).join(', ')}.`;
     return { results, summary };
   }
 
@@ -359,13 +457,19 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     if (kill?.data?.enabled) throw apiError(409, 'agent_kill_switch', 'agent execution is disabled by the tenant kill switch');
     const b = (req.body || {}) as Record<string, unknown>;
     const input = objectValue(b.input, 'input', 100_000);
-    const toolCalls = Array.isArray(b.toolCalls) ? b.toolCalls.slice(0, 50).map((call: any) => ({ tool: String(call?.tool || ''), args: objectValue(call?.args, 'toolCall.args', 20_000) })) : [];
+    // Published workspace forms can omit toolCalls when the agent has one read-only operation.
+    const legacyDefault = b.toolCalls === undefined && agent.tools.length === 1 && !MUTATING_TOOLS.has(agent.tools[0])
+      ? [{ tool: agent.tools[0] }]
+      : [];
+    const requestedCalls = b.toolCalls ?? legacyDefault;
+    const toolCalls = Array.isArray(requestedCalls) ? requestedCalls.slice(0, 50).map((call: any) => ({ tool: String(call?.tool || ''), args: objectValue(call?.args, 'toolCall.args', 20_000) })) : [];
     for (const call of toolCalls) {
       if (!call.tool) throw apiError(400, 'invalid_request', 'toolCalls[].tool is required');
       if (!agent.tools.includes(call.tool)) {
         throw apiError(403, 'tool_not_allowed', `tool '${call.tool}' is not in the agent allowlist`, { allowed: agent.tools });
       }
     }
+    requireExecutableTools(toolCalls);
     const startedAt = Date.now();
     const safeInput = redactObject(input);
     const safeToolCalls = toolCalls.map((c) => ({ tool: c.tool, args: redactObject(c.args) }));
@@ -483,8 +587,15 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
   app.post('/v1/capabilities/rag/documents', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
     const b = (req.body || {}) as Record<string, unknown>;
-    const text = requiredString(b.text, 'text', 1, 500_000);
-    const acl = stringArray(b.acl, 'acl', 100);
+    if (b.sourceType !== undefined && typeof b.sourceType !== 'string') throw apiError(400, 'invalid_request', 'sourceType must be a string');
+    if (b.sourceId !== undefined && typeof b.sourceId !== 'string') throw apiError(400, 'invalid_request', 'sourceId must be a string');
+    const sourceType = optionalString(b.sourceType, 'sourceType', 64) || 'manual';
+    const sourceId = sourceType === 'wiki' ? requiredString(b.sourceId, 'sourceId', 1, 256) : optionalString(b.sourceId, 'sourceId', 256) || newId();
+    const wiki = sourceType === 'wiki'
+      ? await loadPage(client, sourceId, principal.tenantKey, principal.subject, isAdmin(principal), true)
+      : undefined;
+    const text = requiredString(wiki ? wiki.page.markdown : b.text, 'text', 1, 500_000);
+    const acl = wiki ? [...new Set([wiki.ws.owner, ...wiki.ws.members.map(member => member.subject)])] : stringArray(b.acl, 'acl', 100);
     const rawPara = String(b.para || '');
     const para: 'projects' | 'areas' | 'resources' | 'archive' =
       rawPara === 'projects' || rawPara === 'areas' || rawPara === 'resources' || rawPara === 'archive'
@@ -493,8 +604,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     const paraNodeId =
       optionalString(b.paraNodeId, 'paraNodeId', 128) || (para === 'resources' ? 'res:knowledge' : undefined);
     const docRecord = await createScoped(client, COLLECTIONS.ragDocuments, principal, {
-      title: requiredString(b.title, 'title', 1, 240), sourceType: optionalString(b.sourceType, 'sourceType', 64) || 'manual',
-      sourceId: optionalString(b.sourceId, 'sourceId', 256) || newId(), acl, text,
+      title: wiki ? wiki.page.title : requiredString(b.title, 'title', 1, 240), sourceType,
+      sourceId, ...(wiki ? { sourceVersion: wiki.version } : {}), acl, text,
       para,
       ...(paraNodeId ? { paraNodeId } : {}),
     } as any) as unknown as RagDocumentRecord;
@@ -508,7 +619,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     for (let i = 0; i < pieces.length; i++) {
       await createScoped(client, COLLECTIONS.ragChunks, principal, {
         documentId: docRecord.id, title: docRecord.title, sourceType: docRecord.sourceType,
-        sourceId: docRecord.sourceId, acl, text: pieces[i].text, index: pieces[i].index,
+        sourceId: docRecord.sourceId, ...(wiki ? { sourceVersion: wiki.version } : {}), acl, text: pieces[i].text, index: pieces[i].index,
         embedding: embedded.vectors[i], embeddingModel: embedded.model,
       } as any);
     }
@@ -526,7 +637,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       }).catch(() => ({ items: [] as Array<{ data: KnowledgeDocumentRecord }> })),
     ]);
     const merged = [
-      ...own.items.map(({ text, ...rest }) => ({ ...rest, chars: text.length })),
+      ...(await visibleRagSources(client, principal, own.items)).map(({ text, ...rest }) => ({ ...rest, chars: text.length })),
       ...sharedKttv.items.map(({ data }) => ({
         id: data.id,
         tenant: data.tenant,
@@ -570,9 +681,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         where: { tenant: SHARED_KTTV_TENANT }, limit: 1000,
       }).catch(() => ({ items: [] as Array<{ data: KnowledgeChunkRecord }> })),
     ]);
-    const ragHits = chunks.items.map((item) => item.data)
+    const ragHits = (await visibleRagSources(client, principal, chunks.items.map((item) => item.data)))
       .filter((chunk) => isAdmin(principal) || chunk.tenant === principal.tenantKey)
-      .filter((chunk) => allowedByAcl(chunk, principal))
       .map((chunk) => {
         const lexical = lexicalScore(tokens, `${chunk.title} ${chunk.text}`);
         const model = chunk.embeddingModel || LEGACY_EMBEDDING_MODEL;
@@ -628,12 +738,12 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     const retrieval = neuralQuery ? provider.model : LEGACY_EMBEDDING_MODEL;
     const usedTokens = generated?.tokens || question.length + answer.length;
     const query = await createScoped(client, COLLECTIONS.ragQueries, principal, {
-      question, citations, noAnswer: effectiveNoAnswer, tokens: usedTokens, generator, retrieval,
+      question, citations, grounded: !noAnswer, noAnswer: effectiveNoAnswer, tokens: usedTokens, generator, retrieval,
       costUsd: Number(((question.length + answer.length) * 0.0000002).toFixed(8)),
     } as any) as unknown as RagQueryRecord;
     res.json({
       answer, citations: citations.map((citation, index) => ({ citation, index: index + 1, title: scored[index].chunk.title, sourceId: scored[index].chunk.sourceId })),
-      confidence: effectiveNoAnswer ? 0 : Number(Math.min(0.99, (scored[0]?.score ?? 5) / 10).toFixed(3)),
+      grounded: !noAnswer, confidence: noAnswer ? 0 : Number(Math.min(0.99, scored[0].score / 10).toFixed(3)),
       noAnswer: effectiveNoAnswer, queryId: query.id,
       generator, retrieval, ...(generated ? { model: generated.model } : {}),
     });

@@ -8,7 +8,7 @@ import { Express } from "express";
 import type { SynapseOneClient } from "@synapseone/sdk";
 import { SynapseOneError } from "@synapseone/sdk";
 import { CallerPrincipal, isAdmin, isTenantAdmin } from "../auth";
-import { isConfiguredApprover } from "./approvals";
+import { decideApproval } from "./approvals";
 import { ServiceConfig } from "../config";
 import { apiError } from "../errors";
 import { validateFormSchema, validateFormValues } from "../form-schema";
@@ -22,7 +22,8 @@ import {
   queryDocuments,
   recordAudit,
 } from "../platform";
-import { authenticatedReadContext, readContext, writeContext } from "./shared";
+import { accessibleDataset, authenticatedReadContext, canReadCapabilityRecord, readContext, writeContext } from "./shared";
+import { readTaskSourceField, type TaskSourceMapping } from "../task-source";
 import { recordLineageEdge } from "./data-insights";
 import { workspaceAccess } from "../workspace-access";
 import { workspaceTenant } from "../workspace-plugins";
@@ -151,6 +152,7 @@ interface ProcessInstanceRecord {
   updatedAt: string;
   processId: string;
   processVersion: number;
+  definition?: Pick<ProcessRecord, "nodes" | "connections">;
   status: "running" | "completed" | "cancelled";
   currentNode: string;
   history: Array<{ node: string; at: string; by?: string; action?: string }>;
@@ -198,6 +200,7 @@ interface ProjectTaskRecord {
   title: string;
   assignee?: string;
   incidentId?: string;
+  source?: { app: string; datasetId: string; recordId: string };
   assetId?: string;
   assetName?: string;
   location?: string;
@@ -241,16 +244,70 @@ interface ApprovalLike {
   updatedAt: string;
 }
 
+type TaskSourceFields = Pick<ProjectTaskRecord, "source" | "incidentId" | "assetId" | "assetName" | "location" | "latitude" | "longitude">;
+
+async function linkedTaskContext({
+  caller, client, principal,
+}: Awaited<ReturnType<typeof writeContext>>, value: unknown): Promise<TaskSourceFields | undefined> {
+  if (value === null || value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw apiError(400, "invalid_request", "source must be an object with app and recordId");
+  }
+  const { app, recordId } = value as Record<string, unknown>;
+  if (typeof app !== "string" || !/^[a-z0-9][a-z0-9-]{1,47}$/.test(app) ||
+      typeof recordId !== "string" || !recordId.trim() || recordId.length > 128) {
+    throw apiError(400, "invalid_request", "source must identify an application and record");
+  }
+  // Custom registry links belong to the organization project workspace. Built-in
+  // products retain their separate membership and incident link contracts.
+  if (principal.workspaceApp || ["dx", "city", "sos"].includes(app)) {
+    throw apiError(404, "record_not_found", "task source not found");
+  }
+  const tenant = principal.org || principal.tenantKey;
+  const workspace = await getDocumentOrNull<{ tenant: string; taskSource?: TaskSourceMapping }>(
+    client, COLLECTIONS.workspaceApps, `ws-app:${tenant}:${app}`,
+  );
+  if (workspace?.data.tenant !== tenant || !workspace.data.taskSource) {
+    throw apiError(404, "record_not_found", "task source not found");
+  }
+  const { datasetId, fields } = workspace.data.taskSource;
+  const { data: dataset } = await accessibleDataset(client, datasetId, caller, "records");
+  if (dataset.tenant !== tenant || /^(city|sos)-/.test(datasetId)) {
+    throw apiError(404, "record_not_found", "task source not found");
+  }
+  const rows = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+    where: { datasetId, id: recordId },
+    limit: 2,
+  });
+  const row = rows.items.find(({ data }) => data.datasetId === datasetId && data.id === recordId && !data.deletedAt)?.data;
+  if (!row || !canReadCapabilityRecord(dataset, caller, row)) {
+    throw apiError(404, "record_not_found", "task source not found");
+  }
+  const source = { app, datasetId, recordId };
+  // Organization tasks may have a wider audience than their source dataset.
+  // Keep private source contents in the dataset, behind its own read guard.
+  if (!dataset.public || dataset.status !== "published" || row.published === false) return { source };
+  const field = (key: keyof typeof fields) => readTaskSourceField(row.data, fields[key]);
+  const text = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) || undefined : undefined;
+  return {
+    source,
+    assetId: text(field("assetId"), 128),
+    assetName: text(field("assetName"), 200),
+    location: text(field("location"), 500),
+    latitude: finiteCoordinate(field("latitude"), -90, 90),
+    longitude: finiteCoordinate(field("longitude"), -180, 180),
+  };
+}
+
 async function incidentTaskContext(
   client: SynapseOneClient,
   incidentId: string | undefined,
+  config: ServiceConfig,
   principal: CallerPrincipal,
-): Promise<Pick<ProjectTaskRecord, "incidentId" | "assetId" | "assetName" | "location" | "latitude" | "longitude"> | undefined> {
+): Promise<TaskSourceFields | undefined> {
   if (!incidentId) return undefined;
-  const datasetId =
-    principal.workspaceApp === "sos" || principal.tenantKey.endsWith(":common:sos")
-      ? "sos-incidents"
-      : "city-incidents";
+  const app = principal.workspaceApp ?? (principal.tenantKey.endsWith(":common:sos") ? "sos" : "city");
+  const datasetId = config.incidentTaskDatasets?.[app] ?? `${app}-incidents`;
   const dataset = await getDocumentOrNull<{ tenant?: string }>(
     client,
     COLLECTIONS.datasets,
@@ -258,14 +315,15 @@ async function incidentTaskContext(
   );
   const baseTenant =
     principal.org || principal.sourceTenantKey || principal.tenantKey.split(":")[0];
-  if (!dataset || (dataset.data.tenant && dataset.data.tenant !== baseTenant)) {
+  if (!dataset || (dataset.data.tenant && dataset.data.tenant !== baseTenant) ||
+      (/^(city|sos)-/.test(datasetId) && !datasetId.startsWith(app + "-"))) {
     throw apiError(404, "record_not_found", "incident not found");
   }
   const result = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
     where: { datasetId, id: incidentId },
     limit: 2,
   });
-  const incident = result.items[0]?.data;
+  const incident = result.items.find(({ data }) => data.datasetId === datasetId && data.id === incidentId && !data.deletedAt)?.data;
   if (!incident) throw apiError(404, "record_not_found", "incident not found");
   const data = incident.data || {};
   const location = data.location && typeof data.location === "object"
@@ -373,21 +431,20 @@ async function collectScopedTasks(
   client: SynapseOneClient,
   principal: CallerPrincipal,
   where: Record<string, unknown> = {},
-  cap = 10_000,
-): Promise<{ items: Array<ProjectTaskRecord & ScopedRecord>; total: number; truncated: boolean }> {
+): Promise<{ items: Array<ProjectTaskRecord & ScopedRecord>; total: number }> {
   const items: Array<ProjectTaskRecord & ScopedRecord> = [];
   let total = 0;
-  for (let offset = 0; offset < cap; offset += 1000) {
+  do {
     const page = await listScoped<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, principal, {
       where,
       limit: 1000,
-      offset,
+      offset: items.length,
     });
     total = page.total;
     items.push(...page.items);
-    if (page.items.length < 1000 || offset + page.items.length >= page.total) break;
-  }
-  return { items, total, truncated: total > items.length };
+    if (!page.items.length) break;
+  } while (items.length < total);
+  return { items, total };
 }
 
 function validatePeriod(period: string): string {
@@ -702,7 +759,7 @@ export function registerPeopleProcessRoutes(
     "/v1/capabilities/timesheets/:id/submit",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { record } = await getScoped<TimesheetRecord>(
+      const { record, version } = await getScoped<TimesheetRecord>(
         client,
         COLLECTIONS.timesheets,
         String(req.params.id),
@@ -752,6 +809,7 @@ export function registerPeopleProcessRoutes(
           approvalId: approval.id,
           submittedAt: now,
         } as any,
+        version,
       );
       await recordAudit(client, config, {
         actor: principal.subject,
@@ -775,75 +833,10 @@ export function registerPeopleProcessRoutes(
         principal,
         "timesheet_not_found",
       );
-      if (record.status !== "submitted" || !record.approvalId)
-        throw apiError(
-          409,
-          "invalid_transition",
-          "timesheet is not awaiting approval",
-        );
-      if (record.createdBy === principal.subject)
-        throw apiError(
-          403,
-          "self_approval_forbidden",
-          "the submitter cannot approve their own timesheet",
-        );
-      const approvalDoc = await getDocumentOrNull<ApprovalLike>(
-        client,
-        COLLECTIONS.approvals,
-        record.approvalId,
-      );
-      if (!approvalDoc || approvalDoc.data.status !== "pending")
-        throw apiError(
-          409,
-          "approval_not_pending",
-          "approval is no longer pending",
-        );
-      if (!isConfiguredApprover(principal, approvalDoc.data.approverRoles)) {
-        throw apiError(
-          403,
-          "approver_role_required",
-          "only a configured approver or an administrator can decide this timesheet",
-        );
-      }
-      const body = (req.body || {}) as Record<string, unknown>;
-      const decision = String(body.decision || "").toLowerCase();
-      if (!["approve", "reject"].includes(decision))
-        throw apiError(
-          400,
-          "invalid_request",
-          "decision must be approve or reject",
-        );
-      const note = optionalString(body.note, "note", 2000);
-      const now = nowIso();
-      const approval = {
-        ...approvalDoc.data,
-        status: decision === "approve" ? "approved" : "rejected",
-        decisions: [
-          ...approvalDoc.data.decisions,
-          {
-            actor: principal.subject,
-            decision: decision as "approve" | "reject",
-            ...(note ? { note } : {}),
-            at: now,
-          },
-        ],
-        updatedAt: now,
-      };
-      await client.base.updateDocument(COLLECTIONS.approvals, approval.id, {
-        data: approval as unknown as Record<string, unknown>,
-      });
-      const updated = await updateScoped(
-        client,
-        COLLECTIONS.timesheets,
-        record.id,
-        principal,
-        {
-          status: decision === "approve" ? "approved" : "rejected",
-          decidedAt: now,
-          decidedBy: principal.subject,
-          ...(note ? { note } : {}),
-        } as any,
-      );
+      if (!record.approvalId) throw apiError(409, "invalid_transition", "timesheet has no approval");
+      const approval = await decideApproval(client, principal, record.approvalId, req.body || {});
+      const decision = req.body.decision;
+      const { record: updated } = await getScoped<TimesheetRecord>(client, COLLECTIONS.timesheets, record.id, principal);
       await recordAudit(client, config, {
         actor: principal.subject,
         tenant: principal.tenantKey,
@@ -1263,7 +1256,7 @@ function validatePokaYokeValues(
     "/v1/capabilities/processes/:id/versions",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { record: process } = await getScoped<ProcessRecord>(
+      const { record: process, version } = await getScoped<ProcessRecord>(
         client,
         COLLECTIONS.processes,
         String(req.params.id),
@@ -1280,7 +1273,7 @@ function validatePokaYokeValues(
           connections: process.connections,
           at: nowIso(),
         },
-      ].slice(-50);
+      ];
       const updated = await updateScoped(
         client,
         COLLECTIONS.processes,
@@ -1295,6 +1288,7 @@ function validatePokaYokeValues(
           versions,
           published: b.published === true ? true : process.published,
         } as any,
+        version,
       );
       res.status(201).json({ process: updated });
     }),
@@ -1357,6 +1351,7 @@ function validatePokaYokeValues(
         {
           processId: process.id,
           processVersion: process.version,
+          definition: { nodes: process.nodes, connections: process.connections },
           status: "running",
           currentNode: String(start.id),
           input,
@@ -1390,7 +1385,7 @@ function validatePokaYokeValues(
     "/v1/capabilities/process-instances/:id/transition",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { record: instance } = await getScoped<ProcessInstanceRecord>(
+      const { record: instance, version } = await getScoped<ProcessInstanceRecord>(
         client,
         COLLECTIONS.processInstances,
         String(req.params.id),
@@ -1403,19 +1398,22 @@ function validatePokaYokeValues(
           "invalid_transition",
           "process instance is not running",
         );
-      const { record: process } = await getScoped<ProcessRecord>(
-        client,
-        COLLECTIONS.processes,
-        instance.processId,
-        principal,
-        "process_not_found",
-      );
+      let definition = instance.definition;
+      if (!definition) {
+        const { record: process } = await getScoped<ProcessRecord>(
+          client, COLLECTIONS.processes, instance.processId, principal, "process_not_found",
+        );
+        const pinned = process.version === instance.processVersion ? process
+          : process.versions?.find((item) => item.version === instance.processVersion);
+        if (!pinned) throw apiError(409, "invalid_transition", "the pinned process version is unavailable");
+        definition = { nodes: pinned.nodes, connections: pinned.connections };
+      }
       const b = (req.body || {}) as Record<string, unknown>;
       const action = String(b.action || "complete");
       const allowed = Array.isArray(
-        (process.connections as any)?.[instance.currentNode]?.main,
+        (definition.connections as any)?.[instance.currentNode]?.main,
       )
-        ? ((process.connections as any)[instance.currentNode].main as Array<
+        ? ((definition.connections as any)[instance.currentNode].main as Array<
             Array<{ node: string }>
           >)
         : [];
@@ -1429,7 +1427,7 @@ function validatePokaYokeValues(
           "invalid_transition",
           "no valid transition from the current node",
         );
-      const known = process.nodes.some((node) => String(node.id) === target);
+      const known = definition.nodes.some((node) => String(node.id) === target);
       if (!known)
         throw apiError(
           409,
@@ -1446,7 +1444,7 @@ function validatePokaYokeValues(
           `'${target}' is not reachable from '${instance.currentNode}'`,
         );
       const isEnd =
-        process.nodes.find((node) => String(node.id) === target)?.type ===
+        definition.nodes.find((node) => String(node.id) === target)?.type ===
         "end";
       const updated = await updateScoped(
         client,
@@ -1454,6 +1452,7 @@ function validatePokaYokeValues(
         instance.id,
         principal,
         {
+          definition,
           currentNode: target,
           status:
             action === "cancel" || isEnd
@@ -1466,6 +1465,7 @@ function validatePokaYokeValues(
             { node: target, at: nowIso(), by: principal.subject, action },
           ],
         } as any,
+        version,
       );
       await recordAudit(client, config, {
         actor: principal.subject,
@@ -1863,8 +1863,15 @@ function validatePokaYokeValues(
         total: filtered.length,
         limit,
         offset,
-        ...(collected.truncated ? { truncated: true } : {}),
       });
+    }),
+  );
+
+  app.get(
+    "/v1/capabilities/project-tasks/overview",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      res.json(await collectScopedTasks(client, principal));
     }),
   );
 
@@ -1886,7 +1893,8 @@ function validatePokaYokeValues(
   app.post(
     "/v1/capabilities/projects/:id/tasks",
     handler(async (req, res) => {
-      const { principal, client } = await writeContext(req, config);
+      const context = await writeContext(req, config);
+      const { principal, client } = context;
       const { record: project } = await getScoped<ProjectRecord>(
         client,
         COLLECTIONS.projects,
@@ -1926,11 +1934,12 @@ function validatePokaYokeValues(
         throw apiError(400, "invalid_request", "latitude or longitude is out of range");
       }
       const now = nowIso();
-      const incidentContext = await incidentTaskContext(
-        client,
-        optionalString(b.incident_id, "incident_id", 128),
-        principal,
-      );
+      if (b.source !== undefined && b.incident_id !== undefined) {
+        throw apiError(400, "invalid_request", "supply only one task source");
+      }
+      const incidentContext = b.source !== undefined
+        ? await linkedTaskContext(context, b.source)
+        : await incidentTaskContext(client, optionalString(b.incident_id, "incident_id", 128), config, principal);
       const task = (await createScoped(
         client,
         COLLECTIONS.projectTasks,
@@ -1940,6 +1949,7 @@ function validatePokaYokeValues(
           title: requiredString(b.title, "title", 1, 240),
           ...(nextAssignee ? { assignee: nextAssignee } : {}),
           incidentId: incidentContext?.incidentId,
+          source: incidentContext?.source,
           assetId: optionalString(b.asset_id, "asset_id", 128) || incidentContext?.assetId,
           assetName: optionalString(b.asset_name, "asset_name", 200) || incidentContext?.assetName,
           location: optionalString(b.location, "location", 500) || incidentContext?.location,
@@ -1965,7 +1975,7 @@ function validatePokaYokeValues(
         tenant: principal.tenantKey,
         action: "project.task.create",
         correlationId: correlationIdOf(req),
-        details: { projectId: project.id, taskId: task.id, assignee: task.assignee, status: task.status, incidentId: task.incidentId, assetId: task.assetId, location: task.location },
+        details: { projectId: project.id, taskId: task.id, assignee: task.assignee, status: task.status, incidentId: task.incidentId, source: task.source, assetId: task.assetId, location: task.location },
       });
       res.status(201).json({ task });
     }),
@@ -1974,7 +1984,8 @@ function validatePokaYokeValues(
   app.patch(
     "/v1/capabilities/project-tasks/:id",
     handler(async (req, res) => {
-      const { principal, client } = await writeContext(req, config);
+      const context = await writeContext(req, config);
+      const { principal, client } = context;
       const { record: task, version } = await getScoped<ProjectTaskRecord>(
         client,
         COLLECTIONS.projectTasks,
@@ -2033,12 +2044,15 @@ function validatePokaYokeValues(
         : b.incident_id === null || b.incident_id === ""
           ? undefined
           : optionalString(b.incident_id, "incident_id", 128);
-      const incidentChanged =
-        b.incident_id !== undefined &&
-        normalized(nextIncidentId) !== normalized(task.incidentId);
-      const incidentContext = incidentChanged
-        ? await incidentTaskContext(client, nextIncidentId, principal)
-        : undefined;
+      if (b.source !== undefined && b.incident_id !== undefined) {
+        throw apiError(400, "invalid_request", "supply only one task source");
+      }
+      const nextSource = b.source !== undefined ? await linkedTaskContext(context, b.source) : undefined;
+      const incidentChanged = b.source !== undefined
+        ? Boolean(task.incidentId) || JSON.stringify(nextSource?.source) !== JSON.stringify(task.source)
+        : b.incident_id !== undefined && (Boolean(task.source) || normalized(nextIncidentId) !== normalized(task.incidentId));
+      const incidentContext = b.source !== undefined ? nextSource
+        : incidentChanged ? await incidentTaskContext(client, nextIncidentId, config, principal) : undefined;
       const patch: Record<string, unknown> = {
         ...(b.title !== undefined
           ? { title: requiredString(b.title, "title", 1, 240) }
@@ -2051,6 +2065,7 @@ function validatePokaYokeValues(
         ...(incidentChanged
           ? {
               incidentId: incidentContext?.incidentId,
+              source: incidentContext?.source,
               assetId: incidentContext?.assetId,
               assetName: incidentContext?.assetName,
               location: incidentContext?.location,
@@ -2107,7 +2122,8 @@ function validatePokaYokeValues(
       }
       for (const [field, value] of Object.entries(patch)) {
         if (field === "assignee" || field === "status") continue;
-        addHistory(field, (task as any)[field], value);
+        if (field === "source") addHistory(field, task.source && JSON.stringify(task.source), value && JSON.stringify(value));
+        else addHistory(field, (task as any)[field], value);
       }
       const nextTask = {
         ...task,
@@ -2390,7 +2406,7 @@ function validatePokaYokeValues(
     "/v1/capabilities/projects/:id/gates/:gateId/submit",
     handler(async (req, res) => {
       const { principal, client } = await writeContext(req, config);
-      const { record: project } = await getScoped<ProjectRecord>(
+      const { record: project, version } = await getScoped<ProjectRecord>(
         client,
         COLLECTIONS.projects,
         String(req.params.id),
@@ -2433,6 +2449,7 @@ function validatePokaYokeValues(
         project.id,
         principal,
         { gates } as any,
+        version,
       );
       res.status(202).json({ project: updated, approval });
     }),
@@ -2452,74 +2469,9 @@ function validatePokaYokeValues(
       const gate = project.gates.find((item) => item.id === req.params.gateId);
       if (!gate || !gate.approvalId)
         throw apiError(404, "gate_not_found", "gate has no pending approval");
-      const approvalDoc = await getDocumentOrNull<ApprovalLike>(
-        client,
-        COLLECTIONS.approvals,
-        gate.approvalId,
-      );
-      if (!approvalDoc || approvalDoc.data.status !== "pending")
-        throw apiError(
-          409,
-          "approval_not_pending",
-          "approval is no longer pending",
-        );
-      if (approvalDoc.data.requester === principal.subject)
-        throw apiError(
-          403,
-          "self_approval_forbidden",
-          "the requester cannot approve their own gate",
-        );
-      if (!isConfiguredApprover(principal, approvalDoc.data.approverRoles)) {
-        throw apiError(
-          403,
-          "approver_role_required",
-          "only a configured approver or an administrator can decide this gate",
-        );
-      }
-      const b = (req.body || {}) as Record<string, unknown>;
-      const decision = String(b.decision || "").toLowerCase();
-      if (!["approve", "reject"].includes(decision))
-        throw apiError(
-          400,
-          "invalid_request",
-          "decision must be approve or reject",
-        );
-      const now = nowIso();
-      const approval = {
-        ...approvalDoc.data,
-        status: decision === "approve" ? "approved" : "rejected",
-        decisions: [
-          ...approvalDoc.data.decisions,
-          {
-            actor: principal.subject,
-            decision: decision as "approve" | "reject",
-            at: now,
-            ...(b.note ? { note: String(b.note).slice(0, 2000) } : {}),
-          },
-        ],
-        updatedAt: now,
-      };
-      await client.base.updateDocument(COLLECTIONS.approvals, approval.id, {
-        data: approval as unknown as Record<string, unknown>,
-      });
-      const gates = project.gates.map((item) =>
-        item.id === gate.id
-          ? {
-              ...item,
-              status:
-                decision === "approve"
-                  ? ("approved" as const)
-                  : ("rejected" as const),
-            }
-          : item,
-      );
-      const updated = await updateScoped(
-        client,
-        COLLECTIONS.projects,
-        project.id,
-        principal,
-        { gates } as any,
-      );
+      const approval = await decideApproval(client, principal, gate.approvalId, req.body || {});
+      const decision = req.body.decision;
+      const { record: updated } = await getScoped<ProjectRecord>(client, COLLECTIONS.projects, project.id, principal);
       await recordAudit(client, config, {
         actor: principal.subject,
         tenant: principal.tenantKey,

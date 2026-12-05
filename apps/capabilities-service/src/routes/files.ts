@@ -359,7 +359,7 @@ function mapStorageError(error: unknown): never {
   throw error;
 }
 
-async function ensureOcsBucket(client: any, config: ServiceConfig): Promise<void> {
+export async function ensureOcsBucket(client: any, config: ServiceConfig): Promise<void> {
   try {
     await client.ocs.createBucket(config.filesBucket);
   } catch (error) {

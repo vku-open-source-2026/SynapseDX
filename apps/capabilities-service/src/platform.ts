@@ -710,11 +710,13 @@ export async function recordAudit(
   client: SynapseOneClient,
   config: ServiceConfig,
   entry: Omit<AuditRecord, 'id' | 'at' | 'prevHash' | 'entryHash'> & { at?: string },
+  idempotentId?: string,
 ): Promise<void> {
   if (!config.auditEnabled) return;
   const tenant = entry.tenant || 'default';
   const prevTail = auditWriteQueues.get(tenant) || Promise.resolve();
   const task = prevTail.catch(() => undefined).then(async () => {
+    if (idempotentId && await getDocumentOrNull(client, COLLECTIONS.audit, idempotentId)) return;
     let prevHash = 'GENESIS';
     try {
       const latest = await queryDocuments<AuditRecord>(client, COLLECTIONS.audit, {
@@ -724,11 +726,12 @@ export async function recordAudit(
       });
       const hashed = latest.items.find((item) => Boolean(item.data.entryHash));
       if (hashed?.data.entryHash) prevHash = hashed.data.entryHash;
-    } catch {
+    } catch (error) {
+      if (idempotentId) throw error;
       /* first entry or unavailable lookup falls back to GENESIS */
     }
     const baseRecord: Omit<AuditRecord, 'entryHash'> = {
-      id: randomUUID(),
+      id: idempotentId || randomUUID(),
       at: entry.at || new Date().toISOString(),
       ...entry,
       prevHash,
@@ -740,16 +743,19 @@ export async function recordAudit(
     try {
       await client.base.createDocument(COLLECTIONS.audit, { id: record.id, data: record as unknown as Record<string, unknown> });
     } catch (error) {
+      if (idempotentId && isConflict(error) && await getDocumentOrNull(client, COLLECTIONS.audit, idempotentId)) return;
       if (isNotFound(error)) {
         try {
           await ensureCollections(client);
           await client.base.createDocument(COLLECTIONS.audit, { id: record.id, data: record as unknown as Record<string, unknown> });
           return;
         } catch (retryError) {
+          if (idempotentId) throw retryError;
           console.warn(`[synapsedx] audit write failed: ${(retryError as Error).message}`);
           return;
         }
       }
+      if (idempotentId) throw error;
       console.warn(`[synapsedx] audit write failed: ${(error as Error).message}`);
     }
   });

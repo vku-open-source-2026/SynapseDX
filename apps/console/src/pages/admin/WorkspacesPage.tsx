@@ -50,6 +50,7 @@ export function WorkspacesPage() {
   const [appName, setAppName] = useState("");
   const [appBaseUrl, setAppBaseUrl] = useState("");
   const [appDesc, setAppDesc] = useState("");
+  const [appTaskDataset, setAppTaskDataset] = useState("");
   const [appRegisterBusy, setAppRegisterBusy] = useState(false);
   const queryClient = useQueryClient();
   const push = useToastStore((s) => s.push);
@@ -131,11 +132,13 @@ export function WorkspacesPage() {
         name: appName.trim(),
         ...(appBaseUrl.trim() ? { baseUrl: appBaseUrl.trim() } : {}),
         ...(appDesc.trim() ? { description: appDesc.trim() } : {}),
+        ...(appTaskDataset.trim() ? { taskSource: { datasetId: appTaskDataset.trim() } } : {}),
       });
       setAppSlug("");
       setAppName("");
       setAppBaseUrl("");
       setAppDesc("");
+      setAppTaskDataset("");
       void queryClient.invalidateQueries({ queryKey: ["workspace-apps"] });
       push("Đã đăng ký ứng dụng Tầng 3 mới.");
     } catch (err) {
@@ -527,6 +530,9 @@ export function WorkspacesPage() {
           </Field>
           <Field label="Base URL (tùy chọn)">
             <input className={inputClassName} value={appBaseUrl} onChange={(e) => setAppBaseUrl(e.target.value)} placeholder="https://twin.vku.edu.vn" />
+          </Field>
+          <Field label="Dataset nguồn công việc (tùy chọn)">
+            <input className={inputClassName} value={appTaskDataset} onChange={(e) => setAppTaskDataset(e.target.value)} placeholder="maintenance-requests" />
           </Field>
           <div className="flex items-end gap-2">
             <div className="flex-1">

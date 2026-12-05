@@ -53,6 +53,26 @@ interface ApprovalList {
   total?: number;
 }
 
+function ApprovalSyncStatus({ synchronization }: Pick<ApprovalDto, 'synchronization'>) {
+  const t = useAdminT();
+  if (!synchronization) return null;
+  if (synchronization.status === 'applied') {
+    return <p className="text-xs text-emerald-700 dark:text-emerald-300">{t('Đã cập nhật hồ sơ liên kết', 'Linked record updated')}</p>;
+  }
+  const messages = {
+    target_unavailable: t('Hồ sơ liên kết chưa khả dụng', 'Linked record is unavailable'),
+    target_changed: t('Hồ sơ không còn liên kết với quyết định này', 'This decision is no longer linked to the record'),
+    dependency_unavailable: t('Dịch vụ lưu trữ chưa khả dụng', 'Storage service is unavailable'),
+    version_conflict: t('Xung đột phiên bản hồ sơ', 'Linked record version conflict'),
+  };
+  return (
+    <div className="text-xs text-amber-800 dark:text-amber-300">
+      <p>{t('Cần đồng bộ hồ sơ liên kết', 'Linked record needs synchronization')}</p>
+      {synchronization.reason && <p>{messages[synchronization.reason]}</p>}
+    </div>
+  );
+}
+
 function NewApprovalModal({
   open,
   onClose,
@@ -211,7 +231,7 @@ function DecisionModal({
   approval: ApprovalDto | null;
   decision: 'approve' | 'reject' | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (approval: ApprovalDto) => void;
 }) {
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
@@ -239,7 +259,7 @@ function DecisionModal({
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/v1/capabilities/approvals/${encodeURIComponent(approval.id)}/decide`, {
+      const response = await api.post<{ approval: ApprovalDto }>(`/v1/capabilities/approvals/${encodeURIComponent(approval.id)}/decide`, {
         decision,
         ...(trimmed ? { note: trimmed } : {}),
       });
@@ -249,7 +269,7 @@ function DecisionModal({
         aiOverridden: Boolean(aiSuggestion && aiSuggestion.bestChoice !== decision),
       });
       push(rejecting ? t('Đã từ chối yêu cầu.', 'Approval rejected.') : t('Đã ghi nhận phê duyệt.', 'Approval recorded.'));
-      onDone();
+      onDone(response.approval);
       onClose();
     } catch (failure) {
       setError(formatApiError(failure, t('Không thể ghi nhận quyết định.', 'The decision could not be recorded.')));
@@ -357,7 +377,7 @@ export function ApprovalsPage() {
   const [inspectFor, setInspectFor] = useState<ApprovalDto | null>(null);
   const [inspectNote, setInspectNote] = useState('');
   const [inspectError, setInspectError] = useState<string | null>(null);
-  const [inspectBusy, setInspectBusy] = useState<'approve' | 'reject' | null>(null);
+  const [inspectBusy, setInspectBusy] = useState<'approve' | 'reject' | 'sync' | null>(null);
   const [decisionFor, setDecisionFor] = useState<ApprovalDto | null>(null);
   const [decision, setDecision] = useState<'approve' | 'reject' | null>(null);
 
@@ -458,6 +478,30 @@ export function ApprovalsPage() {
     void queryClient.invalidateQueries({ queryKey: ['approvals'] });
   };
 
+  const showPendingSync = (approval: ApprovalDto) => {
+    if (approval.synchronization?.status !== 'pending') return false;
+    setStatus('all');
+    setInspectFor(approval);
+    return true;
+  };
+
+  const retrySync = async () => {
+    if (!inspectFor || inspectBusy) return;
+    setInspectBusy('sync');
+    setInspectError(null);
+    try {
+      const response = await api.post<{ approval: ApprovalDto }>(
+        `/v1/capabilities/approvals/${encodeURIComponent(inspectFor.id)}/retry-sync`,
+      );
+      setInspectFor(response.approval);
+      done();
+    } catch (failure) {
+      setInspectError(formatApiError(failure, t('Chưa thể đồng bộ hồ sơ.', 'The linked record could not be synchronized.')));
+    } finally {
+      setInspectBusy(null);
+    }
+  };
+
   const decideFromInspect = async (choice: 'approve' | 'reject') => {
     if (!inspectFor || inspectBusy) return;
     const trimmed = inspectNote.trim();
@@ -468,12 +512,14 @@ export function ApprovalsPage() {
     setInspectBusy(choice);
     setInspectError(null);
     try {
-      await api.post(`/v1/capabilities/approvals/${encodeURIComponent(inspectFor.id)}/decide`, {
+      const response = await api.post<{ approval: ApprovalDto }>(`/v1/capabilities/approvals/${encodeURIComponent(inspectFor.id)}/decide`, {
         decision: choice,
         ...(trimmed ? { note: trimmed } : {}),
       });
       push(choice === 'reject' ? t('Đã từ chối yêu cầu.', 'Approval rejected.') : t('Đã ghi nhận phê duyệt.', 'Approval recorded.'));
       setInspectBusy(null);
+      done();
+      if (showPendingSync(response.approval)) return;
       setInspectFor(null);
       if (search.approval) {
         void navigate({
@@ -482,7 +528,6 @@ export function ApprovalsPage() {
           replace: true,
         });
       }
-      done();
     } catch (failure) {
       setInspectError(formatApiError(failure, t('Không thể ghi nhận quyết định.', 'The decision could not be recorded.')));
       setInspectBusy(null);
@@ -585,6 +630,7 @@ export function ApprovalsPage() {
                       row={approval as unknown as Record<string, unknown>}
                       showProgress
                     />
+                    <ApprovalSyncStatus synchronization={approval.synchronization} />
                   </Td>
                   <Td className="font-mono text-xs text-dx-muted">{relativeTime(approval.createdAt)}</Td>
                   <Td className="font-mono text-xs text-dx-muted">{approval.dueAt ? relativeTime(approval.dueAt) : '—'}</Td>
@@ -628,7 +674,7 @@ export function ApprovalsPage() {
       )}
 
       <NewApprovalModal open={formOpen} onClose={() => setFormOpen(false)} onCreated={done} />
-      <DecisionModal approval={decisionFor} decision={decision} onClose={() => { setDecisionFor(null); setDecision(null); }} onDone={done} />
+      <DecisionModal approval={decisionFor} decision={decision} onClose={() => { setDecisionFor(null); setDecision(null); }} onDone={(approval) => { done(); showPendingSync(approval); }} />
       <Modal
         open={Boolean(inspectFor)}
         onClose={closeInspect}
@@ -658,7 +704,14 @@ export function ApprovalsPage() {
               </Button>
             </div>
           ) : (
-            <Button variant="ghost" onClick={closeInspect}>{t('Đóng', 'Close')}</Button>
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={closeInspect} disabled={Boolean(inspectBusy)}>{t('Đóng', 'Close')}</Button>
+              {inspectFor?.canRetrySync && (
+                <Button variant="primary" disabled={Boolean(inspectBusy)} onClick={() => void retrySync()}>
+                  {inspectBusy === 'sync' ? t('Đang đồng bộ…', 'Synchronizing…') : t('Thử đồng bộ lại', 'Retry synchronization')}
+                </Button>
+              )}
+            </div>
           )
         }
       >
@@ -668,6 +721,7 @@ export function ApprovalsPage() {
               resource="commonApprovals"
               record={inspectFor as unknown as Record<string, unknown>}
             />
+            <ApprovalSyncStatus synchronization={inspectFor.synchronization} />
             <DecisionPreReviewCard
               resource="commonApprovals"
               record={inspectFor as unknown as Record<string, unknown>}
@@ -688,9 +742,9 @@ export function ApprovalsPage() {
                     onChange={(event) => setInspectNote(event.target.value)}
                   />
                 </Field>
-                <ModalError message={inspectError} />
               </div>
             ) : null}
+            <ModalError message={inspectError} />
             {(() => {
               const payload = (inspectFor as unknown as Record<string, unknown>).payload;
               return (

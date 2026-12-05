@@ -349,3 +349,35 @@ test('dashboards apply the same filters to every widget (#39)', async () => {
     await harness.close();
   }
 });
+
+test('scheduled DSS close seals the previous UTC month with the same source and filters as manual close', async () => {
+  const harness = await startHarness();
+  try {
+    const token = 'user-token';
+    const dataset = await createDataset(harness, { slug: 'monthly-dss' });
+    const datasetId = dataset.body.id;
+    const report = await api(harness, '/v1/capabilities/reports', {
+      method: 'POST', token, body: { name: 'Monthly', datasetId, query: {} },
+    });
+    assert.equal(report.status, 201);
+    const reportId = report.body.report.id;
+    const path = '/v1/capabilities/reports/' + reportId + '/schedule';
+    const cron = '0 6 1 * *';
+    const invalid = await api(harness, path, { method: 'POST', token, body: { cron, dssClose: { datasetId: 'override' } } });
+    assert.equal(invalid.status, 400);
+    const schedule = await api(harness, path, { method: 'POST', token, body: { cron, dssClose: { priority: 'high' } } });
+    assert.equal(schedule.status, 200);
+    const stored = harness.fake.collections.get('synapsedx_capability_reports')!.get(reportId)!;
+    (stored.data.schedule as { nextRunAt: string }).nextRunAt = '2026-01-01T06:00:00Z';
+    const run = await api(harness, '/v1/capabilities/report-schedules/run-due', { method: 'POST', token, body: {} });
+    assert.equal(run.status, 200);
+    const [automatic] = run.body.deliveries;
+    assert.equal(automatic.period, '2025-12');
+    assert.ok(automatic.pdfFileId);
+    const manual = await api(harness, '/v1/capabilities/dss/period-close', { method: 'POST', token,
+      body: { datasetId, period: '2025-12', priority: 'high' } });
+    assert.equal(manual.status, 200);
+    assert.equal(automatic.pdfFileId, manual.body.pdfFileId);
+    assert.equal(automatic.fileId, manual.body.fileId);
+  } finally { await harness.close(); }
+});

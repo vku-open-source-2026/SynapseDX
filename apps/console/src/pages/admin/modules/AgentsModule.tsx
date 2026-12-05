@@ -33,7 +33,8 @@ interface AgentRunItem {
   status: 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
   prompt?: string;
   approvalId?: string;
-  output?: string;
+  input?: { question?: string };
+  output?: string | { summary?: string; toolResults?: Array<{ tool: string; ok: boolean }> };
   trace?: Array<{ tool?: string; status?: string; detail?: string; at?: string }>;
   createdAt?: string;
 }
@@ -61,6 +62,7 @@ export function AgentsModule() {
   const [createBusy, setCreateBusy] = useState(false);
 
   const [runFor, setRunFor] = useState<AgentItem | null>(null);
+  const [runTool, setRunTool] = useState('');
   const [runPrompt, setRunPrompt] = useState('');
   const [runBusy, setRunBusy] = useState(false);
   const [resumeBusyId, setResumeBusyId] = useState<string | null>(null);
@@ -87,6 +89,7 @@ export function AgentsModule() {
       await api.post('/v1/capabilities/agents', {
         name: agentName.trim(),
         model: agentModel.trim() || 'dx-bounded-v1',
+        promptVersion: 'v1',
         riskTier: agentRisk,
         tools: agentTools,
       });
@@ -103,12 +106,12 @@ export function AgentsModule() {
 
   const triggerRun = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!runFor || !runPrompt.trim() || runBusy) return;
+    if (!runFor || !runTool || !runPrompt.trim() || runBusy) return;
     setRunBusy(true);
     try {
       const res = await api.post<{ run?: AgentRunItem; approvalId?: string }>(
         `/v1/capabilities/agents/${encodeURIComponent(runFor.id)}/runs`,
-        { input: runPrompt.trim(), prompt: runPrompt.trim() },
+        { input: { question: runPrompt.trim(), title: runPrompt.trim() }, toolCalls: [{ tool: runTool, args: { title: runPrompt.trim() } }] },
       );
       void queryClient.invalidateQueries({ queryKey: ['agent-runs'] });
       if (res.run?.status === 'paused' || res.approvalId) {
@@ -198,6 +201,7 @@ export function AgentsModule() {
                         variant="primary"
                         onClick={() => {
                           setRunPrompt('');
+                          setRunTool(agent.tools?.[0] || '');
                           setRunFor(agent);
                         }}
                       >
@@ -251,14 +255,14 @@ export function AgentsModule() {
                       <p className="font-mono text-[11px] text-dx-muted">#{run.id.slice(0, 8)}</p>
                     </Td>
                     <Td className="max-w-md space-y-1 text-xs">
-                      <p className="truncate font-medium text-dx-fg">{run.prompt || '—'}</p>
-                      {(run.trace ?? []).length > 0 ? (
+                      <p className="truncate font-medium text-dx-fg">{run.input?.question || run.prompt || '—'}</p>
+                      {typeof run.output === 'object' && run.output?.toolResults?.length ? (
                         <p className="font-mono text-[11px] text-dx-muted">
-                          Tools: {(run.trace ?? []).map((t) => `${t.tool}(${t.status || 'ok'})`).join(' → ')}
+                          Tools: {run.output.toolResults.map((t) => `${t.tool}(${t.ok ? 'ok' : 'failed'})`).join(' → ')}
                         </p>
                       ) : null}
                       {run.output ? (
-                        <p className="line-clamp-2 text-[11px] text-emerald-700 dark:text-emerald-300">{run.output}</p>
+                        <p className="line-clamp-2 text-[11px] text-emerald-700 dark:text-emerald-300">{typeof run.output === 'string' ? run.output : run.output.summary}</p>
                       ) : null}
                     </Td>
                     <Td>
@@ -348,6 +352,11 @@ export function AgentsModule() {
 
       <Modal open={Boolean(runFor)} onClose={() => setRunFor(null)} dismissible={!runBusy} title={runFor ? `Chạy Agent · ${runFor.name}` : 'Chạy Agent'} eyebrow="AGENT RUN">
         <form onSubmit={triggerRun} className="grid gap-3">
+          <Field label="Tool" required>
+            <select className={inputClassName} value={runTool} onChange={(e) => setRunTool(e.target.value)} required>
+              {(runFor?.tools ?? []).map(tool => <option key={tool}>{tool}</option>)}
+            </select>
+          </Field>
           <Field label="Chỉ thị / Yêu cầu thực thi" required>
             <textarea
               rows={3}
@@ -361,7 +370,7 @@ export function AgentsModule() {
           </Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={runBusy} onClick={() => setRunFor(null)}>Hủy</Button>
-            <Button type="submit" variant="primary" disabled={runBusy || !runPrompt.trim()}>
+            <Button type="submit" variant="primary" disabled={runBusy || !runTool || !runPrompt.trim()}>
               {runBusy ? 'Đang chạy…' : 'Thực thi ngay'}
             </Button>
           </div>

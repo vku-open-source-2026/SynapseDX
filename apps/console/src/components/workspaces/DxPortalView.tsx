@@ -23,6 +23,7 @@ import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
 import { Card, EmptyState, Pill, Skeleton, SmallButton, inputClassName } from '../ui';
+import { HpdiDashboard } from './HpdiDashboard';
 import { ExecutiveDssDashboard } from './ExecutiveDssDashboard';
 
 interface InboxItem {
@@ -30,16 +31,16 @@ interface InboxItem {
   title?: string;
   body?: string;
   kind?: string;
-  read?: boolean;
+  status: 'unread' | 'read' | 'archived';
   createdAt?: string;
 }
 
 interface ApprovalItem {
   id: string;
   kind?: string;
-  targetId?: string;
+  entityId?: string;
   title?: string;
-  reason?: string;
+  action: string;
   status: string;
   createdAt?: string;
 }
@@ -55,7 +56,7 @@ interface WorkspaceWikiItem {
 interface ParaFileItem {
   id: string;
   title?: string;
-  fileName?: string;
+  filename: string;
   para?: string;
   folderPath?: string;
   immutable?: boolean;
@@ -68,7 +69,7 @@ interface WorkspaceAppItem {
   name: string;
   baseUrl?: string;
   description?: string;
-  product?: string;
+  builtin: boolean;
   status?: string;
 }
 
@@ -170,12 +171,19 @@ const HPDI_STATIONS = [
   },
 ] as const;
 
-function asArray<T>(raw: unknown): T[] {
-  if (Array.isArray(raw)) return raw as T[];
-  if (raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)) {
-    return (raw as { items: T[] }).items;
-  }
-  return [];
+async function getItems<T>(path: string): Promise<T[]> {
+  const result = await api.get<{ items: T[] }>(path);
+  if (!Array.isArray(result?.items)) throw new Error('Phản hồi thiếu danh sách dữ liệu.');
+  return result.items;
+}
+
+function SourceStatus({ label, query }: {
+  label: string;
+  query: { isPending: boolean; isError: boolean; error: unknown };
+}) {
+  if (query.isError) return <p role="alert">{label} · {formatApiError(query.error)}</p>;
+  if (query.isPending) return <p role="status">{label} · Đang tải…</p>;
+  return null;
 }
 
 function normalizeStatus(rec: PortalRecord): MultitaskStatus {
@@ -203,7 +211,7 @@ export function DxPortalView({
 }: {
   grantedApps: Array<'city' | 'sos'>;
   isAdmin?: boolean;
-  initialTab?: 'portal' | 'multitask' | 'dss';
+  initialTab?: 'portal' | 'multitask' | 'dss' | 'hpdi';
   initialDatasetId?: string;
   onSelectApp: (app: 'city' | 'sos') => void;
   onOpenChat: () => void;
@@ -212,7 +220,7 @@ export function DxPortalView({
 }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
-  const [tab, setTab] = useState<'portal' | 'multitask' | 'dss'>(initialTab);
+  const [tab, setTab] = useState<'portal' | 'multitask' | 'dss' | 'hpdi'>(initialTab);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>(initialDatasetId);
   const [searchTerm, setSearchTerm] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -222,30 +230,37 @@ export function DxPortalView({
 
   const inbox = useQuery({
     queryKey: ['dx-portal', 'inbox'],
-    queryFn: () => api.get<unknown>('/v1/capabilities/inbox'),
+    enabled: tab === 'portal',
+    queryFn: () => getItems<InboxItem>('/v1/capabilities/inbox'),
   });
   const approvals = useQuery({
     queryKey: ['dx-portal', 'approvals'],
-    queryFn: () => api.get<unknown>('/v1/capabilities/approvals?status=pending'),
+    enabled: tab === 'portal',
+    queryFn: () => getItems<ApprovalItem>('/v1/capabilities/approvals?status=pending'),
   });
   const workspaces = useQuery({
     queryKey: ['dx-portal', 'workspaces'],
-    queryFn: () => api.get<unknown>('/v1/capabilities/workspaces'),
+    enabled: tab === 'portal',
+    queryFn: () => getItems<WorkspaceWikiItem>('/v1/capabilities/workspaces'),
   });
   const resources = useQuery({
     queryKey: ['dx-portal', 'para-resources'],
-    queryFn: () => api.get<unknown>('/v1/capabilities/files?para=resources'),
+    enabled: tab === 'portal',
+    queryFn: () => getItems<ParaFileItem>('/v1/capabilities/files?para=resources'),
   });
   const registeredApps = useQuery({
     queryKey: ['dx-portal', 'workspace-apps'],
-    queryFn: () => api.get<unknown>('/v1/capabilities/workspace-apps'),
+    enabled: tab === 'portal',
+    queryFn: () => getItems<WorkspaceAppItem>('/v1/capabilities/workspace-apps'),
   });
   const datasets = useQuery({
     queryKey: ['dx-portal', 'datasets'],
+    enabled: tab === 'multitask',
     queryFn: () => api.get<PortalDataset[]>('/v1/capabilities/datasets?limit=100'),
   });
   const paraHub = useQuery({
     queryKey: ['para-hub', 'dx-portal'],
+    enabled: tab === 'portal',
     queryFn: () =>
       api.get<{
         counts?: { all: number; projects: number; areas: number; resources: number; archive: number };
@@ -261,7 +276,7 @@ export function DxPortalView({
     queryKey: ['dx-portal', 'dataset-records', activeDatasetId],
     enabled: Boolean(activeDatasetId) && tab === 'multitask',
     queryFn: () =>
-      api.get<{ items?: PortalRecord[] }>(
+      getItems<PortalRecord>(
         `/v1/capabilities/datasets/${encodeURIComponent(activeDatasetId)}/records?limit=100&orderBy=updatedAt:desc`,
       ),
   });
@@ -325,18 +340,15 @@ export function DxPortalView({
     },
   });
 
-  const inboxItems = asArray<InboxItem>(inbox.data).slice(0, 5);
-  const approvalItems = asArray<ApprovalItem>(approvals.data).slice(0, 5);
-  const wikiItems = asArray<WorkspaceWikiItem>(workspaces.data).slice(0, 6);
-  const resourceItems = asArray<ParaFileItem>(resources.data).slice(0, 6);
-  const BUILTIN_APP_SLUGS = new Set(['dx', 'city', 'sos', 'synapsecity', 'synapsecitysos']);
-  const customApps = asArray<WorkspaceAppItem>(registeredApps.data).filter(
-    (appItem) => !BUILTIN_APP_SLUGS.has(String(appItem.slug || appItem.name || '').toLowerCase()),
-  );
+  const inboxItems = (inbox.data ?? []).slice(0, 5);
+  const approvalItems = (approvals.data ?? []).slice(0, 5);
+  const wikiItems = (workspaces.data ?? []).slice(0, 6);
+  const resourceItems = (resources.data ?? []).slice(0, 6);
+  const customApps = (registeredApps.data ?? []).filter(app => !app.builtin);
   const paraTopItems = (paraHub.data?.items ?? []).slice(0, 5);
 
   const groupedRecords = useMemo(() => {
-    const items = records.data?.items ?? [];
+    const items = records.data ?? [];
     const needle = searchTerm.trim().toLowerCase();
     const filtered = needle
       ? items.filter((item) =>
@@ -365,19 +377,19 @@ export function DxPortalView({
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg sm:text-3xl">
             {tab === 'portal'
               ? 'DX-Portal — Cổng điều hành H → P → D → I'
-              : tab === 'dss'
+              : tab === 'hpdi' ? 'Phân tích HPDI' : tab === 'dss'
                 ? 'Radar Điều hành DSS — Chuẩn Chương 7 DX-OS'
                 : 'Ứng dụng Quản lý Đa nhiệm (Mobile Multitask App)'}
           </h1>
           <p className="mt-1 text-sm text-dx-muted">
             {tab === 'portal'
               ? 'Tập trung bảng tin thông báo, SOP chuẩn P.A.R.A, phê duyệt HITL và điều hướng ứng dụng Tầng 3.'
-              : tab === 'dss'
+              : tab === 'hpdi' ? 'Đánh giá tỷ trọng điều hành theo điểm DTI và hệ số thực chứng.' : tab === 'dss'
                 ? 'Theo dõi Leading & Lagging Indicators, truy vấn chéo thời gian thực và chốt kỳ CSV bất biến vào P.A.R.A.'
                 : 'Biên dịch trực tiếp từ Cơ sở dữ liệu lõi Dataset sang giao diện thẻ & Kanban chuyển trạng thái Poka-Yoke.'}
           </p>
         </div>
-        <div className="hidden items-center gap-2 rounded-xl border border-dx-line bg-dx-surface p-1 md:flex">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dx-line bg-dx-surface p-1">
           <button
             type="button"
             onClick={() => setTab('portal')}
@@ -418,10 +430,14 @@ export function DxPortalView({
           >
             <Gauge size={14} /> Radar DSS (Chương 7)
           </button>
+          <button type="button" aria-pressed={tab === 'hpdi'} onClick={() => setTab('hpdi')}
+            className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${tab === 'hpdi' ? 'bg-indigo-600 text-white' : 'text-dx-muted'}`}>
+            Radar HPDI
+          </button>
         </div>
       </div>
 
-      {tab === 'dss' ? (
+      {tab === 'hpdi' ? <HpdiDashboard /> : tab === 'dss' ? (
         <ExecutiveDssDashboard compact />
       ) : tab === 'portal' ? (
         <>
@@ -480,9 +496,9 @@ export function DxPortalView({
                 )}
               </div>
               <div className="mt-4 space-y-2.5">
-                {inbox.isLoading || approvals.isLoading ? (
-                  <Skeleton className="h-28 w-full" />
-                ) : approvalItems.length === 0 && inboxItems.length === 0 ? (
+                <SourceStatus label="Hộp thư" query={inbox} />
+                <SourceStatus label="Phê duyệt" query={approvals} />
+                {inbox.isSuccess && approvals.isSuccess && approvalItems.length === 0 && inboxItems.length === 0 ? (
                   <EmptyState
                     title="Không có thông báo mới"
                     message="Tất cả yêu cầu HITL và thông báo nội bộ đã được xử lý."
@@ -496,10 +512,10 @@ export function DxPortalView({
                       >
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-dx-fg">
-                            {ap.title || `Yêu cầu duyệt (${ap.kind || 'HITL'})`}
+                            {ap.title || ap.action}
                           </p>
                           <p className="truncate text-[11px] text-dx-muted">
-                            {ap.reason || `Target: ${ap.targetId || ap.id}`}
+                            {[ap.action, ap.entityId].filter(Boolean).join(' · ')}
                           </p>
                         </div>
                         <Pill tone="warn">Chờ HITL</Pill>
@@ -518,8 +534,8 @@ export function DxPortalView({
                             <p className="truncate text-[11px] text-dx-muted">{msg.body}</p>
                           ) : null}
                         </div>
-                        <Pill tone={msg.read ? 'neutral' : 'ok'}>
-                          {msg.read ? 'Đã đọc' : 'Mới'}
+                        <Pill tone={msg.status === 'unread' ? 'ok' : 'neutral'}>
+                          {{ unread: 'Mới', read: 'Đã đọc', archived: 'Đã lưu trữ' }[msg.status]}
                         </Pill>
                       </div>
                     ))}
@@ -558,7 +574,7 @@ export function DxPortalView({
                       className="rounded-xl border border-dx-line bg-dx-subtle/50 p-2 hover:border-indigo-400"
                     >
                       <p className="font-mono text-sm font-bold text-indigo-600 dark:text-indigo-300">
-                        {paraHub.data?.counts?.[b.k] ?? 0}
+                        {paraHub.data?.counts?.[b.k] ?? '—'}
                       </p>
                       <p className="text-[10px] text-dx-muted">{b.lbl}</p>
                     </button>
@@ -566,9 +582,10 @@ export function DxPortalView({
                 </div>
               ) : null}
               <div className="mt-4 space-y-2.5">
-                {workspaces.isLoading && resources.isLoading && paraHub.isLoading ? (
-                  <Skeleton className="h-28 w-full" />
-                ) : wikiItems.length === 0 && resourceItems.length === 0 && paraTopItems.length === 0 ? (
+                <SourceStatus label="Wiki" query={workspaces} />
+                <SourceStatus label="Tài nguyên" query={resources} />
+                <SourceStatus label="P.A.R.A" query={paraHub} />
+                {workspaces.isSuccess && resources.isSuccess && paraHub.isSuccess && wikiItems.length === 0 && resourceItems.length === 0 && paraTopItems.length === 0 ? (
                   <EmptyState
                     title="Chưa có tài liệu P.A.R.A"
                     message="Tạo không gian Wiki hoặc tải tài liệu SOP vào thư mục Resources trong P.A.R.A Drive."
@@ -586,7 +603,7 @@ export function DxPortalView({
                             <p className="truncate text-[11px] text-dx-muted">{ws.description}</p>
                           ) : null}
                         </div>
-                        <Pill tone="ok">{(ws.para || 'resources').toUpperCase()}</Pill>
+                        <Pill tone="ok">{ws.para?.toUpperCase() || '—'}</Pill>
                       </div>
                     ))}
                     {resourceItems.map((file) => (
@@ -597,7 +614,7 @@ export function DxPortalView({
                         <div className="flex min-w-0 items-center gap-2">
                           <FolderOpen size={14} className="shrink-0 text-amber-500" />
                           <span className="truncate font-medium text-dx-fg">
-                            {file.title || file.fileName || file.id}
+                            {file.filename || file.id}
                           </span>
                         </div>
                         {file.immutable ? (
@@ -605,7 +622,7 @@ export function DxPortalView({
                             <ShieldCheck size={11} /> WORM
                           </Pill>
                         ) : (
-                          <Pill tone="neutral">{file.folderPath || '/resources'}</Pill>
+                          <Pill tone="neutral">{file.folderPath || file.para}</Pill>
                         )}
                       </div>
                     ))}
@@ -655,6 +672,7 @@ export function DxPortalView({
                 </Link>
               ) : null}
             </div>
+            <SourceStatus label="Ứng dụng" query={registeredApps} />
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {grantedApps.map((id) => (
                   <button
@@ -697,7 +715,7 @@ export function DxPortalView({
                       Mở <ExternalLink size={12} />
                     </a>
                   ) : (
-                    <Pill tone="ok">{appItem.status || 'active'}</Pill>
+                    null
                   )}
                 </div>
               ))}
@@ -717,7 +735,7 @@ export function DxPortalView({
                   className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs text-dx-fg"
                 >
                   {datasetList.length === 0 ? (
-                    <option value="">-- Chưa có Dataset --</option>
+                    <option value="">{datasets.isPending ? 'Đang tải…' : datasets.isError ? 'Không tải được Dataset' : '-- Chưa có Dataset --'}</option>
                   ) : (
                     datasetList.map((ds) => (
                       <option key={ds.id} value={ds.id}>
@@ -788,12 +806,16 @@ export function DxPortalView({
             </Card>
           ) : null}
 
-          {!activeDatasetId ? (
+          {datasets.isPending || datasets.isError ? (
+            <SourceStatus label="Dataset" query={datasets} />
+          ) : !activeDatasetId ? (
             <EmptyState
               title="Chưa có Dataset nào"
               message="Hãy tạo một Dataset trong mục Datasets trước khi sử dụng trình biên dịch Multitask App."
             />
-          ) : records.isLoading ? (
+          ) : records.isError ? (
+            <SourceStatus label="Bản ghi" query={records} />
+          ) : records.isPending ? (
             <Skeleton className="h-64 w-full" />
           ) : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">

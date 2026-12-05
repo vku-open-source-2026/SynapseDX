@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
+import { downloadChatAttachmentFile } from '../../lib/chatApi';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
@@ -58,7 +59,7 @@ export interface DssTaskItem {
   updatedAt: string;
   closedAt?: string;
   handlingNote?: string;
-  currentLagHours: number;
+  currentLagHours: number | null;
   slaBreached: boolean;
 }
 
@@ -71,23 +72,23 @@ export interface DssExecutiveResponse {
   lagging: {
     totalReceived: number;
     completedCount: number;
-    completionRatePct: number;
-    avgCycleHours: number;
-    slaMetPct: number;
-    trustScorePct: number;
+    completionRatePct: number | null;
+    avgCycleHours: number | null;
+    slaMetPct: number | null;
+    trustScorePct: number | null;
   };
   leading: {
     backlogCount: number;
-    backlogRatePct: number;
+    backlogRatePct: number | null;
     overdueCount: number;
     pendingApprovals: number;
     runningProcesses: number;
-    avgOpenLagHours: number;
+    avgOpenLagHours: number | null;
   };
   maturity: {
     level: number;
-    nextPeriodForecast: number;
-    trendDeltaPct: number;
+    nextPeriodForecast: number | null;
+    trendDeltaPct: number | null;
   };
   timeSeries: Array<{ date: string; total: number; open: number; closed: number }>;
   byPriority: Array<{ label: string; count: number }>;
@@ -96,13 +97,13 @@ export interface DssExecutiveResponse {
   sovereignty: {
     structuredCount: number;
     unstructuredCount: number;
-    openFormatResourcesPct: number;
+    openFormatResourcesPct: number | null;
     nonOpenFormatResourcesCount: number;
     wormLockedCount: number;
     legalSnapshotsCount: number;
     qualityRunsTotal: number;
     qualityRunsPassed: number;
-    trustScorePct: number;
+    trustScorePct: number | null;
   };
   facets: {
     assignees: string[];
@@ -111,9 +112,12 @@ export interface DssExecutiveResponse {
     statuses: string[];
   };
   items: DssTaskItem[];
+  previewFingerprint?: string;
 }
 
 interface PeriodCloseResult {
+  pdfFileId: string;
+  pdfFilename: string;
   fileId: string;
   filename: string;
   period: string;
@@ -123,6 +127,7 @@ interface PeriodCloseResult {
   attestedBy: string;
   attestedAt: string;
   csvContent: string;
+  supersedesFileId?: string;
 }
 
 type CrossFilterState = {
@@ -134,7 +139,8 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
-  const [days, setDays] = useState<number>(30);
+  const [days, setDays] = useState<number>(-1);
+  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [slaHours, setSlaHours] = useState<number>(48);
   const [datasetSource, setDatasetSource] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -148,17 +154,26 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
   const [closeBusy, setCloseBusy] = useState(false);
   const [manifestBusy, setManifestBusy] = useState(false);
   const [lastAttestation, setLastAttestation] = useState<PeriodCloseResult | null>(null);
+  const [correctionOpen, setCorrectionOpen] = useState(false);
+  const [supersedesFileId, setSupersedesFileId] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
 
   const queryParams = useMemo(() => {
     const q = new URLSearchParams();
-    q.set('days', String(days));
+    if (days === -1) q.set('period', period);
+    else q.set('days', String(days));
+    if (onlyOverdue) q.set('onlyOverdue', 'true');
+    if (crossFilter) {
+      q.set('crossDim', crossFilter.dim);
+      q.set('crossValue', crossFilter.value);
+    }
     q.set('slaHours', String(slaHours));
     if (datasetSource) q.set('datasetId', datasetSource);
     if (statusFilter) q.set('status', statusFilter);
     if (priorityFilter) q.set('priority', priorityFilter);
     if (assigneeFilter) q.set('assignee', assigneeFilter);
     return q.toString();
-  }, [days, slaHours, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
+  }, [days, period, onlyOverdue, crossFilter, slaHours, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
 
   const dssQuery = useQuery({
     queryKey: ['dss-executive', queryParams],
@@ -169,73 +184,31 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
 
   const data = dssQuery.data;
 
-  // Apply interactive cross-filter across items and secondary breakdowns cleanly (Chapter 7.2.2 Bước 4)
-  const visibleItems = useMemo(() => {
-    const raw = data?.items ?? [];
-    return raw.filter((item) => {
-      if (onlyOverdue && !item.slaBreached) return false;
-      if (!crossFilter) return true;
-      if (crossFilter.dim === 'priority') return item.priority === crossFilter.value;
-      if (crossFilter.dim === 'category') return item.category === crossFilter.value;
-      if (crossFilter.dim === 'assignee') return item.assignee === crossFilter.value;
-      if (crossFilter.dim === 'date') return item.createdAt.slice(0, 10) === crossFilter.value;
-      return true;
-    });
-  }, [data?.items, onlyOverdue, crossFilter]);
+  const visibleItems = data?.items ?? [];
 
   const toggleCrossFilter = (dim: NonNullable<CrossFilterState>['dim'], value: string) => {
     setCrossFilter((prev) => (prev && prev.dim === dim && prev.value === value ? null : { dim, value }));
   };
 
-  // Recalculate chart rows when crossFilter or onlyOverdue is active so all widgets react together
-  const chartTimeSeries = useMemo(() => {
-    if (!crossFilter && !onlyOverdue) {
-      return (data?.timeSeries ?? []).map((pt) => ({ label: pt.date, count: pt.total }));
-    }
-    const map = new Map<string, number>();
-    for (const r of visibleItems) {
-      const k = r.createdAt.slice(0, 10);
-      map.set(k, (map.get(k) || 0) + 1);
-    }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, count]) => ({ label, count }));
-  }, [data?.timeSeries, visibleItems, crossFilter, onlyOverdue]);
+  const chartTimeSeries = (data?.timeSeries ?? []).map(pt => ({ label: pt.date, count: pt.total }));
+  const chartBreakdown = breakdownDim === 'priority' ? data?.byPriority ?? [] : data?.byCategory ?? [];
+  const chartWorkload = (data?.workloadByAssignee ?? []).map(w => ({ label: w.label, count: w.openCount }));
 
-  const chartBreakdown = useMemo(() => {
-    if (!crossFilter && !onlyOverdue) {
-      return breakdownDim === 'priority' ? data?.byPriority ?? [] : data?.byCategory ?? [];
-    }
-    const map = new Map<string, number>();
-    for (const r of visibleItems) {
-      const key = breakdownDim === 'priority' ? r.priority : r.category;
-      map.set(key, (map.get(key) || 0) + 1);
-    }
-    return [...map.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
-  }, [data?.byPriority, data?.byCategory, breakdownDim, visibleItems, crossFilter, onlyOverdue]);
-
-  const chartWorkload = useMemo(() => {
-    if (!crossFilter && !onlyOverdue) {
-      return (data?.workloadByAssignee ?? []).map((w) => ({
-        label: w.label,
-        count: w.openCount > 0 ? w.openCount : w.totalCount,
-      }));
-    }
-    const map = new Map<string, number>();
-    for (const r of visibleItems) {
-      map.set(r.assignee, (map.get(r.assignee) || 0) + 1);
-    }
-    return [...map.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
-  }, [data?.workloadByAssignee, visibleItems, crossFilter, onlyOverdue]);
-
-  const handlePeriodClose = async () => {
+  const canClose = !closeBusy && days === -1 && Boolean(period && data?.previewFingerprint) && !dssQuery.isFetching;
+  const handlePeriodClose = async (correcting = false) => {
+    if (!canClose || !data?.activeSource) return;
     setCloseBusy(true);
     try {
-      const period = new Date().toISOString().slice(0, 7);
       const res = await api.post<PeriodCloseResult>('/v1/capabilities/dss/period-close', {
-        period,
-        slaHours,
+        ...Object.fromEntries(new URLSearchParams(queryParams)),
+        datasetId: data.activeSource.id,
+        previewFingerprint: data.previewFingerprint,
         note: `Chốt kỳ DSS chuẩn Chương 7 từ Console (${visibleItems.length} bản ghi đang hiển thị)`,
+        ...(correcting && { supersedesFileId: supersedesFileId.trim(), correctionReason: correctionReason.trim() }),
       });
       setLastAttestation(res);
+      setCorrectionOpen(false);
+      setCorrectionReason('');
       const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -275,13 +248,13 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
     }
   };
 
-  const lagAlert = Boolean(data && data.lagging.avgCycleHours > slaHours);
-  const backlogAlert = Boolean(data && data.leading.backlogRatePct > 40);
+  const lagAlert = Boolean(data && data.lagging.avgCycleHours !== null && data.lagging.avgCycleHours > slaHours);
+  const backlogAlert = Boolean(data && data.leading.backlogRatePct !== null && data.leading.backlogRatePct > 40);
   const overdueAlert = Boolean(data && data.leading.overdueCount > 0);
   const totalAssets = (data?.sovereignty.structuredCount ?? 0) + (data?.sovereignty.unstructuredCount ?? 0);
   const structuredPct = totalAssets > 0
     ? Math.round(((data?.sovereignty.structuredCount ?? 0) / totalAssets) * 100)
-    : 50;
+    : 0;
 
   return (
     <section
@@ -321,16 +294,44 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
             <RefreshCw size={14} className={dssQuery.isFetching ? 'animate-spin' : ''} /> Làm mới
           </Button>
           <Button type="button" variant="ghost" onClick={() => window.print()}>
-            <Printer size={14} /> In / PDF Pháp lý
+            <Printer size={14} /> In bảng điều hành
           </Button>
           <Button type="button" variant="ghost" disabled={manifestBusy} onClick={() => void handleExportManifest321()}>
             <HardDriveDownload size={14} /> Manifest 3-2-1
           </Button>
-          <Button type="button" variant="primary" disabled={closeBusy} onClick={() => void handlePeriodClose()}>
-            <FileSpreadsheet size={14} /> {closeBusy ? 'Đang chốt kỳ…' : 'Chốt kỳ CSV → [R] 41'}
+          <Button type="button" variant="primary" disabled={!canClose || correctionOpen} onClick={() => void handlePeriodClose()}>
+            <FileSpreadsheet size={14} /> {closeBusy ? 'Đang chốt kỳ…' : 'Chốt kỳ CSV + PDF → [R] 41'}
+          </Button>
+          <Button type="button" variant="ghost" disabled={closeBusy || days !== -1} onClick={() => {
+            if (!correctionOpen) setSupersedesFileId(lastAttestation?.fileId || '');
+            setCorrectionOpen(open => !open);
+          }}>
+            {correctionOpen ? 'Hủy đính chính' : 'Đính chính bản chốt'}
           </Button>
         </div>
       </div>
+
+      {days === -1 && data?.previewFingerprint && data.activeSource && (
+        <p className="text-sm text-dx-muted">
+          Xem trước kỳ {period} (UTC) · {data.activeSource.label} · {visibleItems.length} dòng theo các bộ lọc đang áp dụng.
+        </p>
+      )}
+      {correctionOpen && days === -1 && (
+        <form className="grid gap-3 rounded-xl border border-dx-line bg-dx-surface p-4 text-sm" onSubmit={event => {
+          event.preventDefault();
+          void handlePeriodClose(true);
+        }}>
+          <label className="grid gap-1">Mã tệp CSV của bản cần đính chính
+            <input required maxLength={72} pattern="dss-[a-f0-9]{64}-csv" value={supersedesFileId}
+              onChange={event => setSupersedesFileId(event.target.value)} className="rounded border border-dx-line bg-dx-surface p-2" />
+          </label>
+          <label className="grid gap-1">Lý do đính chính
+            <input required maxLength={300} value={correctionReason} onChange={event => setCorrectionReason(event.target.value)}
+              className="rounded border border-dx-line bg-dx-surface p-2" />
+          </label>
+          <Button type="submit" variant="primary" disabled={!canClose || !correctionReason.trim()}>Xác nhận chốt bản đính chính</Button>
+        </form>
+      )}
 
       {/* Period Close Legal Attestation Banner */}
       {lastAttestation ? (
@@ -341,9 +342,24 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
               Đã niêm phong <strong>{lastAttestation.filename}</strong> ({lastAttestation.rowCount} dòng) vào{' '}
               <code className="font-mono">[R] 41. Structured_Data</code> · SHA-256:{' '}
               <code className="font-mono">{lastAttestation.sha256.slice(0, 16)}…</code> · Xác thực bởi{' '}
-              <strong>{lastAttestation.attestedBy}</strong>
+              <strong>{lastAttestation.attestedBy}</strong> · {lastAttestation.attestedAt} · {lastAttestation.pdfFilename}
+              {lastAttestation.supersedesFileId && <span className="block break-all">Đính chính cho {lastAttestation.supersedesFileId}</span>}
             </span>
           </span>
+          <div className="flex gap-2">
+            <Button type="button" variant="ghost" onClick={() => void navigator.clipboard.writeText(lastAttestation.fileId)
+              .then(() => pushToast('Đã sao chép mã tệp CSV', 'ok'))
+              .catch(err => pushToast(formatApiError(err, 'Không thể sao chép mã tệp'), 'bad'))}>
+              Sao chép mã CSV
+            </Button>
+            {[[lastAttestation.fileId, lastAttestation.filename, 'Tải CSV'],
+              [lastAttestation.pdfFileId, lastAttestation.pdfFilename, 'Tải PDF']].map(([id, name, label]) => id && (
+              <Button type="button" key={id} variant="ghost" onClick={() => void downloadChatAttachmentFile(id, name)
+                .catch(err => pushToast(formatApiError(err, 'Không thể tải tệp'), 'bad'))}>
+                <Download size={14} /> {label}
+              </Button>
+            ))}
+          </div>
         </div>
       ) : null}
 
@@ -356,6 +372,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
             value={datasetSource}
             onChange={(e) => {
               setDatasetSource(e.target.value);
+              setPriorityFilter(''); setStatusFilter(''); setAssigneeFilter('');
               setCrossFilter(null);
             }}
             className={`${selectClassName} max-w-[200px] py-1 text-xs`}
@@ -377,12 +394,15 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
             onChange={(e) => setDays(Number(e.target.value))}
             className={`${selectClassName} py-1 text-xs`}
           >
+            <option value={-1}>Tháng dương lịch (UTC)</option>
             <option value={7}>7 ngày qua</option>
             <option value={30}>30 ngày qua</option>
             <option value={90}>90 ngày qua</option>
             <option value={0}>Toàn bộ thời gian</option>
           </select>
         </label>
+        {days === -1 && <input type="month" aria-label="Tháng chốt kỳ (UTC)" value={period}
+          onChange={(e) => { setPeriod(e.target.value); setCrossFilter(null); }} />}
         <label className="flex items-center gap-1.5">
           <span className="font-semibold text-dx-muted">Trạng thái:</span>
           <select
@@ -508,7 +528,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                   <p className="text-[11px] font-medium text-dx-muted">Tổng tiếp nhận</p>
                   <p className="mt-1 font-mono text-2xl font-bold text-dx-fg">{data.lagging.totalReceived}</p>
                   <p className="mt-0.5 text-[11px] text-dx-muted">
-                    {data.lagging.completedCount} hoàn thành ({data.lagging.completionRatePct}%)
+                    {data.lagging.completedCount} hoàn thành ({data.lagging.completionRatePct == null ? '—' : `${data.lagging.completionRatePct}%`})
                   </p>
                 </div>
                 <div
@@ -520,15 +540,15 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                   )}
                 >
                   <p className="text-[11px] font-medium text-dx-muted">Thời gian xử lý TB</p>
-                  <p className="mt-1 font-mono text-2xl font-bold">{data.lagging.avgCycleHours}h</p>
+                  <p className="mt-1 font-mono text-2xl font-bold">{data.lagging.avgCycleHours == null ? '—' : `${data.lagging.avgCycleHours}h`}</p>
                   <p className="mt-0.5 text-[11px]">
-                    {lagAlert ? `⚠ Vượt ngưỡng ${slaHours}h` : `Đạt SLA ${data.lagging.slaMetPct}%`}
+                    {lagAlert ? `⚠ Vượt ngưỡng ${slaHours}h` : data.lagging.slaMetPct == null ? 'Chưa có dữ liệu SLA' : `Đạt SLA ${data.lagging.slaMetPct}%`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
                   <p className="text-[11px] font-medium text-dx-muted">Hệ số Niềm tin (Trust)</p>
                   <p className="mt-1 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-                    {data.lagging.trustScorePct}%
+                    {data.lagging.trustScorePct == null ? '—' : `${data.lagging.trustScorePct}%`}
                   </p>
                   <p className="mt-0.5 text-[11px] text-dx-muted">
                     {data.sovereignty.qualityRunsPassed}/{data.sovereignty.qualityRunsTotal} Quality Gates
@@ -555,7 +575,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                   )}
                 >
                   <p className="text-[11px] font-medium text-dx-muted">Tỷ lệ tồn đọng</p>
-                  <p className="mt-1 font-mono text-2xl font-bold">{data.leading.backlogRatePct}%</p>
+                  <p className="mt-1 font-mono text-2xl font-bold">{data.leading.backlogRatePct == null ? '—' : `${data.leading.backlogRatePct}%`}</p>
                   <p className="mt-0.5 text-[11px]">{data.leading.backlogCount} ca chưa đóng</p>
                 </div>
                 <div
@@ -569,17 +589,16 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                   <p className="text-[11px] font-medium">Quá hạn SLA thực tế</p>
                   <p className="mt-1 font-mono text-2xl font-bold">{data.leading.overdueCount}</p>
                   <p className="mt-0.5 text-[11px]">
-                    Độ trễ mở TB: {data.leading.avgOpenLagHours}h
+                    Độ trễ mở TB: {data.leading.avgOpenLagHours == null ? '—' : `${data.leading.avgOpenLagHours}h`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
                   <p className="text-[11px] font-medium text-dx-muted">Dự báo &amp; HITL</p>
                   <p className="mt-1 inline-flex items-center gap-1 font-mono text-2xl font-bold text-indigo-600 dark:text-indigo-300">
-                    <TrendingUp size={18} /> {data.maturity.nextPeriodForecast}
+                    <TrendingUp size={18} /> {data.maturity.nextPeriodForecast ?? '—'}
                   </p>
                   <p className="mt-0.5 text-[11px] text-dx-muted">
-                    {data.leading.pendingApprovals} chờ duyệt · {data.maturity.trendDeltaPct >= 0 ? '+' : ''}
-                    {data.maturity.trendDeltaPct}% xu hướng
+                    {data.leading.pendingApprovals} chờ duyệt · {data.maturity.trendDeltaPct == null ? '—' : `${data.maturity.trendDeltaPct >= 0 ? '+' : ''}${data.maturity.trendDeltaPct}%`} xu hướng
                   </p>
                 </div>
               </div>
@@ -693,7 +712,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                   </div>
                   <div className="mt-1.5 flex h-3 overflow-hidden rounded-full bg-dx-subtle">
                     <div className="bg-blue-600" style={{ width: `${structuredPct}%` }} />
-                    <div className="bg-teal-500" style={{ width: `${100 - structuredPct}%` }} />
+                    <div className="bg-teal-500" style={{ width: `${totalAssets ? 100 - structuredPct : 0}%` }} />
                   </div>
                 </div>
               </div>
@@ -707,7 +726,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                       data.sovereignty.nonOpenFormatResourcesCount > 0 ? 'text-amber-600' : 'text-emerald-600',
                     )}
                   >
-                    {data.sovereignty.openFormatResourcesPct}%
+                    {data.sovereignty.openFormatResourcesPct == null ? '—' : `${data.sovereignty.openFormatResourcesPct}%`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-2.5">
@@ -793,15 +812,16 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                         <Pill tone={row.status === 'done' ? 'ok' : row.status === 'doing' ? 'warn' : 'neutral'}>
                           {row.status}
                         </Pill>
+                        {row.status === 'done' && <div className="text-xs">Ngày đóng: {row.closedAt?.slice(0, 10) ?? '—'}</div>}
                       </Td>
                       <Td>
                         {row.slaBreached ? (
                           <Pill tone="bad">
-                            <AlertTriangle size={11} className="mr-1 inline" /> {row.currentLagHours}h (Quá hạn)
+                            <AlertTriangle size={11} className="mr-1 inline" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`} (Quá hạn)
                           </Pill>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-mono text-xs text-dx-muted">
-                            <Archive size={11} className="opacity-60" /> {row.currentLagHours}h
+                            <Archive size={11} className="opacity-60" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`}
                           </span>
                         )}
                       </Td>

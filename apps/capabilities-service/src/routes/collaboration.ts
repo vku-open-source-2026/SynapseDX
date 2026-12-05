@@ -168,6 +168,29 @@ async function loadWorkspace(
   return document.data;
 }
 
+export async function loadPage(
+  client: any,
+  id: string,
+  tenant: string,
+  subject: string,
+  admin: boolean,
+  write = false,
+): Promise<{ page: PageRecord; ws: WorkspaceRecord; version: number }> {
+  const document = await getDocumentOrNull<PageRecord>(
+    client,
+    COLLECTIONS.pages,
+    id,
+  );
+  if (!document || document.data.tenant !== tenant)
+    throw apiError(404, "page_not_found", "page not found");
+  const ws = await loadWorkspace(client, document.data.workspaceId, tenant);
+  const allowed = write
+    ? canEditWorkspace(ws, subject, admin)
+    : canAccessWorkspace(ws, subject, admin);
+  if (!allowed) throw apiError(404, "page_not_found", "page not found");
+  return { page: document.data, ws, version: document.version };
+}
+
 export function registerCollaborationRoutes(
   app: Express,
   config: ServiceConfig,
@@ -647,29 +670,6 @@ export function registerCollaborationRoutes(
   );
 
   // ---------------- wiki pages ----------------
-  async function loadPage(
-    client: any,
-    id: string,
-    tenant: string,
-    subject: string,
-    admin: boolean,
-    write = false,
-  ): Promise<{ page: PageRecord; ws: WorkspaceRecord }> {
-    const document = await getDocumentOrNull<PageRecord>(
-      client,
-      COLLECTIONS.pages,
-      id,
-    );
-    if (!document || document.data.tenant !== tenant)
-      throw apiError(404, "page_not_found", "page not found");
-    const ws = await loadWorkspace(client, document.data.workspaceId, tenant);
-    const allowed = write
-      ? canEditWorkspace(ws, subject, admin)
-      : canAccessWorkspace(ws, subject, admin);
-    if (!allowed) throw apiError(404, "page_not_found", "page not found");
-    return { page: document.data, ws };
-  }
-
   function backlinksFor(
     page: PageRecord,
     all: PageRecord[],

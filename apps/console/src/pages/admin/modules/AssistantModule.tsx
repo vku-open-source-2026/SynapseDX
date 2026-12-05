@@ -19,6 +19,7 @@ interface RagAnswer {
   answer?: string;
   noAnswer?: boolean;
   confidence?: number;
+  grounded?: boolean;
   citations?: Array<{ index: number; title: string }>;
   generator?: 'llm' | 'extractive';
   retrieval?: string;
@@ -227,10 +228,10 @@ export function AssistantModule() {
           <>
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">Answer</p>
             <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-dx-fg">
-              {answer.noAnswer ? 'No grounded answer' : `Confidence ${Math.round((answer.confidence || 0) * 100)}%`}
+              {answer.noAnswer ? 'No grounded answer' : !answer.citations?.length || answer.grounded === false ? 'Conversational answer without sources' : `Confidence ${Math.round((answer.confidence || 0) * 100)}%`}
             </h3>
             <p className="mt-2 leading-7 text-dx-fg">{answer.answer}</p>
-            {!answer.noAnswer && answer.generator ? (
+            {!!answer.citations?.length && answer.grounded !== false && answer.generator ? (
               <p className="mt-2 text-xs text-dx-muted" data-testid="rag-provenance">
                 {answer.generator === 'llm' ? `Written by ${answer.model || 'the Tier-1 LLM'} from the cited sources` : 'Quoted from the cited sources'}
                 {answer.retrieval ? ` · retrieval: ${retrievalLabel(answer.retrieval)}` : ''}

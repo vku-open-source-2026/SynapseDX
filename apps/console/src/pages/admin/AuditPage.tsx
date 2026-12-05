@@ -150,7 +150,7 @@ export function AuditPage() {
     queryKey: ['audit', 'snapshots', activeSnapshotDataset],
     enabled: readable && Boolean(activeSnapshotDataset),
     queryFn: () =>
-      api.get<{ items?: Array<{ id: string; datasetId: string; version?: number; rowCount?: number; recordCount?: number; snapshotHash?: string; sha256?: string; para?: string; reason?: string; createdAt?: string; createdBy?: string }> }>(
+      api.get<{ items?: Array<{ id: string; datasetId: string; version?: number; rowCount?: number; recordCount?: number; archiveComplete?: boolean; truncated?: boolean; snapshotHash?: string; sha256?: string; para?: string; reason?: string; createdAt?: string; createdBy?: string }> }>(
         `/v1/capabilities/datasets/${encodeURIComponent(activeSnapshotDataset)}/snapshots`,
       ),
     retry: false,
@@ -174,6 +174,21 @@ export function AuditPage() {
       push(formatApiError(failure, t('Không thể xác minh chuỗi băm trên server.', 'Server chain verification failed.')), 'bad');
     } finally {
       setVerifyBusy(false);
+    }
+  };
+
+  const downloadSnapshot = async (id: string) => {
+    try {
+      const path = `/v1/capabilities/datasets/${encodeURIComponent(activeSnapshotDataset)}/snapshots/${encodeURIComponent(id)}/content`;
+      const blob = await api.get<Blob>(path, { responseType: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `snapshot-${id}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      push(formatApiError(error, t('Không thể tải bản chụp đầy đủ.', 'Full snapshot download failed.')), 'bad');
     }
   };
 
@@ -525,7 +540,11 @@ export function AuditPage() {
                   <Td className="text-xs">{snap.reason || '—'}</Td>
                   <Td className="text-xs text-dx-muted">
                     <div className="flex items-center gap-1.5">
-                      <Pill tone="ok">Archive WORM</Pill>
+                      {snap.truncated && !snap.archiveComplete
+                        ? <Pill tone="warn">{t('Bản cũ lưu một phần', 'Partial legacy snapshot')}</Pill>
+                        : <Button variant="ghost" onClick={() => void downloadSnapshot(snap.id)}>
+                            <Download size={14} /> {t('Tải bản chụp', 'Download snapshot')}
+                          </Button>}
                       <span>{relativeTime(snap.createdAt)}</span>
                     </div>
                   </Td>

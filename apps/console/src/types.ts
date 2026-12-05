@@ -39,6 +39,10 @@ export interface ApprovalDto {
   requiredApprovals: number;
   status: string;
   decisions?: Array<{ decision: string; note?: string; actor?: string; at?: string }>;
+  synchronization?:
+    | { status: 'pending'; reason?: 'target_unavailable' | 'target_changed' | 'dependency_unavailable' | 'version_conflict' }
+    | { status: 'applied'; appliedAt: string };
+  canRetrySync?: boolean;
   createdAt?: string;
   dueAt?: string;
 }

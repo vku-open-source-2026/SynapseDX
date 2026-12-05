@@ -332,7 +332,7 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     const ragDoc = await api(harness, '/v1/capabilities/rag/documents', {
       method: 'POST',
       token: 'user-token',
-      body: { title: 'RAG Spec Doc', sourceType: 'wiki', text: 'Camera AI guideline for Smart Campus' },
+      body: { sourceType: 'wiki', sourceId: wikiPageProj.body.page.id },
     });
     assert.equal(ragDoc.status, 201);
 
@@ -420,15 +420,16 @@ test('relational PK/FK contracts, Poka-Yoke form submit, self-approval block, sn
     assert.ok(Array.isArray(dssExec.body.workloadByAssignee));
     assert.ok(Array.isArray(dssExec.body.byPriority));
     assert.ok(Array.isArray(dssExec.body.items));
-    assert.ok(dssExec.body.sovereignty && typeof dssExec.body.sovereignty.trustScorePct === 'number');
+    assert.equal(dssExec.body.sovereignty.trustScorePct, null);
+    const period = dssTask.body.task.createdAt.slice(0, 7);
 
     const closeRes = await api(harness, '/v1/capabilities/dss/period-close', {
       method: 'POST',
       token: 'user-token',
-      body: { period: '2026-12', slaHours: 48, note: 'Test period close' },
+      body: { period, datasetId: 'tasks', slaHours: 48, note: 'Test period close' },
     });
     assert.equal(closeRes.status, 201, JSON.stringify(closeRes.body));
-    assert.equal(closeRes.body.filename, 'Snapshot_DSS_2026-12.csv');
+    assert.equal(closeRes.body.filename, `Snapshot_DSS_${period}.csv`);
     assert.equal(closeRes.body.paraNodeId, 'res:open-data');
     assert.ok(closeRes.body.sha256);
     assert.ok(String(closeRes.body.csvContent).includes('Xu ly su co he thong'));
