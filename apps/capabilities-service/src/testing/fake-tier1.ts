@@ -1150,6 +1150,11 @@ export class FakeTier1 {
         ...(body?.purpose ? { purpose: String(body.purpose) } : {}), signedAt,
         signer: { kind: claims?.sub ? 'user' : 'service', orgId: org, ...(claims?.sub ? { userId: String(claims.sub) } : {}) },
         keyFingerprint: key.fingerprint, signature: `fake-${randomUUID()}`,
+        timestamp: {
+          type: 'RFC3161', status: 'valid', genTime: signedAt,
+          tsa: 'CN=Fake TSA', hashAlgorithm: 'sha256', messageImprint: payloadHash,
+          token: Buffer.from('fake-tsa-token').toString('base64'),
+        },
       };
       this.signingEnvelopes.set(id, { envelope, org_id: org, key_id: key.id });
       return this.json(res, 201, envelope);
@@ -1177,10 +1182,14 @@ export class FakeTier1 {
       const keyStatus = key?.status || 'revoked';
       const trusted = valid && keyStatus !== 'revoked';
       if (valid && keyStatus === 'revoked') reason = 'key_revoked';
+      const timestamp = (stored.envelope as any).timestamp;
       return this.json(res, 200, {
         valid, trusted, ...(reason ? { reason } : {}), keyId: stored.key_id, keyStatus,
         keyFingerprint: key?.fingerprint, payloadHash: stored.envelope.payloadHash,
         signedAt: stored.envelope.signedAt, signer: stored.envelope.signer,
+        timestampStatus: timestamp?.status || 'none',
+        ...(timestamp?.genTime ? { timestampGenTime: timestamp.genTime } : {}),
+        ...(timestamp?.tsa ? { timestampTsa: timestamp.tsa } : {}),
       });
     }
 

@@ -42,6 +42,7 @@ test('file signatures bind the verified bytes and survive storage changes as unt
     assert.equal(signed.body.payloadHash, `sha256:${file.checksum}`);
     assert.equal(signed.body.status, 'active');
     assert.equal(signed.body.signerKind, 'user');
+    assert.equal(signed.body.timestampStatus, 'valid');
     assert.ok(signed.body.envelope.signature);
 
     const verified = await api(harness, `/v1/capabilities/signatures/${signed.body.id}/verify`, {
@@ -51,6 +52,7 @@ test('file signatures bind the verified bytes and survive storage changes as unt
     assert.equal(verified.body.valid, true);
     assert.equal(verified.body.trusted, true);
     assert.equal(verified.body.resourceMatch, true);
+    assert.equal(verified.body.timestampStatus, 'valid');
 
     // Replace the object: the historical signature stays cryptographically
     // valid, but the current artifact no longer matches and is untrusted.

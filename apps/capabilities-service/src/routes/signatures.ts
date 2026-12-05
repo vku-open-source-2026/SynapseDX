@@ -310,6 +310,10 @@ export function registerSignatureRoutes(app: Express, config: ServiceConfig): vo
       ...(currentHash ? { currentHash } : {}),
       resourceMatch,
       signedAt: record.signedAt,
+      timestampStatus: verification.timestampStatus || record.envelope.timestamp?.status || 'none',
+      ...(verification.timestampGenTime ? { timestampGenTime: verification.timestampGenTime } : {}),
+      ...(verification.timestampTsa ? { timestampTsa: verification.timestampTsa } : {}),
+      ...(verification.timestampError ? { timestampError: verification.timestampError } : {}),
       signature: signatureView(record),
     });
   }));
