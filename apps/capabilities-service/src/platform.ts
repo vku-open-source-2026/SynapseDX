@@ -20,6 +20,7 @@ export const COLLECTIONS = {
   jobs: 'synapsedx_capability_jobs',
   jobRuns: 'synapsedx_capability_job_runs',
   files: 'synapsedx_capability_files',
+  signatures: 'synapsedx_capability_signatures',
   notificationTemplates: 'synapsedx_capability_notification_templates',
   notificationRefs: 'synapsedx_capability_notification_refs',
   notificationPreferences: 'synapsedx_capability_notification_preferences',

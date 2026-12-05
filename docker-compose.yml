@@ -21,6 +21,13 @@ services:
       # config loadable in CI/local so tests can exercise that validation.
       SYNAPSEDX_AUTH_ORG_SLUG: ${SYNAPSEDX_AUTH_ORG_SLUG:-}
       SYNAPSEDX_FILES_BUCKET: ${SYNAPSEDX_FILES_BUCKET:-synapsedx-files}
+      # Tier-1 detached signatures for evidence artifacts. The private key
+      # stays in SynapseOne; Tier-2 stores only the public envelope.
+      SYNAPSEDX_SIGNING_ENABLED: ${SYNAPSEDX_SIGNING_ENABLED:-false}
+      SYNAPSEDX_SIGNING_REQUIRED: ${SYNAPSEDX_SIGNING_REQUIRED:-false}
+      SYNAPSEDX_SIGNING_KEY_ID: ${SYNAPSEDX_SIGNING_KEY_ID:-}
+      SYNAPSEDX_SIGNING_KEY_NAME: ${SYNAPSEDX_SIGNING_KEY_NAME:-synapsedx-evidence}
+      SYNAPSEDX_SIGNING_AUTO_PROVISION: ${SYNAPSEDX_SIGNING_AUTO_PROVISION:-true}
       CORS_ORIGINS: https://synapsecity.sbs,https://sos.synapsecity.sbs,https://synapsedx.sbs,https://cloud.synapsedx.sbs
     expose:
       - "8082"

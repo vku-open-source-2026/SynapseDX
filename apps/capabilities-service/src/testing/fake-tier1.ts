@@ -333,6 +333,12 @@ export class FakeTier1 {
     id?: string; name?: string; prefix?: string; expires_at?: string | null;
     revoked_at?: string | null; last_used_at?: string | null; created_at?: string;
   }>();
+  readonly signingKeys = new Map<string, {
+    id: string; org_id: string; name: string; version: number; algorithm: string;
+    status: string; public_key_pem: string; encrypted_private_key: string; fingerprint: string;
+    created_at: string;
+  }>();
+  readonly signingEnvelopes = new Map<string, { envelope: Json; org_id: string; key_id: string }>();
   failBase = false;
   failGeo = false;
   failLds = false;
@@ -1072,10 +1078,125 @@ export class FakeTier1 {
     if (path === '/v1/inference/decision' && method === 'POST') return this.json(res, 200, { model: 'fake', results: {}, duration_ms: 1 });
     if (path === '/v1/inference/decision/route' && method === 'POST') return this.json(res, 200, { best_choice: Object.keys(body?.choices || {})[0] || 'a', confidence: 0.9, probabilities: {}, model: 'fake', duration_ms: 1 });
 
+    // ---- Tier-1 detached signatures (test double) ----
+    if (path === '/v1/signing/keys' && method === 'POST') {
+      const org = this.signingOrgOf(headers);
+      const name = String(body?.name || '').trim();
+      if (!name) return this.json(res, 400, { error: 'invalid_name' });
+      if ([...this.signingKeys.values()].some((key) => key.org_id === org && key.name === name && key.status === 'active')) {
+        return this.json(res, 409, { error: 'key_name_conflict' });
+      }
+      const version = Math.max(0, ...[...this.signingKeys.values()].filter((key) => key.org_id === org && key.name === name).map((key) => key.version)) + 1;
+      const id = randomUUID();
+      const key = {
+        id, org_id: org, name, version, algorithm: String(body?.algorithm || 'ed25519'),
+        status: 'active', public_key_pem: '-----BEGIN PUBLIC KEY-----\nfake\n-----END PUBLIC KEY-----',
+        encrypted_private_key: 'fake', fingerprint: `sha256:${'f'.repeat(64)}`, created_at: nowIso(),
+      };
+      this.signingKeys.set(id, key);
+      return this.json(res, 201, {
+        id, name, version, algorithm: key.algorithm, status: 'active',
+        publicKeyPem: key.public_key_pem, fingerprint: key.fingerprint, metadata: body?.metadata || {},
+        createdAt: key.created_at,
+      });
+    }
+    if (path === '/v1/signing/keys' && method === 'GET') {
+      const org = this.signingOrgOf(headers);
+      const name = url.searchParams.get('name') || '';
+      const status = url.searchParams.get('status') || '';
+      const items = [...this.signingKeys.values()]
+        .filter((key) => key.org_id === org)
+        .filter((key) => !name || key.name === name)
+        .filter((key) => !status || key.status === status)
+        .map((key) => ({
+          id: key.id, name: key.name, version: key.version, algorithm: key.algorithm,
+          status: key.status, publicKeyPem: key.public_key_pem, fingerprint: key.fingerprint,
+          metadata: {}, createdAt: key.created_at,
+        }));
+      return this.json(res, 200, { items, total: items.length, limit: 50, offset: 0 });
+    }
+    if (path === '/v1/signing/sign' && method === 'POST') {
+      const org = this.signingOrgOf(headers);
+      const keyId = String(body?.keyId || '');
+      const key = keyId
+        ? this.signingKeys.get(keyId)
+        : [...this.signingKeys.values()].find((entry) => entry.org_id === org && entry.name === String(body?.keyName || 'default') && entry.status === 'active');
+      if (!key || key.org_id !== org) return this.json(res, 404, { error: 'key_not_found' });
+      if (key.status !== 'active') return this.json(res, 409, { error: 'key_not_active' });
+      let payloadType = 'hash';
+      let payloadHash = '';
+      if (body?.payloadHash !== undefined) {
+        const raw = String(body.payloadHash).replace(/^sha256:/i, '').toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(raw)) return this.json(res, 400, { error: 'invalid_payload' });
+        payloadHash = `sha256:${raw}`;
+      } else if (body?.payload !== undefined) {
+        payloadType = 'json';
+        payloadHash = `sha256:${createHash('sha256').update(JSON.stringify(body.payload)).digest('hex')}`;
+      } else if (body?.payloadText !== undefined) {
+        payloadType = 'text';
+        payloadHash = `sha256:${createHash('sha256').update(String(body.payloadText)).digest('hex')}`;
+      } else if (body?.payloadBase64 !== undefined) {
+        payloadType = 'base64';
+        payloadHash = `sha256:${createHash('sha256').update(Buffer.from(String(body.payloadBase64), 'base64')).digest('hex')}`;
+      } else {
+        return this.json(res, 400, { error: 'invalid_payload' });
+      }
+      const id = `sig_${randomUUID()}`;
+      const signedAt = nowIso();
+      const claims = this.claimsOf(headers);
+      const envelope = {
+        version: 1, id, keyId: key.id, keyName: key.name, keyVersion: key.version,
+        algorithm: key.algorithm, canonicalization: 'JCS', payloadType, payloadHash,
+        ...(body?.purpose ? { purpose: String(body.purpose) } : {}), signedAt,
+        signer: { kind: claims?.sub ? 'user' : 'service', orgId: org, ...(claims?.sub ? { userId: String(claims.sub) } : {}) },
+        keyFingerprint: key.fingerprint, signature: `fake-${randomUUID()}`,
+      };
+      this.signingEnvelopes.set(id, { envelope, org_id: org, key_id: key.id });
+      return this.json(res, 201, envelope);
+    }
+    if (path === '/v1/signing/verify' && method === 'POST') {
+      const org = this.signingOrgOf(headers);
+      const envelope = (body?.envelope || body) as Json;
+      const stored = this.signingEnvelopes.get(String(envelope?.id || ''));
+      if (!stored || stored.org_id !== org) return this.json(res, 404, { valid: false, error: 'signature_not_found' });
+      const key = this.signingKeys.get(stored.key_id);
+      let valid = true;
+      let reason: string | undefined;
+      if (body?.payloadHash !== undefined) {
+        const raw = String(body.payloadHash).replace(/^sha256:/i, '').toLowerCase();
+        if (`sha256:${raw}` !== stored.envelope.payloadHash) { valid = false; reason = 'payload_mismatch'; }
+      }
+      if (body?.payload !== undefined) {
+        const hash = `sha256:${createHash('sha256').update(JSON.stringify(body.payload)).digest('hex')}`;
+        if (hash !== stored.envelope.payloadHash) { valid = false; reason = 'payload_mismatch'; }
+      }
+      if (body?.payloadText !== undefined) {
+        const hash = `sha256:${createHash('sha256').update(String(body.payloadText)).digest('hex')}`;
+        if (hash !== stored.envelope.payloadHash) { valid = false; reason = 'payload_mismatch'; }
+      }
+      const keyStatus = key?.status || 'revoked';
+      const trusted = valid && keyStatus !== 'revoked';
+      if (valid && keyStatus === 'revoked') reason = 'key_revoked';
+      return this.json(res, 200, {
+        valid, trusted, ...(reason ? { reason } : {}), keyId: stored.key_id, keyStatus,
+        keyFingerprint: key?.fingerprint, payloadHash: stored.envelope.payloadHash,
+        signedAt: stored.envelope.signedAt, signer: stored.envelope.signer,
+      });
+    }
+
     if (path === '/health' && method === 'GET') return this.json(res, 200, { status: 'ok' });
     if (path === '/ready' && method === 'GET') return this.json(res, 200, { status: 'ready' });
 
     this.json(res, 404, { error: 'not_found', path });
+  }
+
+  private signingOrgOf(headers: Record<string, string>): string {
+    const apiKey = headers['x-api-key'] || '';
+    const record = apiKey ? this.apiKeys.get(apiKey) : undefined;
+    if (record?.org_id) return record.org_id;
+    const claims = this.claimsOf(headers);
+    if (claims?.org) return String(claims.org);
+    return 'org-a';
   }
 
   private handleWarehouse(method: string, path: string, _url: URL, body: any, res: ServerResponse): void {

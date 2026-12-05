@@ -98,6 +98,15 @@ export interface ServiceConfig {
   filesPrefix: string;
   /** SynapseOCS bucket for Tier-2 file bytes (never the process filesystem). */
   filesBucket: string;
+  /** Tier-1 detached signatures for evidence artifacts (period close, files). */
+  signingEnabled: boolean;
+  /** Fail a closed period when the signature cannot be produced. */
+  signingRequired: boolean;
+  /** Existing key id; when absent the service resolves/provisions by name. */
+  signingKeyId?: string;
+  signingKeyName: string;
+  /** Key provisioning is only attempted with a process credential. */
+  signingAutoProvision: boolean;
   /** OCR engine for file-backed OCR jobs: `tesseract` (local CLI) or `off`. */
   ocrEngine: 'tesseract' | 'off';
   /** Tesseract language packs, joined with `+` (for example `vie+eng`). */
@@ -410,6 +419,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
   if (env.NODE_ENV === 'production' && !authOrgSlug) {
     throw new Error('SYNAPSEDX_AUTH_ORG_SLUG is required in production');
   }
+  const signingEnabled = boolValue(env.SYNAPSEDX_SIGNING_ENABLED);
+  const signingRequired = boolValue(env.SYNAPSEDX_SIGNING_REQUIRED);
+  const signingKeyName = env.SYNAPSEDX_SIGNING_KEY_NAME?.trim() || 'synapsedx-evidence';
+  if (!/^[A-Za-z0-9._:-]{1,64}$/.test(signingKeyName)) {
+    throw new Error('SYNAPSEDX_SIGNING_KEY_NAME must match [A-Za-z0-9._:-]{1,64}');
+  }
+  const signingKeyId = env.SYNAPSEDX_SIGNING_KEY_ID?.trim() || undefined;
+  if (signingKeyId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(signingKeyId)) {
+    throw new Error('SYNAPSEDX_SIGNING_KEY_ID must be a UUID');
+  }
+  if (signingRequired && !signingEnabled) {
+    throw new Error('SYNAPSEDX_SIGNING_REQUIRED=true requires SYNAPSEDX_SIGNING_ENABLED=true');
+  }
   const authPasswordlessEnabled = boolValue(env.SYNAPSEDX_AUTH_PASSWORDLESS);
   if (authPasswordlessEnabled && env.NODE_ENV === 'production') {
     throw new Error('SYNAPSEDX_AUTH_PASSWORDLESS is forbidden in production');
@@ -465,6 +487,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     filesPresignTtlSeconds: intValue(env.SYNAPSEDX_FILES_PRESIGN_TTL_SECONDS, 900, 1, 604800),
     filesPrefix,
     filesBucket,
+    signingEnabled,
+    signingRequired,
+    ...(signingKeyId ? { signingKeyId } : {}),
+    signingKeyName,
+    signingAutoProvision: boolValue(env.SYNAPSEDX_SIGNING_AUTO_PROVISION, true),
     ocrEngine: ocrEngineValue(env.SYNAPSEDX_OCR_ENGINE),
     ocrLanguages: ocrLanguagesValue(env.SYNAPSEDX_OCR_LANGUAGES),
     tesseractBin: env.SYNAPSEDX_TESSERACT_BIN?.trim() || 'tesseract',

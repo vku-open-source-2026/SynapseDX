@@ -6,6 +6,13 @@ Keep a Changelog format and version tags use Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **Evidence signatures on Tier-1 keys.** Files, legal dataset snapshots,
+  reports, approvals and inline payloads can be signed through
+  `POST /v1/capabilities/signatures`; verification re-reads the current object,
+  reports `resource_changed` after tampering, and keeps a revocation trail.
+  DSS period close signs both CSV and PDF artifacts idempotently, and the Drive
+  file panel exposes sign/verify/revoke with the signer, timestamp and key.
+  Private keys remain in SynapseOne IAM; Tier-2 stores only public envelopes.
 - **Personalised workspace icons.** The SynapseDX Common workspace sidebar now
   gives every page, module and section tab a semantic icon, with distinct City
   and SOS defaults (Building versus Siren, company mailbox versus dispatch

@@ -88,9 +88,10 @@ async function verifiedDssBytes(client: WriteContext['client'], file: DssStoredF
   return bytes;
 }
 
-export async function closeDssPeriod({ client, principal }: WriteContext, config: ServiceConfig,
+export async function closeDssPeriod(context: WriteContext, config: ServiceConfig,
   selection: Selection, rows: Record<string, unknown>[], correlationId: string,
   note = 'Chốt kỳ dữ liệu chuẩn DX-OS Chương 7.2.4', options: CloseOptions = {}) {
+  const { client, principal } = context;
   const tenant = principal.tenantKey;
   const { previewFingerprint, supersedesFileId, correctionReason } = options;
   const scope = JSON.stringify([tenant, selection]);
@@ -192,7 +193,30 @@ export async function closeDssPeriod({ client, principal }: WriteContext, config
     details: { ...selection, fileId: f.id, filename: f.filename, pdfFileId: pdf.file.id, sha256: f.checksumSha256,
       pdfSha256: pdf.file.checksumSha256, rowCount: f.rowCount, attestedBy: f.attestedBy, note: f.note,
       ...(f.previewFingerprint ? { previewFingerprint: f.previewFingerprint } : {}), ...correction } }, 'dss-' + key);
+  const signatures: Array<{ fileId: string; signatureId: string; keyId?: string }> = [];
+  if (config.signingEnabled) {
+    const { createSignatureRecord } = await import('./signatures');
+    for (const artifact of [f, pdf.file]) {
+      try {
+        const signed = await createSignatureRecord(context, config, {
+          kind: 'file',
+          target: {
+            payloadHash: `sha256:${String(artifact.checksumSha256).toLowerCase()}`,
+            resourceId: artifact.id,
+            label: artifact.filename,
+          },
+          purpose: `dss-period-close:${selection.period}`,
+          idempotencyKey: `dss-close:${artifact.id}`,
+        });
+        signatures.push({ fileId: artifact.id, signatureId: signed.record.id, keyId: signed.record.envelope.keyId });
+      } catch (error) {
+        if (config.signingRequired) throw error;
+        console.warn(`[synapsedx] DSS artifact ${artifact.id} was sealed without a signature: ${(error as Error).message}`);
+      }
+    }
+  }
   return { fileId: f.id, filename: f.filename, sha256: f.checksumSha256, csvContent: csvBytes.toString('utf8'),
     pdfFileId: pdf.file.id, pdfFilename: pdf.file.filename, pdfSha256: pdf.file.checksumSha256, period: selection.period,
-    paraNodeId: f.paraNodeId, rowCount: f.rowCount, attestedBy: f.attestedBy, attestedAt: f.attestedAt, replayed: csv.replayed, ...correction };
+    paraNodeId: f.paraNodeId, rowCount: f.rowCount, attestedBy: f.attestedBy, attestedAt: f.attestedAt, replayed: csv.replayed,
+    ...(signatures.length ? { signatures } : {}), ...correction };
 }

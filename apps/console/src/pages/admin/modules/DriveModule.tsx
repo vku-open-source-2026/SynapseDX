@@ -10,6 +10,7 @@ import {
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { downloadParaItem, ParaItemPreview, type ParaSourceItem } from '../../../components/workspaces/ParaItemPreview';
+import { FileSignaturePanel } from '../../../components/workspaces/FileSignaturePanel';
 import { api } from '../../../lib/api';
 import { formatApiError, httpClient } from '../../../lib/httpClient';
 import { paraWorkspaceHref } from '../../../lib/para-search';
@@ -622,6 +623,7 @@ export function DriveModule({
                   {activeItem.canMove && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'moveItem', item: activeItem })}><FolderInput size={15} /> Di chuyển</Button>}
                 </div>
               </header>
+              {activeItem.kind === 'file' && !activeItem.storageKind && <FileSignaturePanel fileId={activeItem.id} />}
               <ParaItemPreview key={itemKey(activeItem)} item={activeItem} product={productScope} admin={mode === 'admin'} />
               {activeItem.kind === 'dataset' && onOpenDataset &&
                 <Button type="button" className="mt-3" onClick={() => onOpenDataset(activeItem.id)}>Mở bảng công việc</Button>}

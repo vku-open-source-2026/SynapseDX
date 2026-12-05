@@ -602,6 +602,34 @@ must be followed by `/complete` so metadata/checksum stay authoritative. The
 reference gateway/nginx cap request bodies at 25 MiB; keep
 `SYNAPSEDX_FILES_MAX_BYTES` at or below that, or raise the edge limit too.
 
+## Digital signatures
+
+Tier-2 never holds a private key. The Tier-1 IAM signing service produces a
+detached JCS/Ed25519 envelope over a SHA-256 digest; Tier-2 stores the public
+envelope next to the artifact, verifies the current bytes and keeps a
+revocation trail. See the Tier-1 `/v1/signing` contract in the SynapseOne API
+reference.
+
+Enable with `SYNAPSEDX_SIGNING_ENABLED=true` (and a process credential). The
+deployment key is resolved by `SYNAPSEDX_SIGNING_KEY_ID` or
+`SYNAPSEDX_SIGNING_KEY_NAME` (default `synapsedx-evidence`); a process
+credential may provision it once (`SYNAPSEDX_SIGNING_AUTO_PROVISION=true`).
+Set `SYNAPSEDX_SIGNING_REQUIRED=true` only when a period close must fail if the
+signature cannot be produced.
+
+| Method | Route | Auth | Description |
+| --- | --- | --- | --- |
+| POST | `/v1/capabilities/signatures` | write | `{kind: "file"\|"dataset-snapshot"\|"report"\|"approval"\|"payload", resourceId?, payload?, purpose?, keyId?, keyName?}` → `201` signature record. For a file the server re-reads the bytes and checks the stored SHA-256 before signing. Supports `Idempotency-Key`. |
+| GET | `/v1/capabilities/signatures` | verified | Tenant list (`kind`, `status`, `resourceId`, pagination). |
+| GET | `/v1/capabilities/signatures/:id` | verified | Signature record plus the signed JSON snapshot (non-file kinds). |
+| POST | `/v1/capabilities/signatures/:id/verify` | verified | `{valid, trusted, reason?, payloadHash, currentHash?, resourceMatch, signature}`. `trusted:false` when the key was revoked, the signature was revoked, or the current artifact no longer matches. |
+| POST | `/v1/capabilities/signatures/:id/revoke` | write | `{reason}` → marks the record `revoked`; requires the signer or an organization administrator. |
+
+DSS period close (`POST /v1/capabilities/dss/period-close`) signs both the CSV
+and PDF artifacts after `verifiedDssBytes` succeeds and returns
+`signatures: [{fileId,signatureId,keyId}]`. The signing step is idempotent per
+artifact, so a retry reuses the existing signature record.
+
 ## Notifications
 
 Tier-2 owns templates and product-scoped preferences; Tier-1 owns delivery,

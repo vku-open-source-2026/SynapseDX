@@ -10,6 +10,7 @@ import { resetKttvScheduleStateForTests } from '../kttv-schedule';
 import { ServiceConfig, loadConfig } from '../config';
 import { resetLicenseCache } from '../licenses';
 import { resetEmbeddingProviderCache } from '../rag';
+import { resetSigningStateForTests } from '../signing';
 import { FakeTier1, FakeTier1Options } from './fake-tier1';
 
 export interface Harness {
@@ -40,6 +41,7 @@ export async function startHarness(
   resetWorkspaceCachesForTests();
   resetEventStreamStateForTests();
   resetKttvScheduleStateForTests();
+  resetSigningStateForTests();
   const fake = new FakeTier1({
     ...fakeOptions,
     tokens: {
