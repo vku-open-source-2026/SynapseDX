@@ -47,8 +47,12 @@ test('DSS parses model output and retains only source-grounded suggestions', asy
     assert.deepEqual(result.body.tasks, [{ title: 'Kiểm tra tủ điện', priority: 5, quote: 'Kiểm tra tủ điện trong ngày' }]);
     assert.equal(harness.fake.chatRequests.length, 1);
     assert.equal(harness.fake.chatRequests[0].tools, undefined);
+    process.env.FAKE_TIER1_CHAT_REPLY = JSON.stringify([{ title: 'Việc A', quote: 'Việc A', priority: 2 }]);
+    const array = await api(harness, path, { method: 'POST', token: 'read-token', body: { text: 'Việc A' } });
+    assert.deepEqual(array.body.tasks, [{ title: 'Việc A', quote: 'Việc A', priority: 2 }]);
     process.env.FAKE_TIER1_CHAT_REPLY = 'plain text';
     assert.equal((await api(harness, path, { method: 'POST', token: 'read-token', body: { text: 'Việc A' } })).status, 502);
+    assert.equal(harness.fake.chatRequests.length, 4);
   } finally {
     if (env === undefined) delete process.env.FAKE_TIER1_CHAT_REPLY;
     else process.env.FAKE_TIER1_CHAT_REPLY = env;

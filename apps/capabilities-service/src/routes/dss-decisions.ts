@@ -18,14 +18,19 @@ const EXTRACTION_INSTRUCTION = [
 ].join(' ');
 
 function parseTasks(content: string, source: string) {
-  const json = content.trim().replace(/^\`\`\`(?:json)?\s*([\s\S]*?)\s*\`\`\`$/i, '$1');
-  let result: { tasks?: unknown[] };
-  try { result = JSON.parse(json); } catch { throw apiError(502, 'upstream_unavailable', 'SynapseOne returned invalid task JSON'); }
-  if (!Array.isArray(result?.tasks) || result.tasks.length > 12) {
-    throw apiError(502, 'upstream_unavailable', 'SynapseOne returned an invalid task list');
-  }
+  const trimmed = content.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i, '');
+  // The SynapseOne router can select providers that wrap JSON in a code fence
+  // or return the task list itself rather than the requested object envelope.
+  const fenced = trimmed.match(/\`\`\`(?:json)?\s*([\s\S]*?)\s*\`\`\`/i);
+  let decoded: unknown;
+  try { decoded = JSON.parse(fenced?.[1] ?? trimmed); } catch { return null; }
+  const envelope = decoded as { tasks?: unknown; title?: unknown; quote?: unknown } | null;
+  const items: unknown[] | null = Array.isArray(decoded) ? decoded :
+    Array.isArray(envelope?.tasks) ? envelope.tasks :
+    typeof envelope?.title === 'string' && typeof envelope.quote === 'string' ? [decoded] : null;
+  if (!items) return null;
   const titles = new Set<string>();
-  return result.tasks.flatMap(raw => {
+  const tasks = items.slice(0, 12).flatMap(raw => {
     const row = raw as { title?: unknown; quote?: unknown; priority?: unknown } | null;
     if (!row || typeof row.title !== 'string' || typeof row.quote !== 'string' || row.title.length > 180) return [];
     const title = row.title.trim();
@@ -36,6 +41,7 @@ function parseTasks(content: string, source: string) {
       ? row.priority : 3;
     return [{ title, quote, priority }];
   });
+  return { tasks, missingGrounding: items.length > 0 && !tasks.length };
 }
 
 export function registerDssDecisionRoutes(app: Express, config: ServiceConfig): void {
@@ -58,19 +64,27 @@ export function registerDssDecisionRoutes(app: Express, config: ServiceConfig): 
     const { client: dataClient, principal } = await authenticatedReadContext(req, config);
     const source = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!source || source.length > 8000) throw apiError(400, 'invalid_request', 'text must contain 1–8000 characters');
-    const client = serviceClient(config, 60_000);
-    const result = await client.inference.chat([
-      { role: 'system', content: EXTRACTION_INSTRUCTION },
-      { role: 'user', content: source },
-    ], { temperature: 0, max_tokens: 1800 });
-    const content = result.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') throw apiError(502, 'upstream_unavailable', 'SynapseOne did not return task text');
-    const tasks = parseTasks(content, source);
+    const client = serviceClient(config, 40_000);
+    const infer = async (instruction: string) => {
+      const result = await client.inference.chat([
+        { role: 'system', content: instruction },
+        { role: 'user', content: source },
+      ], { temperature: 0, max_tokens: 1800 });
+      const content = result.choices?.[0]?.message?.content;
+      return { model: result.model, parsed: typeof content === 'string' ? parseTasks(content, source) : null };
+    };
+    let answer = await infer(EXTRACTION_INSTRUCTION);
+    if (!answer.parsed || answer.parsed.missingGrounding) {
+      answer = await infer(EXTRACTION_INSTRUCTION +
+        ' Start with {"tasks":[ and end with ]}. Double-check every quote against the input character for character. Return {"tasks":[]} if none apply.');
+    }
+    if (!answer.parsed) throw apiError(502, 'upstream_unavailable', 'SynapseOne did not return a usable task list');
+    const { tasks } = answer.parsed;
     await recordAudit(dataClient, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'dss.extract_tasks',
-      correlationId: correlationIdOf(req), details: { model: result.model, groundedCount: tasks.length, demo: req.body?.demo === true },
+      correlationId: correlationIdOf(req), details: { model: answer.model, groundedCount: tasks.length, demo: req.body?.demo === true },
     });
     res.setHeader('cache-control', 'no-store');
-    res.json({ model: result.model, tasks });
+    res.json({ model: answer.model, tasks });
   }));
 }
