@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useMutation } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api } from '../../lib/api';
+import { formatApiError } from '../../lib/httpClient';
+import { Button, Card, inputClassName, selectClassName } from '../ui';
+
+export type DecisionTask = { id: string; title: string; assignee?: string; priority: number; overdue?: boolean; skills?: string[] };
+type DecisionDataset = { id: string; name: string };
+type Extracted = { title: string; quote: string; priority: number };
+type Resource = { id: string; name: string; capacity: string; skills: string; available: boolean };
+type Allocation = {
+  algorithm: 'grasp'; seed: number; assignedCount: number; demandCount: number;
+  resourceUsage: Array<{ resourceId: string; used: number; capacity: number }>;
+  assignments: Array<{ demandId: string; resourceId: string }>;
+  unassigned: Array<{ demandId: string; reason: 'capacity' | 'no_resource' | 'skills' | 'distance' }>;
+};
+
+const ROOT = '/v1/capabilities/dss';
+const LIMIT = 200;
+const reasons = {
+  capacity: 'Chưa tìm được suất phù hợp', no_resource: 'Chưa có nguồn lực khả dụng', skills: 'Thiếu kỹ năng phù hợp', distance: 'Vượt giới hạn khoảng cách',
+};
+const parseSkills = (text: string) => [...new Set(text.split(',').map(value => value.trim()).filter(Boolean))];
+const emptyResource = (): Resource => ({ id: crypto.randomUUID(), name: '', capacity: '', skills: '', available: true });
+const asText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+const byPriority = (task: DecisionTask) => Math.min(5, task.priority + Number(Boolean(task.overdue)));
+
+export function decisionPriority(value: unknown) {
+  switch (String(value ?? '').toLowerCase()) {
+    case 'critical':
+    case 'urgent':
+    case '5': return 5;
+    case 'high':
+    case 'severe':
+    case '4': return 4;
+    case 'low':
+    case '2': return 2;
+    case 'minor':
+    case '1': return 1;
+    default: return 3;
+  }
+}
+
+export function decisionSkills(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(asText).filter(Boolean);
+  return parseSkills(asText(value));
+}
+
+export function DssDecisionPanel({ sourceLabel, tasks, resourceDatasets = [], demo = false }: {
+  sourceLabel: string; tasks: DecisionTask[]; resourceDatasets?: DecisionDataset[]; demo?: boolean;
+}) {
+  const [resources, setResources] = useState<Resource[]>([]);
+  const [resourceDataset, setResourceDataset] = useState('');
+  const [text, setText] = useState('');
+  const [accepted, setAccepted] = useState<DecisionTask[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [retainAssignee, setRetainAssignee] = useState(true);
+  const sorted = [...tasks].sort((a, b) => byPriority(b) - byPriority(a) || Number(Boolean(b.overdue)) - Number(Boolean(a.overdue)));
+  const demandsById = new Map([...sorted, ...accepted].map(task => [task.id, task]));
+  const demands = [...demandsById.values()];
+  const allocationTasks = selected.length ? demands.filter(item => selected.includes(item.id)) : demands;
+  const validResources = resources.length > 0 && resources.some(row => row.available) && resources.every(row =>
+    row.name.trim() && /^\d+$/.test(row.capacity) && +row.capacity >= 1 && +row.capacity <= 20);
+
+  const loadResources = useMutation({
+    mutationFn: async () => {
+      const response = await api.get<{ items: Array<{ id: string; data?: Record<string, unknown>; payload?: Record<string, unknown> }> }>(
+        '/v1/capabilities/datasets/' + encodeURIComponent(resourceDataset) + '/records?limit=100');
+      return response.items.map(item => {
+        const row = item.data ?? item.payload ?? {};
+        const rawCapacity = row.capacity ?? row.maxConcurrent;
+        const capacity = typeof rawCapacity === 'number' && Number.isInteger(rawCapacity) && rawCapacity >= 1 && rawCapacity <= 20
+          ? String(rawCapacity) : '';
+        const status = asText(row.status).toLowerCase();
+        return {
+          id: crypto.randomUUID(), name: asText(row.name ?? row.title ?? row.code) || item.id,
+          capacity, skills: decisionSkills(row.skills).join(', '),
+          available: row.available === true || (row.available !== false && ['available', 'ready', 'idle'].includes(status)),
+        };
+      });
+    },
+    onSuccess: rows => {
+      setResources(rows);
+      suggest.reset();
+    },
+  });
+  const extract = useMutation({
+    mutationFn: () => api.post<{ model?: string; tasks: Extracted[] }>(ROOT + '/extract-tasks', { text, demo }),
+  });
+  const suggest = useMutation({
+    mutationFn: async () => {
+      const result = await api.post<Allocation>(ROOT + '/resource-suggestions', {
+        resources: resources.map(row => ({ id: row.id, capacity: Number(row.capacity), skills: parseSkills(row.skills), available: row.available })),
+        demands: allocationTasks.map(row => ({ id: row.id, priority: byPriority(row), requiredSkills: row.skills })),
+        options: { costMatrix: allocationTasks.map(task => resources.map(resource => retainAssignee && task.assignee &&
+          task.assignee.trim().toLowerCase() !== resource.name.trim().toLowerCase() ? 1 : 0)) },
+        seed: 42, demo,
+      });
+      return { result, titles: new Map(allocationTasks.map(task => [task.id, task.title])),
+        names: new Map(resources.map(resource => [resource.id, resource.name])) };
+    },
+  });
+  const allocation = suggest.data;
+  const addExtracted = (task: Extracted) => {
+    setAccepted(current => [...current, { id: 'reviewed-' + crypto.randomUUID(), title: task.title, priority: task.priority }]);
+    suggest.reset();
+  };
+  const editResource = (id: string, patch: Partial<Resource>) => {
+    setResources(current => current.map(row => row.id === id ? { ...row, ...patch } : row));
+    suggest.reset();
+  };
+  const selectTask = (id: string) => {
+    setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+    suggest.reset();
+  };
+
+  return <Card className="space-y-3 p-4 print:hidden">
+    <h2 className="font-semibold">Gợi ý xử lý và phân bổ công việc</h2>
+    <p className="text-sm text-dx-muted">Nguồn công việc {sourceLabel || 'Dataset đang chọn'}{demo ? ' · Dữ liệu mô phỏng' : ''}. Phương án dành cho người điều phối xem xét.</p>
+    <details className="rounded-lg border border-dx-line p-3">
+      <summary className="cursor-pointer text-sm font-semibold">Xếp thứ tự công việc từ dữ liệu có cấu trúc</summary>
+      <p className="mt-2 text-sm text-dx-muted">Việc quá hạn tăng một mức ưu tiên, tối đa 5. Có thể chọn các việc cần phân bổ.</p>
+      {demands.length < 1 ? <p className="mt-2 text-sm">Chưa có công việc mở trong nguồn này.</p> : <ul className="mt-2 max-h-60 divide-y divide-dx-line overflow-auto">
+        {demands.map(item => <li key={item.id} className="py-2 text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={selected.includes(item.id)} onChange={() => selectTask(item.id)} />
+            <span>{item.title} · Ưu tiên {byPriority(item)}{item.overdue ? ' · Quá hạn' : ''}{item.skills?.length ? ' · ' + item.skills.join(', ') : ''}</span>
+          </label>
+        </li>)}
+      </ul>}
+    </details>
+    <details className="rounded-lg border border-dx-line p-3">
+      <summary className="cursor-pointer text-sm font-semibold">Trích công việc từ nội dung phi cấu trúc</summary>
+      <label className="mt-3 block text-sm">Biên bản, yêu cầu hoặc nhật ký
+        <textarea className={inputClassName + ' mt-1 w-full'} rows={4} maxLength={8000} value={text}
+          onChange={event => { setText(event.target.value); extract.reset(); }} />
+      </label>
+      <Button variant="primary" disabled={!text.trim() || extract.isPending} onClick={() => extract.mutate()}>
+        {extract.isPending ? 'SynapseOne đang trích xuất…' : 'Trích xuất bằng mô hình SynapseOne'}
+      </Button>
+      {extract.isError && <p className="mt-2 text-sm" role="alert">{formatApiError(extract.error)}</p>}
+      {extract.data && <div className="mt-2 space-y-2 text-sm">
+        {extract.data.model && <p className="text-dx-muted">Mô hình {extract.data.model}</p>}
+        {!extract.data.tasks.length && <p>Chưa tìm được việc có trích dẫn trong nội dung nguồn.</p>}
+        {extract.data.tasks.map(task => <div key={task.title} className="rounded-lg bg-dx-subtle p-3">
+          <p className="font-semibold">{task.title} · Ưu tiên {task.priority}</p>
+          <blockquote className="mt-1 whitespace-pre-wrap break-words text-dx-muted">{task.quote}</blockquote>
+          <Button variant="ghost" disabled={accepted.some(item => item.title === task.title)} onClick={() => addExtracted(task)}>
+            Thêm vào phương án
+          </Button>
+        </div>)}
+      </div>}
+    </details>
+    <details className="rounded-lg border border-dx-line p-3">
+      <summary className="cursor-pointer text-sm font-semibold">Phân bổ nguồn lực bằng GRASP</summary>
+      <p className="mt-2 text-sm text-dx-muted">Xác nhận số việc đồng thời, trạng thái và kỹ năng của nguồn lực. Thuật toán ưu tiên xếp được nhiều việc rồi xét độ ưu tiên, chi phí đổi người và độ cân tải.</p>
+      {!demo && resourceDatasets.length > 0 && <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="text-sm">Dataset nguồn lực
+          <select className={selectClassName + ' mt-1 block'} value={resourceDataset} onChange={event => setResourceDataset(event.target.value)}>
+            <option value="">Chọn dataset</option>
+            {resourceDatasets.map(dataset => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}
+          </select>
+        </label>
+        <Button variant="ghost" disabled={!resourceDataset || loadResources.isPending} onClick={() => loadResources.mutate()}>
+          {loadResources.isPending ? 'Đang tải…' : 'Nạp danh sách nguồn lực'}
+        </Button>
+        {loadResources.isError && <p role="alert" className="text-sm">{formatApiError(loadResources.error)}</p>}
+        {loadResources.isSuccess && !loadResources.data.length && <p className="text-sm">Dataset chưa có bản ghi nguồn lực.</p>}
+      </div>}
+      <div className="mt-3 space-y-3">
+        {resources.map((row, index) => <fieldset key={row.id} className="grid gap-2 rounded-lg bg-dx-subtle p-3 sm:grid-cols-[1.5fr_1fr_1.5fr]">
+          <legend className="px-1 text-sm font-medium">Nguồn lực {index + 1}</legend>
+          <label className="text-sm">Tên hoặc mã nguồn lực<input className={inputClassName + ' mt-1 w-full'} maxLength={120}
+            value={row.name} onChange={event => editResource(row.id, { name: event.target.value })} /></label>
+          <label className="text-sm">Số việc đồng thời<input className={inputClassName + ' mt-1 w-full'} type="number" min={1} max={20}
+            value={row.capacity} onChange={event => editResource(row.id, { capacity: event.target.value })} /></label>
+          <label className="text-sm">Kỹ năng, cách nhau bằng dấu phẩy<input className={inputClassName + ' mt-1 w-full'}
+            value={row.skills} onChange={event => editResource(row.id, { skills: event.target.value })} /></label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={row.available} onChange={event => editResource(row.id, { available: event.target.checked })} /> Khả dụng
+          </label>
+          <Button variant="ghost" onClick={() => { setResources(current => current.filter(item => item.id !== row.id)); suggest.reset(); }}>Xóa nguồn lực</Button>
+        </fieldset>)}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button variant="ghost" disabled={resources.length >= LIMIT} onClick={() => {
+          setResources(current => [...current, emptyResource()]); suggest.reset();
+        }}>Thêm nguồn lực</Button>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={retainAssignee} onChange={event => { setRetainAssignee(event.target.checked); suggest.reset(); }} /> Ưu tiên giữ người đang phụ trách
+        </label>
+      </div>
+      <p className="mt-3 text-sm text-dx-muted">{allocationTasks.length} việc trong phương án. {selected.length ? 'Dùng danh sách đã chọn.' : 'Dùng toàn bộ việc mở.'}</p>
+      {allocationTasks.length > LIMIT && <p className="text-sm">Chọn tối đa {LIMIT} việc để chạy một phương án.</p>}
+      <Button className="mt-2" variant="primary" disabled={!validResources || !allocationTasks.length || allocationTasks.length > LIMIT || suggest.isPending}
+        onClick={() => suggest.mutate()}>{suggest.isPending ? 'Đang tìm phương án…' : 'Chạy gợi ý phân bổ'}</Button>
+      {suggest.isError && <p role="alert" className="mt-2 text-sm">{formatApiError(suggest.error)}</p>}
+      {allocation && <div className="mt-3 space-y-2 text-sm">
+        <p role="status" className="font-semibold">Đã gợi ý {allocation.result.assignedCount}/{allocation.result.demandCount} việc · GRASP</p>
+        <ul className="space-y-1">{allocation.result.resourceUsage.map(row => <li key={row.resourceId}>{allocation.names.get(row.resourceId)} · {row.used}/{row.capacity} suất</li>)}</ul>
+        <ul className="divide-y divide-dx-line">{allocation.result.assignments.map(row => <li key={row.demandId} className="py-1">
+          {allocation.titles.get(row.demandId)} → {allocation.names.get(row.resourceId)}</li>)}
+          {allocation.result.unassigned.map(row => <li key={row.demandId} className="py-1 text-dx-muted">
+            {allocation.titles.get(row.demandId)} · {reasons[row.reason]}</li>)}</ul>
+      </div>}
+    </details>
+  </Card>;
+}

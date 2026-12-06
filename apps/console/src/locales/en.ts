@@ -211,6 +211,7 @@ export const en: Messages = {
   },
   shell: {
     nav: {
+      hpdi: 'HPDI assessments',
       overview: 'Overview',
       datasets: 'Datasets',
       warehouse: 'Warehouse',

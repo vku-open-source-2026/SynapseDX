@@ -187,8 +187,8 @@ function DssReference({ scope }: { scope?: string }) {
   </section>;
 }
 
-function AssessmentHistory({ history, offset, setOffset }: {
-  history?: HistoryPage; offset: number; setOffset: (offset: number) => void;
+function AssessmentHistory({ history, offset, setOffset, onShare }: {
+  history?: HistoryPage; offset: number; setOffset: (offset: number) => void; onShare?: (id: string) => void;
 }) {
   if (!history) return null;
   return <section className={panel}>
@@ -199,6 +199,7 @@ function AssessmentHistory({ history, offset, setOffset }: {
       <p className="mt-2 break-words">{HPDI_PROFILES[item.profile]} · {item.industry} · {item.methodVersion}</p>
       <p className="break-words">Nguồn DTI {item.dtiSource}</p>
       <p className="break-words text-dx-muted">Người lưu {item.createdBy} · {new Date(item.createdAt).toLocaleString('vi-VN')}</p>
+      {onShare && <button type="button" className={action + ' mt-2'} onClick={() => onShare(item.id)}>Chia sẻ hồ sơ vào DSS đã chọn</button>}
       {HPDI_AXES.map(({ key, title }, index) => {
         const axis = item.axes[key];
         const { earned, max } = summarizeHpdiCriteria(axis.criteria);
@@ -219,7 +220,7 @@ function AssessmentHistory({ history, offset, setOffset }: {
   </section>;
 }
 
-export function HpdiDashboard({ draftScope }: { draftScope?: string }) {
+export function HpdiDashboard({ draftScope, onShare }: { draftScope?: string; onShare?: (id: string) => void }) {
   const draftKey = draftScope ? 'synapsedx.hpdi.v2:' + draftScope : undefined;
   const [draft, setDraft] = useState(() => loadDraft(draftKey));
   const [legacy] = useState(() => loadLegacyDraft(draftScope));
@@ -333,7 +334,7 @@ export function HpdiDashboard({ draftScope }: { draftScope?: string }) {
           </div>
           {draftScope && history.isPending && <p className={panel + ' text-sm'} role="status">Đang tải hồ sơ của tổ chức…</p>}
           {history.isError && <p role="alert" className={panel + ' text-sm'}>{formatApiError(history.error)}</p>}
-          <AssessmentHistory history={history.data} offset={offset} setOffset={setOffset} />
+          <AssessmentHistory history={history.data} offset={offset} setOffset={setOffset} onShare={onShare} />
         </> : <>
           <section className={panel}>
             <h2 className="font-semibold">Ba câu hỏi về vận hành thực tế</h2>

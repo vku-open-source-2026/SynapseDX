@@ -20,6 +20,7 @@
  * lexicographic order is preserved under residual rerouting. Priority therefore
  * never buys a more expensive assignment and never reduces the served count.
  */
+import { graspAssignment } from './dss-allocation';
 import { apiError } from './errors';
 
 export const OPTIMIZATION_LIMITS = {
@@ -564,7 +565,20 @@ class MinCostFlow {
  * `invalid_cost_matrix`, `cost_unavailable`).
  */
 export function optimizeAssignments(input: unknown): OptimizationResult {
+  return { ...solveAssignments(normalizeInput(input), 'min_cost_flow'), algorithm: 'min_cost_flow' };
+}
+
+export function suggestAssignments(input: unknown): Omit<OptimizationResult, 'algorithm'> & { algorithm: 'grasp'; seed: number } {
+  const body = asObject(input, 'request body');
   const normalized = normalizeInput(input);
+  const seed = body.seed ?? 42;
+  if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
+    invalid('seed must be an unsigned 32-bit integer');
+  }
+  return { ...solveAssignments(normalized, 'grasp', seed), algorithm: 'grasp', seed };
+}
+
+function solveAssignments(normalized: NormalizedInput, mode: 'min_cost_flow' | 'grasp', seed = 42): Omit<OptimizationResult, 'algorithm'> {
   const { resources, demands, costMatrix, maxDistanceMeters } = normalized;
 
   const availableCount = resources.filter((resource) => resource.available).length;
@@ -611,65 +625,75 @@ export function optimizeAssignments(input: unknown): OptimizationResult {
     }
   }
 
-  const demandBase = 1;
-  const resourceBase = demandBase + demands.length;
-  const source = 0;
-  const sink = resourceBase + resources.length;
-  const nodeCount = sink + 1;
-
-  const maxMatching = new Dinic(nodeCount);
-  for (const demand of demands) maxMatching.addEdge(source, demandBase + demand.index, 1);
-  for (const demand of demands) {
-    for (const resourceIndex of eligible[demand.index]) {
-      maxMatching.addEdge(demandBase + demand.index, resourceBase + resourceIndex, 1);
-    }
-  }
-  for (const resource of resources) {
-    if (!resource.available) continue;
-    maxMatching.addEdge(resourceBase + resource.index, sink, resource.capacity);
-  }
-  const servableCount = maxMatching.maxFlow(source, sink);
-
   const assignments: OptimizationAssignment[] = [];
-  if (servableCount > 0) {
-    const flow = new MinCostFlow(nodeCount);
-    for (const demand of demands) {
-      flow.addEdge(source, demandBase + demand.index, 1, 0, 0);
-    }
-    const pairEdges: PairEdge[] = [];
+  const addAssignment = (demandIndex: number, resourceIndex: number) => {
+    const distance = edgeDistance[demandIndex][resourceIndex];
+    assignments.push({
+      demandId: demands[demandIndex].id,
+      resourceId: resources[resourceIndex].id,
+      cost: edgeCost[demandIndex][resourceIndex],
+      ...(distance !== undefined ? { distanceMeters: distance } : {}),
+    });
+  };
+  if (mode === 'grasp') {
+    const candidate = graspAssignment(demands.map(item => item.priority),
+      resources.map(item => item.available ? item.capacity : 0), eligible, edgeCost, seed);
+    candidate.forEach((resource, demand) => {
+      if (resource !== -1) addAssignment(demand, resource);
+    });
+  } else {
+    const demandBase = 1;
+    const resourceBase = demandBase + demands.length;
+    const source = 0;
+    const sink = resourceBase + resources.length;
+    const nodeCount = sink + 1;
+
+    const maxMatching = new Dinic(nodeCount);
+    for (const demand of demands) maxMatching.addEdge(source, demandBase + demand.index, 1);
     for (const demand of demands) {
       for (const resourceIndex of eligible[demand.index]) {
-        const resource = resources[resourceIndex];
-        const edge = flow.addEdge(
-          demandBase + demand.index,
-          resourceBase + resourceIndex,
-          1,
-          edgeCost[demand.index][resourceIndex],
-          -demand.priority,
-        );
-        pairEdges.push({ demandIndex: demand.index, resourceIndex, edge });
+        maxMatching.addEdge(demandBase + demand.index, resourceBase + resourceIndex, 1);
       }
     }
     for (const resource of resources) {
       if (!resource.available) continue;
-      flow.addEdge(resourceBase + resource.index, sink, resource.capacity, 0, 0);
+      maxMatching.addEdge(resourceBase + resource.index, sink, resource.capacity);
     }
-    const sent = flow.run(source, sink, servableCount);
-    if (sent !== servableCount) {
-      throw new Error('optimization invariant violated: the fixed-cardinality flow could not be completed');
+    const servableCount = maxMatching.maxFlow(source, sink);
+
+    if (servableCount > 0) {
+      const flow = new MinCostFlow(nodeCount);
+      for (const demand of demands) {
+        flow.addEdge(source, demandBase + demand.index, 1, 0, 0);
+      }
+      const pairEdges: PairEdge[] = [];
+      for (const demand of demands) {
+        for (const resourceIndex of eligible[demand.index]) {
+          const resource = resources[resourceIndex];
+          const edge = flow.addEdge(
+            demandBase + demand.index,
+            resourceBase + resourceIndex,
+            1,
+            edgeCost[demand.index][resourceIndex],
+            -demand.priority,
+          );
+          pairEdges.push({ demandIndex: demand.index, resourceIndex, edge });
+        }
+      }
+      for (const resource of resources) {
+        if (!resource.available) continue;
+        flow.addEdge(resourceBase + resource.index, sink, resource.capacity, 0, 0);
+      }
+      const sent = flow.run(source, sink, servableCount);
+      if (sent !== servableCount) {
+        throw new Error('optimization invariant violated: the fixed-cardinality flow could not be completed');
+      }
+      for (const pair of pairEdges) {
+        if (pair.edge.cap !== 0) continue;
+        addAssignment(pair.demandIndex, pair.resourceIndex);
+      }
     }
-    for (const pair of pairEdges) {
-      if (pair.edge.cap !== 0) continue;
-      const demand = demands[pair.demandIndex];
-      const resource = resources[pair.resourceIndex];
-      const distance = edgeDistance[pair.demandIndex][pair.resourceIndex];
-      assignments.push({
-        demandId: demand.id,
-        resourceId: resource.id,
-        cost: edgeCost[pair.demandIndex][pair.resourceIndex],
-        ...(distance !== undefined ? { distanceMeters: distance } : {}),
-      });
-    }
+
   }
 
   // pairEdges is built in demand-input order, so assignments already follow the
@@ -725,6 +749,5 @@ export function optimizeAssignments(input: unknown): OptimizationResult {
       0,
     ),
     resourceUsage,
-    algorithm: 'min_cost_flow',
   };
 }

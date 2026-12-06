@@ -168,3 +168,31 @@ export function parseHpdiAssessment(value: unknown): HpdiAssessmentInput | null 
   if (!scope || !industry || !dtiSource || !p || !d || !i) return null;
   return { period: input.period, scope, profile: input.profile, industry, dtiSource, axes: { P: p, D: d, I: i } };
 }
+
+export const HPDI_OPERATIONAL_VERSION = 'synapsedx-operational-v1';
+export const HPDI_AUTOMATIC_PATH = '/v1/capabilities/hpdi/automatic';
+export const HPDI_SHARE_PATH = '/v1/capabilities/hpdi/shares';
+export const HPDI_DSS_PATH = '/v1/capabilities/dss/hpdi';
+export const HPDI_DSS_TARGETS = { org: 'Tổ chức', city: 'SynapseCity', sos: 'SynapseCity SOS' } as const;
+export type HpdiDssTarget = keyof typeof HPDI_DSS_TARGETS;
+export type HpdiIndicator = {
+  axis: HpdiAxis; id: string; label: string; source: string; numerator: number; denominator: number;
+};
+export type HpdiOperationalAssessment = {
+  id: string; period: string; scope: string; from: string; createdAt: string; methodVersion: typeof HPDI_OPERATIONAL_VERSION;
+  scores: HpdiScores | null; observed: Record<HpdiAxis, number | null>; indicators: HpdiIndicator[];
+};
+export type HpdiDssShare = {
+  assessmentId: string; period: string; scope: string; methodVersion: string; scores: HpdiScores; sharedAt: string;
+};
+
+export function operationalHpdiScores(indicators: HpdiIndicator[]) {
+  const score = (axis: HpdiAxis) => {
+    const measured = indicators.filter(indicator => indicator.axis === axis && indicator.denominator > 0);
+    return measured.length ? HPDI_AXIS_MAX * measured.reduce((sum, item) => sum + item.numerator / item.denominator, 0) / measured.length : null;
+  };
+  const P = score('P');
+  const D = score('D');
+  const I = score('I');
+  return { observed: { P, D, I }, scores: P === null || D === null || I === null ? null : withHuman([P, D, I]) };
+}

@@ -24,7 +24,6 @@ import { AiAssistantDock } from "../components/workspaces/AiAssistantDock";
 import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
 import { DxPortalView } from "../components/workspaces/DxPortalView";
 import { ExecutiveDssDashboard, WorkspaceDssSummary } from "../components/workspaces/ExecutiveDssDashboard";
-import { HpdiDashboard } from "../components/workspaces/HpdiDashboard";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
 import { DriveModule } from "./admin/modules/DriveModule";
 import { fetchChatRooms } from "../lib/chatApi";
@@ -189,7 +188,6 @@ export function WorkspacePage() {
     { id: "drive", label: "Kho tài liệu P.A.R.A", icon: "folder-open", permission: "drive" },
     { id: "multitask", label: "Bảng công việc theo dataset", icon: "clipboard-check", permission: "tasks" },
     { id: "dss", label: "Điều hành DSS", icon: "bar-chart", permission: "reports" },
-    { id: "hpdi", label: "Radar HPDI", icon: "bar-chart", permission: "reports" },
   ] as const;
   const visibleOrganizationTools = organizationTools.filter(tool => organizationModules.has(tool.permission));
   const visibleOrganizationModules = MODULE_CATALOG.filter(module =>
@@ -205,7 +203,6 @@ export function WorkspacePage() {
   const sectionLabel = isOrganizationView
     ? organizationTool?.label || selectedModule?.label || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
     : isDssView ? "Điều hành DSS" : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
-  const radarDraftKey = context?.user?.id && context.tenant ? JSON.stringify([context.tenant, context.user.id]) : undefined;
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [activeApp, search.page, currentSection]);
@@ -778,11 +775,6 @@ export function WorkspacePage() {
                   });
                 }}
               />
-            </>
-          ) : isOrganizationView && currentSection === "hpdi" && !search.page ? (
-            <>
-              <h1 className="text-2xl font-semibold tracking-tight">Radar HPDI</h1>
-              <HpdiDashboard key={radarDraftKey ?? scope} draftScope={radarDraftKey} />
             </>
           ) : (isOrganizationView && !currentSection && !search.page) || isMultitaskView ? (
             <DxPortalView

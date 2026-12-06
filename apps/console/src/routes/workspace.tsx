@@ -29,7 +29,7 @@ export const Route = createFileRoute('/workspace')({
     ...paraSearch(search),
     product: search.product === 'city' || search.product === 'sos' || search.product === 'dx' ? search.product : undefined,
     page: typeof search.page === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(search.page) ? search.page : undefined,
-    section:typeof search.section==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(search.section)?search.section:undefined,
+    section: search.section === 'hpdi' ? 'dss' : typeof search.section === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(search.section) ? search.section : undefined,
     module: typeof search.module === 'string' && (CAPABILITY_MODULES as readonly string[]).includes(search.module) ? search.module : undefined,
     // Deep-link a single record so a task can be opened in a new page/tab
     // via a copyable URL such as

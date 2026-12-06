@@ -68,6 +68,8 @@ export const COLLECTIONS = {
   projectDependencies: 'synapsedx_capability_project_dependencies',
   reports: 'synapsedx_capability_reports',
   hpdiAssessments: 'synapsedx_capability_hpdi_assessments',
+  hpdiOperational: 'synapsedx_capability_hpdi_operational',
+  hpdiShares: 'synapsedx_capability_hpdi_shares',
   dashboards: 'synapsedx_capability_dashboards',
   reportRuns: 'synapsedx_capability_report_runs',
   contracts: 'synapsedx_capability_contracts',

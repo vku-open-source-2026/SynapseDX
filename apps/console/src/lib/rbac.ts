@@ -53,6 +53,7 @@ export type ConsoleView =
   | 'events'
   | 'workspaces'
   | 'workflows'
+  | 'hpdi'
   | 'audit'
   | 'settings';
 
@@ -107,6 +108,9 @@ export function navigationFor(context: ManagementContext | null): NavItem[] {
   if (hasRole(context, 'admin') || can(context, 'workflows:write') || can(context, 'workflows:manage') || can(context, 'settings:write')) {
     items.push({ view: 'workflows', label: 'Workflows', group: 'P', icon: 'workflows', href: '/admin/workflows' });
   }
+  if (context?.isOrganizationAdmin || hasRole(context, 'admin')) {
+    items.push({ view: 'hpdi', label: 'Đánh giá HPDI', group: 'control', icon: 'dashboard', href: '/admin/hpdi' });
+  }
   if (can(context, 'audit:read')) items.push({ view: 'audit', label: 'Audit & usage', group: 'D', icon: 'audit' });
   if (can(context, 'settings:read') || can(context, 'settings:write')) {
     items.push({ view: 'settings', label: 'Settings', group: 'studio', icon: 'settings' });
@@ -116,7 +120,7 @@ export function navigationFor(context: ManagementContext | null): NavItem[] {
 
 const GROUP_ORDER: NavGroup[] = ['control', 'H', 'P', 'D', 'I', 'studio'];
 const GROUP_VIEW_ORDER: Partial<Record<NavGroup, ConsoleView[]>> = {
-  control: ['overview', 'modules'],
+  control: ['overview', 'modules', 'hpdi'],
   H: ['team'],
   P: ['approvals', 'workflows'],
   D: ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],

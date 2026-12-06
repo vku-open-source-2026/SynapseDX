@@ -73,6 +73,7 @@ const PATH_PREFIX: Record<NavItem["view"], string> = {
   events: "/admin/events",
   workspaces: "/admin/workspaces",
   workflows: "/admin/workflows",
+  hpdi: "/admin/hpdi",
   audit: "/admin/audit",
   settings: "/admin/settings",
 };

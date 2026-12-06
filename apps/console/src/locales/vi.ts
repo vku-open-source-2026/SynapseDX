@@ -209,6 +209,7 @@ export const vi = {
   },
   shell: {
     nav: {
+      hpdi: 'Đánh giá HPDI',
       overview: 'Tổng quan',
       datasets: 'Bộ dữ liệu',
       warehouse: 'Kho dữ liệu',

@@ -14,6 +14,7 @@ export interface DssRow {
   updatedAt: string;
   closedAt?: string;
   handlingNote: string;
+  requiredSkills?: string[];
   currentLagHours: number;
   slaBreached: boolean;
   createdMs: number;

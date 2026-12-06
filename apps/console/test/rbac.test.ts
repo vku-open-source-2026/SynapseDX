@@ -35,7 +35,7 @@ describe('rbac helpers', () => {
     expect(navigationFor(moderator).map((item) => item.view)).toEqual(['overview', 'datasets', 'warehouse', 'records', 'modules', 'moderation', 'audit']);
     expect(navigationFor(admin).map((item) => item.view)).toEqual([
       'overview', 'datasets', 'warehouse', 'records', 'modules', 'moderation', 'approvals', 'team', 'events',
-      'workspaces', 'workflows', 'audit', 'settings',
+      'workspaces', 'workflows', 'hpdi', 'audit', 'settings',
     ]);
     expect(canOpenView(operator, 'moderation')).toBe(false);
     expect(canOpenView(moderator, 'moderation')).toBe(true);
@@ -60,7 +60,7 @@ describe('rbac helpers', () => {
     const groups = groupedNavigationFor(admin);
     expect(groups.map((section) => section.group)).toEqual(['control', 'H', 'P', 'D', 'studio']);
     expect(groups.map((section) => section.items.map((item) => item.view))).toEqual([
-      ['overview', 'modules'],
+      ['overview', 'modules', 'hpdi'],
       ['team'],
       ['approvals', 'workflows'],
       ['datasets', 'records', 'warehouse', 'moderation', 'events', 'audit'],

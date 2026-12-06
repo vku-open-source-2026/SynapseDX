@@ -14,6 +14,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { WorkspaceDssSummary } from './ExecutiveDssDashboard';
+import { DssDecisionPanel, decisionPriority, decisionSkills } from './DssDecisionPanel';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
@@ -122,6 +123,8 @@ function SourceStatus({ label, query }: {
 function normalizeStatus(rec: PortalRecord): MultitaskStatus {
   const payload = rec.data ?? rec.payload ?? {};
   const raw = String(payload.status ?? 'open').toLowerCase();
+  if (/^(closed|resolved|completed|approved|verified|archived)$/.test(raw)) return 'done';
+  if (raw === 'doing') return 'in_progress';
   if (raw === 'in_progress' || raw === 'review' || raw === 'done' || raw === 'open') {
     return raw;
   }
@@ -503,6 +506,17 @@ export function DxPortalView({
               <Plus size={14} /> Thêm bản ghi
             </SmallButton>
           </Card>
+
+          {activeDatasetId && records.isSuccess && <DssDecisionPanel key={activeDatasetId}
+            sourceLabel={datasetList.find(item => item.id === activeDatasetId)?.name ?? activeDatasetId}
+            resourceDatasets={datasetList} tasks={(records.data ?? []).filter(item => normalizeStatus(item) !== 'done').map(item => {
+              const row = recordPayload(item);
+              return {
+                id: item.id, title: String(row.title ?? row.name ?? item.id), assignee: String(row.assignee ?? ''),
+                priority: decisionPriority(row.priority), skills: decisionSkills(row.requiredSkills),
+                overdue: typeof row.dueAt === 'string' && Date.parse(row.dueAt) < Date.now(),
+              };
+            })} />}
 
           {createOpen && activeDatasetId ? (
             <Card className="border-indigo-300 p-4 dark:border-indigo-800">

@@ -21,6 +21,7 @@ import { Route as AdminApprovalsRouteImport } from './routes/admin/approvals'
 import { Route as AdminAuditRouteImport } from './routes/admin/audit'
 import { Route as AdminDatasetsRouteImport } from './routes/admin/datasets'
 import { Route as AdminEventsRouteImport } from './routes/admin/events'
+import { Route as AdminHpdiRouteImport } from './routes/admin/hpdi'
 import { Route as AdminModerationRouteImport } from './routes/admin/moderation'
 import { Route as AdminModulesRouteImport } from './routes/admin/modules'
 import { Route as AdminRecordsRouteImport } from './routes/admin/records'
@@ -92,6 +93,11 @@ const AdminEventsRoute = AdminEventsRouteImport.update({
   path: '/events',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminHpdiRoute = AdminHpdiRouteImport.update({
+  id: '/hpdi',
+  path: '/hpdi',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminModerationRoute = AdminModerationRouteImport.update({
   id: '/moderation',
   path: '/moderation',
@@ -155,6 +161,7 @@ export interface FileRoutesByFullPath {
   '/admin/audit': typeof AdminAuditRoute
   '/admin/datasets': typeof AdminDatasetsRoute
   '/admin/events': typeof AdminEventsRoute
+  '/admin/hpdi': typeof AdminHpdiRoute
   '/admin/moderation': typeof AdminModerationRoute
   '/admin/modules': typeof AdminModulesRoute
   '/admin/records': typeof AdminRecordsRoute
@@ -178,6 +185,7 @@ export interface FileRoutesByTo {
   '/admin/audit': typeof AdminAuditRoute
   '/admin/datasets': typeof AdminDatasetsRoute
   '/admin/events': typeof AdminEventsRoute
+  '/admin/hpdi': typeof AdminHpdiRoute
   '/admin/moderation': typeof AdminModerationRoute
   '/admin/modules': typeof AdminModulesRoute
   '/admin/records': typeof AdminRecordsRoute
@@ -203,6 +211,7 @@ export interface FileRoutesById {
   '/admin/audit': typeof AdminAuditRoute
   '/admin/datasets': typeof AdminDatasetsRoute
   '/admin/events': typeof AdminEventsRoute
+  '/admin/hpdi': typeof AdminHpdiRoute
   '/admin/moderation': typeof AdminModerationRoute
   '/admin/modules': typeof AdminModulesRoute
   '/admin/records': typeof AdminRecordsRoute
@@ -229,6 +238,7 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/datasets'
     | '/admin/events'
+    | '/admin/hpdi'
     | '/admin/moderation'
     | '/admin/modules'
     | '/admin/records'
@@ -252,6 +262,7 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/datasets'
     | '/admin/events'
+    | '/admin/hpdi'
     | '/admin/moderation'
     | '/admin/modules'
     | '/admin/records'
@@ -276,6 +287,7 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/datasets'
     | '/admin/events'
+    | '/admin/hpdi'
     | '/admin/moderation'
     | '/admin/modules'
     | '/admin/records'
@@ -387,6 +399,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminEventsRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/hpdi': {
+      id: '/admin/hpdi'
+      path: '/hpdi'
+      fullPath: '/admin/hpdi'
+      preLoaderRoute: typeof AdminHpdiRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/moderation': {
       id: '/admin/moderation'
       path: '/moderation'
@@ -465,6 +484,7 @@ interface AdminRouteChildren {
   AdminAuditRoute: typeof AdminAuditRoute
   AdminDatasetsRoute: typeof AdminDatasetsRoute
   AdminEventsRoute: typeof AdminEventsRoute
+  AdminHpdiRoute: typeof AdminHpdiRoute
   AdminModerationRoute: typeof AdminModerationRoute
   AdminModulesRoute: typeof AdminModulesRoute
   AdminRecordsRoute: typeof AdminRecordsRoute
@@ -481,6 +501,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminAuditRoute: AdminAuditRoute,
   AdminDatasetsRoute: AdminDatasetsRoute,
   AdminEventsRoute: AdminEventsRoute,
+  AdminHpdiRoute: AdminHpdiRoute,
   AdminModerationRoute: AdminModerationRoute,
   AdminModulesRoute: AdminModulesRoute,
   AdminRecordsRoute: AdminRecordsRoute,

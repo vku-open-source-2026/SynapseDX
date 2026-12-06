@@ -51,6 +51,8 @@ import {
 } from '../ui';
 import { DssChart, DssDailyTrend, DssIndicatorBadge } from '../ui/DssChart';
 import { cn } from '../../lib/utils';
+import { DssHpdiSummary } from './DssHpdiSummary';
+import { DssDecisionPanel, decisionPriority, decisionSkills } from './DssDecisionPanel';
 
 export interface DssTaskItem {
   id: string;
@@ -65,6 +67,7 @@ export interface DssTaskItem {
   handlingNote?: string;
   currentLagHours: number | null;
   slaBreached: boolean;
+  requiredSkills?: string[];
 }
 
 export interface DssExecutiveResponse {
@@ -364,6 +367,13 @@ export function ExecutiveDssDashboard({
           </Button>}
         </div>
       </div>
+
+      <DssHpdiSummary />
+      {data && <DssDecisionPanel key={queryParams} sourceLabel={data.activeSource?.label ?? 'Tasks'} demo={isDemo}
+        resourceDatasets={data.availableDatasets} tasks={visibleItems.filter(item => item.status !== 'done').map(item => ({
+          id: item.id, title: item.title, priority: decisionPriority(item.priority), overdue: item.slaBreached,
+          assignee: item.assignee, skills: decisionSkills(item.requiredSkills),
+        }))} />}
 
       {/* Period Close Legal Attestation Banner */}
       {!isDemo && lastAttestation ? (
