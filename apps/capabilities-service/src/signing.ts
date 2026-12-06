@@ -65,13 +65,6 @@ export interface SignatureRecord {
   updatedAt: string;
 }
 
-const keyCache = new Map<string, { id: string; at: number }>();
-const KEY_CACHE_MS = 60_000;
-
-export function resetSigningStateForTests(): void {
-  keyCache.clear();
-}
-
 function credentialHeaders(config: ServiceConfig, caller?: Caller): Record<string, string> {
   if (caller?.credential?.kind === 'bearer') {
     return { authorization: `Bearer ${caller.credential.value}` };
@@ -123,46 +116,23 @@ async function tier1Request(
   return data;
 }
 
-export async function resolveSigningKeyId(config: ServiceConfig, caller?: Caller): Promise<string> {
-  if (config.signingKeyId) return config.signingKeyId;
-  const cacheKey = `${caller?.principal?.org || config.serviceTenant || 'service'}:${config.signingKeyName}`;
-  const cached = keyCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < KEY_CACHE_MS) return cached.id;
-
-  const query = `?name=${encodeURIComponent(config.signingKeyName)}&status=active&limit=1`;
-  const listed = await tier1Request(config, `/v1/signing/keys${query}`, { caller });
-  const existing = Array.isArray(listed?.items) ? listed.items[0] : undefined;
-  if (existing?.id) {
-    keyCache.set(cacheKey, { id: existing.id, at: Date.now() });
-    return existing.id;
-  }
+async function provisionSigningKey(config: ServiceConfig): Promise<void> {
   if (!config.signingAutoProvision) {
     throw apiError(503, 'signing_key_missing', 'no active signing key is configured');
   }
   // The deployment process credential may provision a key in its own tenant;
-  // an ordinary user can never create one. A concurrent provisioning attempt
-  // loses the unique-name race; re-list and reuse the winner.
+  // the signing retry still uses the original caller and stays in its tenant.
   try {
-    const created = await tier1Request(config, '/v1/signing/keys', {
+    await tier1Request(config, '/v1/signing/keys', {
       method: 'POST',
-      // Provision with the deployment process credential, never with an
-      // ordinary member session. The key lives in the service identity's
-      // organization; pin SYNAPSEDX_SIGNING_KEY_ID for multi-org deployments.
       body: {
         name: config.signingKeyName,
         algorithm: 'ed25519',
         metadata: { product: 'synapsedx', purpose: 'evidence' },
       },
     });
-    keyCache.set(cacheKey, { id: created.id, at: Date.now() });
-    return created.id;
   } catch (error: any) {
-    if (error?.status !== 409) throw error;
-    const retry = await tier1Request(config, `/v1/signing/keys${query}`, { caller });
-    const winner = Array.isArray(retry?.items) ? retry.items[0] : undefined;
-    if (!winner?.id) throw error;
-    keyCache.set(cacheKey, { id: winner.id, at: Date.now() });
-    return winner.id;
+    if (error?.code !== 'key_name_conflict') throw error;
   }
 }
 
@@ -177,10 +147,11 @@ export async function tier1Sign(config: ServiceConfig, input: {
   purpose?: string;
   caller?: Caller;
 }): Promise<SignatureEnvelope> {
-  const keyId = input.keyId || (input.keyName ? undefined : await resolveSigningKeyId(config, input.caller));
+  const keyId = input.keyId || (input.keyName ? undefined : config.signingKeyId);
+  const keyName = input.keyName || (!keyId ? config.signingKeyName : undefined);
   const body: Record<string, unknown> = {
     ...(keyId ? { keyId } : {}),
-    ...(input.keyName ? { keyName: input.keyName } : {}),
+    ...(keyName ? { keyName } : {}),
     ...(input.payload !== undefined ? { payload: input.payload } : {}),
     ...(input.payloadText !== undefined ? { payloadText: input.payloadText } : {}),
     ...(input.payloadBase64 !== undefined ? { payloadBase64: input.payloadBase64 } : {}),
@@ -188,9 +159,18 @@ export async function tier1Sign(config: ServiceConfig, input: {
     ...(input.payloadType !== undefined ? { payloadType: input.payloadType } : {}),
     ...(input.purpose ? { purpose: input.purpose } : {}),
   };
-  const result = await tier1Request(config, '/v1/signing/sign', {
+  const sign = () => tier1Request(config, '/v1/signing/sign', {
     method: 'POST', body, caller: input.caller,
   });
+  let result;
+  try {
+    result = await sign();
+  } catch (error: any) {
+    if (!keyName) throw error;
+    if (error?.code === 'key_not_found' && !input.keyName) await provisionSigningKey(config);
+    else if (error?.code !== 'key_not_active') throw error;
+    result = await sign();
+  }
   const envelope = result?.envelope ?? result;
   if (!envelope?.id || !envelope?.signature || !envelope?.payloadHash) {
     throw apiError(502, 'signing_invalid_response', 'Tier-1 returned an incomplete signature envelope');

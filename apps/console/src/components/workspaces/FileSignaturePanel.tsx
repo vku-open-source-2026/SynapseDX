@@ -39,8 +39,13 @@ interface Verification {
 const REASON_LABELS: Record<string, string> = {
   signature_revoked: 'Chữ ký đã bị thu hồi',
   resource_changed: 'Tệp đã thay đổi sau khi ký',
+  resource_unavailable: 'Không tìm thấy tệp hiện tại để đối chiếu với bản đã ký',
   payload_mismatch: 'Nội dung không khớp với chữ ký',
   key_revoked: 'Khóa ký đã bị thu hồi',
+  key_revoked_without_valid_timestamp: 'Khóa ký đã bị thu hồi và chữ ký thiếu dấu thời gian hợp lệ',
+  timestamp_after_revocation: 'Dấu thời gian được cấp sau khi khóa ký bị thu hồi',
+  timestamp_invalid: 'Dấu thời gian không hợp lệ',
+  timestamp_required: 'Chữ ký cần dấu thời gian hợp lệ',
   signature_invalid: 'Chữ ký không hợp lệ',
 };
 
@@ -77,7 +82,7 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
       `/v1/capabilities/signatures/${encodeURIComponent(id)}/verify`, {},
     ),
     onSuccess: result => {
-      if (result.valid && result.trusted) notify(
+      if (result.valid && result.trusted && result.resourceMatch === true) notify(
         result.timestampStatus === 'valid'
           ? `Chữ ký hợp lệ, tệp khớp bản đã ký và có timestamp TSA ${result.timestampGenTime ? timeLabel(result.timestampGenTime) : ''}`
           : 'Chữ ký hợp lệ và tệp hiện tại khớp với bản đã ký (chưa có timestamp tin cậy)',

@@ -73,6 +73,19 @@ test('file signatures bind the verified bytes and survive storage changes as unt
     assert.equal(changed.body.resourceMatch, false);
     assert.equal(changed.body.reason, 'resource_changed');
 
+    const deleted = await api(harness, `/v1/capabilities/files/${file.id}`, {
+      method: 'DELETE', token: 'user-token',
+    });
+    assert.equal(deleted.status, 204, JSON.stringify(deleted.body));
+    const afterDelete = await api(harness, `/v1/capabilities/signatures/${signed.body.id}/verify`, {
+      method: 'POST', token: 'user-token', body: {},
+    });
+    assert.equal(afterDelete.status, 200, JSON.stringify(afterDelete.body));
+    assert.equal(afterDelete.body.valid, true);
+    assert.equal(afterDelete.body.trusted, false);
+    assert.equal(afterDelete.body.resourceMatch, false);
+    assert.equal(afterDelete.body.reason, 'resource_unavailable');
+
     const revoked = await api(harness, `/v1/capabilities/signatures/${signed.body.id}/revoke`, {
       method: 'POST', token: 'user-token', body: { reason: 'superseded by correction' },
     });
@@ -83,6 +96,32 @@ test('file signatures bind the verified bytes and survive storage changes as unt
     });
     assert.equal(afterRevoke.body.trusted, false);
     assert.equal(afterRevoke.body.reason, 'signature_revoked');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('named default keys follow rotation, while explicitly selected versions stay pinned', async () => {
+  const harness = await startHarness(signingEnv);
+  try {
+    const sign = (keyId?: string) => api(harness, '/v1/capabilities/signatures', {
+      method: 'POST', token: 'user-token',
+      body: { kind: 'payload', payload: { period: '2026-12' }, ...(keyId ? { keyId } : {}) },
+    });
+    const first = await sign();
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const oldKey = harness.fake.signingKeys.get(first.body.envelope.keyId)!;
+    oldKey.status = 'retired';
+    const nextKey = { ...oldKey, id: 'a1c7b5e8-b07e-4b21-a5e8-352b1c4c2c6e', version: 2, status: 'active' };
+    harness.fake.signingKeys.set(nextKey.id, nextKey);
+
+    const second = await sign();
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    assert.equal(second.body.envelope.keyId, nextKey.id);
+
+    const pinned = await sign(oldKey.id);
+    assert.equal(pinned.status, 409, JSON.stringify(pinned.body));
+    assert.equal(pinned.body.error.code, 'key_not_active');
   } finally {
     await harness.close();
   }

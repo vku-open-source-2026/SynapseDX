@@ -11,6 +11,7 @@
  */
 import express, { Express } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { isAdmin, isTenantAdmin } from '../auth';
 import { ServiceConfig } from '../config';
 import { apiError } from '../errors';
@@ -18,7 +19,7 @@ import { handler } from '../http';
 import {
   COLLECTIONS, correlationIdOf, ensureCollection, getDocumentOrNull, recordAudit,
 } from '../platform';
-import { digestFile, principalLabel, resolveSigningKeyId, SignatureEnvelope, SignatureRecord, tier1Sign, tier1Verify } from '../signing';
+import { digestFile, principalLabel, SignatureEnvelope, SignatureRecord, tier1Sign, tier1Verify } from '../signing';
 import { loadFile, readFileBytes } from './files';
 import { authenticatedReadContext, WriteContext, writeContext } from './shared';
 import { createScoped, getScoped, listScoped, updateScoped } from './module-helpers';
@@ -161,9 +162,8 @@ export async function createSignatureRecord(
     const existing = await getDocumentOrNull<SignatureRecord>(ctx.client, COLLECTIONS.signatures, deterministic);
     if (existing && existing.data.tenant === tenant) return { record: existing.data, replayed: true };
   }
-  const keyId = input.keyId || (input.keyName ? undefined : await resolveSigningKeyId(config, ctx.caller));
   const envelope: SignatureEnvelope = await tier1Sign(config, {
-    ...(keyId ? { keyId } : {}),
+    ...(input.keyId ? { keyId: input.keyId } : {}),
     ...(input.keyName ? { keyName: input.keyName } : {}),
     ...(input.target.payload !== undefined ? { payload: input.target.payload } : {}),
     ...(input.target.payloadHash !== undefined ? { payloadHash: input.target.payloadHash, payloadType: 'hash' } : {}),
@@ -251,13 +251,17 @@ export function registerSignatureRoutes(app: Express, config: ServiceConfig): vo
     const ctx = await authenticatedReadContext(req, config);
     const { record } = await getScoped<SignatureRecord>(ctx.client, COLLECTIONS.signatures, String(req.params.id), ctx.principal, 'signature_not_found');
     let currentHash: string | undefined;
-    let resourceMatch: boolean | null = null;
+    let resourceMatch: boolean | null = record.kind === 'payload' ? null : false;
     if (record.kind === 'file' && record.resourceId) {
-      const found = await loadFile(ctx.client, record.resourceId, ctx);
-      if (!(found.data as any).deletedAt) {
-        const bytes = await readFileBytes(ctx.client, config, found);
-        currentHash = digestFile(bytes);
-        resourceMatch = currentHash === record.payloadHash;
+      try {
+        const found = await loadFile(ctx.client, record.resourceId, ctx);
+        if (!(found.data as any).deletedAt) {
+          const bytes = await readFileBytes(ctx.client, config, found);
+          currentHash = digestFile(bytes);
+          resourceMatch = currentHash === record.payloadHash;
+        }
+      } catch (error: any) {
+        if (error?.status !== 404) throw error;
       }
     } else if (record.kind === 'dataset-snapshot' && record.resourceId) {
       const found = await getDocumentOrNull<any>(ctx.client, COLLECTIONS.datasetSnapshots, record.resourceId);
@@ -276,20 +280,20 @@ export function registerSignatureRoutes(app: Express, config: ServiceConfig): vo
           : Promise.resolve(null));
       if (current && current.data.tenant === ctx.principal.tenantKey) {
         currentHash = digestFile(Buffer.from(JSON.stringify(current.data), 'utf8'));
-        resourceMatch = currentHash === digestFile(Buffer.from(record.payloadSnapshot, 'utf8'));
+        resourceMatch = isDeepStrictEqual(current.data, JSON.parse(record.payloadSnapshot));
       }
     }
     const verification = await tier1Verify(
       config,
       record.envelope,
-      record.payloadSnapshot ? { payload: JSON.parse(record.payloadSnapshot) } : {},
+      record.payloadSnapshot ? { payload: JSON.parse(record.payloadSnapshot) } : { payloadHash: record.payloadHash },
       ctx.caller,
     );
     const revoked = record.status === 'revoked';
     const trusted = verification.valid === true && verification.trusted === true && !revoked
       && (resourceMatch !== false);
     const reason = revoked ? 'signature_revoked'
-      : resourceMatch === false ? 'resource_changed'
+      : resourceMatch === false ? (currentHash ? 'resource_changed' : 'resource_unavailable')
         : verification.trusted === false ? (verification.reason || 'signature_untrusted')
           : verification.valid === false ? (verification.reason || 'signature_invalid')
             : undefined;
