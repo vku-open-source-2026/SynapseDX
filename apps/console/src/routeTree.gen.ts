@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 VKU.VIC
 /* eslint-disable */
 
 // @ts-nocheck
@@ -32,6 +30,7 @@ import { Route as AdminWarehouseRouteImport } from './routes/admin/warehouse'
 import { Route as AdminWorkflowsRouteImport } from './routes/admin/workflows'
 import { Route as AdminWorkspacesRouteImport } from './routes/admin/workspaces'
 import { Route as FormsFormIdRouteImport } from './routes/forms.$formId'
+import { Route as OidcCallbackRouteImport } from './routes/oidc.callback'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -138,6 +137,11 @@ const FormsFormIdRoute = FormsFormIdRouteImport.update({
   path: '/forms/$formId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OidcCallbackRoute = OidcCallbackRouteImport.update({
+  id: '/oidc/callback',
+  path: '/oidc/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -160,6 +164,7 @@ export interface FileRoutesByFullPath {
   '/admin/workflows': typeof AdminWorkflowsRoute
   '/admin/workspaces': typeof AdminWorkspacesRoute
   '/forms/$formId': typeof FormsFormIdRoute
+  '/oidc/callback': typeof OidcCallbackRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRoutesByTo {
@@ -182,6 +187,7 @@ export interface FileRoutesByTo {
   '/admin/workflows': typeof AdminWorkflowsRoute
   '/admin/workspaces': typeof AdminWorkspacesRoute
   '/forms/$formId': typeof FormsFormIdRoute
+  '/oidc/callback': typeof OidcCallbackRoute
   '/admin': typeof AdminIndexRoute
 }
 export interface FileRoutesById {
@@ -206,6 +212,7 @@ export interface FileRoutesById {
   '/admin/workflows': typeof AdminWorkflowsRoute
   '/admin/workspaces': typeof AdminWorkspacesRoute
   '/forms/$formId': typeof FormsFormIdRoute
+  '/oidc/callback': typeof OidcCallbackRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRouteTypes {
@@ -231,6 +238,7 @@ export interface FileRouteTypes {
     | '/admin/workflows'
     | '/admin/workspaces'
     | '/forms/$formId'
+    | '/oidc/callback'
     | '/admin/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -253,6 +261,7 @@ export interface FileRouteTypes {
     | '/admin/workflows'
     | '/admin/workspaces'
     | '/forms/$formId'
+    | '/oidc/callback'
     | '/admin'
   id:
     | '__root__'
@@ -276,6 +285,7 @@ export interface FileRouteTypes {
     | '/admin/workflows'
     | '/admin/workspaces'
     | '/forms/$formId'
+    | '/oidc/callback'
     | '/admin/'
   fileRoutesById: FileRoutesById
 }
@@ -288,6 +298,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   WorkspaceRoute: typeof WorkspaceRoute
   FormsFormIdRoute: typeof FormsFormIdRoute
+  OidcCallbackRoute: typeof OidcCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -439,6 +450,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FormsFormIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/oidc/callback': {
+      id: '/oidc/callback'
+      path: '/oidc/callback'
+      fullPath: '/oidc/callback'
+      preLoaderRoute: typeof OidcCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -485,6 +503,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   WorkspaceRoute: WorkspaceRoute,
   FormsFormIdRoute: FormsFormIdRoute,
+  OidcCallbackRoute: OidcCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

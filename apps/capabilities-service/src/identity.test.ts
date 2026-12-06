@@ -138,6 +138,30 @@ test('login/register/OIDC are bound to the deployment organization', async () =>
   }
 });
 
+test('SynapseDX OIDC forwards the same browser binding for start and callback', async () => {
+  const harness = await startHarness({ SYNAPSEDX_AUTH_ORG_SLUG: 'acme' });
+  try {
+    const start = await api(harness, '/v1/capabilities/auth/oidc/start?client=synapsedx');
+    assert.equal(start.status, 200);
+    const setCookie = start.headers.get('set-cookie');
+    assert.match(setCookie || '', /^__Host-synapsedx-oidc=[A-Za-z0-9_-]{43};/);
+    assert.match(setCookie || '', /HttpOnly; Secure; SameSite=Lax/i);
+    const browserCookie = setCookie!.split(';', 1)[0];
+    const callback = await api(harness, '/v1/capabilities/auth/oidc/callback', {
+      method: 'POST', headers: { cookie: browserCookie },
+      body: { client: 'synapsedx', code: 'code-1', state: start.body.state },
+    });
+    assert.equal(callback.status, 200, JSON.stringify(callback.body));
+    assert.equal(callback.body.accessToken, 'oidc-access');
+    const upstream = harness.fake.requests.filter(request => request.path.startsWith('/v1/auth/oidc/'));
+    assert.equal(upstream.length, 2);
+    assert.equal(upstream[0].headers.cookie, browserCookie.replace('__Host-synapsedx-oidc', 'synapseone_oidc'));
+    assert.equal(upstream[1].headers.cookie, upstream[0].headers.cookie);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('Tier-2 login requires a password unless an explicit test flag is set (#82)', async () => {
   const harness = await startHarness();
   try {

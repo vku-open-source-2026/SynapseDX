@@ -101,6 +101,8 @@ export const vi = {
     cityTitle: 'Đăng nhập SynapseCity',
     cityWorkspace: 'Không gian vận hành đô thị',
     cityBack: 'Quay về SynapseCity',
+    authentik: 'Tiếp tục với Authentik',
+    authentikError: 'Không hoàn tất được đăng nhập Authentik. Vui lòng thử lại.',
     formLead: 'Dùng tài khoản IAM Tầng 1 của bạn.',
     email: 'Email',
     password: 'Mật khẩu',

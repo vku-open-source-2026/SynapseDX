@@ -22,6 +22,7 @@ interface AuthState {
   status: AuthStatus;
   error?: string;
   login: (email: string, password: string, orgSlug?: string) => Promise<ManagementContext>;
+  acceptLogin: (result: LoginResponse) => Promise<ManagementContext>;
   fetchContext: () => Promise<ManagementContext | null>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -39,6 +40,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       password,
       ...(orgSlug ? { orgSlug } : {}),
     });
+    return get().acceptLogin(result);
+  },
+
+  acceptLogin: async (result) => {
     const accessToken = result.accessToken || result.access_token;
     const refreshToken = result.refreshToken || result.refresh_token;
     if (!accessToken) throw new Error('The identity service did not return an access token.');

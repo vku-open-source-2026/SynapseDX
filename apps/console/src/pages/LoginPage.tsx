@@ -12,6 +12,7 @@ import { Toaster } from '../components/Toaster';
 import { Button, Field, inputClassName } from '../components/ui';
 import { useI18n, fill } from '../lib/i18n-context';
 import { isCityWorkspaceRedirect, resolvePostLoginTarget } from '../lib/landing';
+import { getOidcConfig, startOidc, type OidcConfig } from '../lib/oidc';
 import { SITES } from '../lib/site';
 
 const POINT_ICONS = [Layers, ShieldCheck, ScrollText];
@@ -31,6 +32,8 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [orgSlug, setOrgSlug] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [ssoConfig, setSsoConfig] = useState<OidcConfig | null>(null);
+  const [startingSso, setStartingSso] = useState(false);
   const [checkingSession, setCheckingSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState({ email: false, password: false });
@@ -49,6 +52,27 @@ export function LoginPage() {
     </header>
   ) : <PublicHeader />;
   const footer = cityLogin ? null : <PublicFooter />;
+
+  useEffect(() => {
+    if (session) return;
+    let mounted = true;
+    void getOidcConfig().then(config => {
+      if (mounted && config.provider === 'authentik' && config.synapseDxSsoAvailable) setSsoConfig(config);
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [session]);
+
+  const signInWithAuthentik = async () => {
+    if (!ssoConfig || startingSso || submitting) return;
+    setStartingSso(true);
+    setError(null);
+    try {
+      await startOidc(ssoConfig, orgSlug.trim(), redirect);
+    } catch (failure) {
+      setError((failure as Error)?.message || t.authentikError);
+      setStartingSso(false);
+    }
+  };
 
   useEffect(() => {
     if (!session || submitting) return;
@@ -132,7 +156,7 @@ export function LoginPage() {
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || startingSso) return;
     setError(null);
     const fields = { email: !email.trim(), password: !password };
     setMissing(fields);
@@ -248,10 +272,16 @@ export function LoginPage() {
               </p>
             ) : null}
 
-            <Button type="submit" variant="primary" className="mt-6 w-full justify-center py-2.5" disabled={submitting}>
+            <Button type="submit" variant="primary" className="mt-6 w-full justify-center py-2.5" disabled={submitting || startingSso}>
               {submitting ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
               {t.submit}
             </Button>
+            {ssoConfig && (
+              <Button type="button" variant="ghost" className="mt-3 w-full justify-center py-2.5" disabled={submitting || startingSso} onClick={() => void signInWithAuthentik()}>
+                {startingSso && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+                {t.authentik}
+              </Button>
+            )}
             <p className="mt-5 text-center text-sm text-dx-muted">
               {cityLogin ? <a href={SITES.city} className="font-semibold text-dx-accent hover:underline">{t.cityBack}</a> : <>
                 {t.noAccount}{' '}

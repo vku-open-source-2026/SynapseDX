@@ -168,6 +168,35 @@ test('City workspace opens the SynapseCity sign-in and keeps its destination', a
   await expect(page).toHaveURL(url => url.pathname === '/login' && url.searchParams.get('redirect') === destination);
 });
 
+test('Authentik callback opens the City workspace', async ({ page }) => {
+  const cityPath = '/workspace?product=city';
+  const issuer = 'https://auth.synapseone.space';
+  const cityAdmin = { ...contexts.operator, roles: ['viewer'], isOrganizationAdmin: false };
+  await page.addInitScript(() => localStorage.setItem('synapsedx.lang', 'en'));
+  await mockApi(page, cityAdmin);
+  await page.route('**/v1/capabilities/auth/oidc/config', route => route.fulfill({
+    json: { issuer, provider: 'authentik', synapseDxSsoAvailable: true },
+  }));
+  await page.route('**/v1/capabilities/auth/oidc/start?client=synapsedx', route => route.fulfill({
+    json: { authorizeUrl: `${issuer}/authorize?state=mock-state`, state: 'mock-state' },
+  }));
+  await page.route(`${issuer}/authorize?state=mock-state`, route => route.fulfill({
+    status: 302, headers: { location: new URL('/oidc/callback?code=mock-code&state=mock-state', page.url()).href },
+  }));
+  await page.route('**/v1/capabilities/auth/oidc/callback', route => {
+    expect(route.request().postDataJSON()).toEqual({ client: 'synapsedx', code: 'mock-code', state: 'mock-state' });
+    return route.fulfill({ json: { accessToken: 'city-sso-session' } });
+  });
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({
+    json: { products: ['city'], productRoles: { city: ['admin'] }, modules: [], isOrganizationAdmin: false },
+  }));
+  await page.route('**/v1/capabilities/workspaces/installed', route => route.fulfill({ json: { items: [] } }));
+
+  await page.goto(cityPath);
+  await page.getByRole('button', { name: 'Continue with Authentik' }).click();
+  await expect(page).toHaveURL(url => url.pathname === '/workspace' && url.searchParams.get('product') === 'city');
+});
+
 for (const role of ['manager', 'operator', 'moderator']) {
   test(`${role} cannot navigate to organization administration`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({accessToken:'test',refreshToken:'',obtainedAt:new Date().toISOString()})));

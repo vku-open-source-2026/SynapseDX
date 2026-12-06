@@ -10,6 +10,7 @@
  * binding and a stable error contract.
  */
 import { Express } from 'express';
+import { randomBytes } from 'node:crypto';
 import { SynapseOneError } from '@synapseone/sdk';
 import { CallerCredential, authenticate, credentialClient, isAdmin, isMachineCredential, requireAuthenticated } from '../auth';
 import { ServiceConfig } from '../config';
@@ -18,6 +19,12 @@ import { handler } from '../http';
 import { anonymousClient, serviceClient } from '../platform';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DX_OIDC_COOKIE = '__Host-synapsedx-oidc';
+const DX_OIDC_COOKIE_OPTIONS = { path: '/', secure: true, httpOnly: true, sameSite: 'lax' as const };
+
+function dxOidcBrowserToken(cookie: string | undefined): string | undefined {
+  return cookie?.match(/(?:^|;\s*)__Host-synapsedx-oidc=([A-Za-z0-9_-]{43})(?=;|$)/)?.[1];
+}
 
 function stringField(body: Record<string, unknown>, name: string, max = 320): string {
   const value = String(body[name] ?? '').trim();
@@ -355,7 +362,20 @@ export function registerAuthRoutes(app: Express, config: ServiceConfig): void {
 
   app.get('/v1/capabilities/auth/oidc/start', handler(async (req, res) => {
     const org = boundOrgSlug(config, req.query.org);
-    const result = await anonymousClient(config).iam.oidcStart(org) as unknown as Record<string, unknown>;
+    const dx = req.query.client === 'synapsedx';
+    const client = anonymousClient(config);
+    let result: Record<string, unknown>;
+    if (dx) {
+      const browserToken = dxOidcBrowserToken(req.headers.cookie) || randomBytes(32).toString('base64url');
+      const query = new URLSearchParams({ org, client: 'synapsedx' });
+      // Bind Tier-1's signed state to a host-only browser cookie on SynapseDX.
+      result = await client.http.call('GET', `/v1/auth/oidc/start?${query}`, undefined, {
+        headers: { cookie: `synapseone_oidc=${browserToken}` }, maxAttempts: 1,
+      }) as Record<string, unknown>;
+      res.cookie(DX_OIDC_COOKIE, browserToken, { ...DX_OIDC_COOKIE_OPTIONS, maxAge: 10 * 60_000 });
+    } else {
+      result = await client.iam.oidcStart(org) as Record<string, unknown>;
+    }
     res.setHeader('cache-control', 'no-store');
     const target = typeof result?.authorizeUrl === 'string' ? result.authorizeUrl : result?.url;
     if (typeof target === 'string' && String(req.query.redirect || '').toLowerCase() === 'true') {
@@ -372,12 +392,22 @@ export function registerAuthRoutes(app: Express, config: ServiceConfig): void {
     if (!code || !state) throw apiError(400, 'field_required', 'code and state are required');
     let result: unknown;
     try {
-      result = await anonymousClient(config).iam.oidcCallback(code, state);
+      const client = anonymousClient(config);
+      if (body.client === 'synapsedx') {
+        const browserToken = dxOidcBrowserToken(req.headers.cookie);
+        if (!browserToken) throw apiError(400, 'invalid_request', 'The sign-in has expired. Start again.');
+        res.clearCookie(DX_OIDC_COOKIE, DX_OIDC_COOKIE_OPTIONS);
+        result = await client.http.call('POST', '/v1/auth/oidc/callback', { code, state }, {
+          headers: { cookie: `synapseone_oidc=${browserToken}` }, maxAttempts: 1,
+        });
+      } else {
+        result = await client.iam.oidcCallback(code, state);
+      }
     } catch (error) {
       mapAuthError(error);
     }
     res.setHeader('cache-control', 'no-store');
-    res.json(result as Record<string, unknown>);
+    res.json(redactCredentialFields(result));
   }));
 
   // ---- delegated token exchange (Tier-2 service -> user-scoped Tier-1 token) ----

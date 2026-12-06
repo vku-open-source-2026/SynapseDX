@@ -103,6 +103,8 @@ export const en: Messages = {
     cityTitle: 'Sign in to SynapseCity',
     cityWorkspace: 'City operations workspace',
     cityBack: 'Back to SynapseCity',
+    authentik: 'Continue with Authentik',
+    authentikError: 'Authentik sign-in could not be completed. Please try again.',
     formLead: 'Use your Tier-1 IAM account.',
     email: 'Email',
     password: 'Password',
