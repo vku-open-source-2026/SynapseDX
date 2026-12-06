@@ -80,7 +80,7 @@ export const RESOURCE_COLUMN_SUGGESTIONS: Record<string, string[]> = {
   hazards: ["hazard_id", "title", "event_type", "severity", "status", "district"],
   afterAction: ["title", "status", "emergency_event_id", "updated_at"],
   mutualAid: ["request_number", "title", "urgency", "status", "quantity"],
-  commonTasks: ["title", "status", "priority", "assignee", "dueDate"],
+  commonTasks: ["title", "status", "priority", "assignee", "endDate", "projectId"],
   commonProjects: ["name", "status", "owner", "targetDate"],
   commonWorkspaces: ["name", "para", "visibility", "owner"],
   commonPages: ["title", "folder", "updatedAt", "tags"],
@@ -488,7 +488,7 @@ export const STUDIO_BLUEPRINTS: StudioBlueprint[] = [
   {
     id: "hpdi-work-kanban",
     name: "Kanban Công việc & Lịch [H]",
-    description: "Bảng Kanban kéo thả đổi trạng thái + Timeline lịch trình + Form tạo & cập nhật task.",
+    description: "Kanban có điều phối công việc, lịch trình và biểu mẫu tạo hoặc đổi trạng thái theo dự án.",
     category: "hpdi",
     products: ["city", "sos", "dx"],
     glyph: "▤",
@@ -531,16 +531,9 @@ export const STUDIO_BLUEPRINTS: StudioBlueprint[] = [
           presentation: "dialog",
           width: "half",
           fields: [
+            { name: "projectId", label: "Dự án", type: "select", required: true, optionsResource: "commonProjects" },
             { name: "title", label: "Tên công việc", type: "text", required: true },
-            {
-              name: "priority",
-              label: "Độ ưu tiên",
-              type: "select",
-              options: ["low", "medium", "high"],
-              defaultValue: "medium",
-            },
-            { name: "dueDate", label: "Hạn hoàn thành", type: "date" },
-            { name: "description", label: "Mô tả chi tiết", type: "textarea" },
+            { name: "endDate", label: "Hạn hoàn thành", type: "date" },
           ],
         },
         {
@@ -559,7 +552,7 @@ export const STUDIO_BLUEPRINTS: StudioBlueprint[] = [
           type: "timeline",
           title: "Lịch trình Triển khai",
           resource: taskRes,
-          columns: ["title", "dueDate", "status"],
+          columns: ["title", "endDate", "status"],
           width: "full",
         },
       ];

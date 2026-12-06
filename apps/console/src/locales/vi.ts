@@ -364,6 +364,7 @@ export const vi = {
     applySuggestionReject: 'Áp dụng gợi ý AI (Từ chối)',
     decisionCallFailed: 'Không thể gọi Synapse Decision Engine',
     myTasks: 'Việc của tôi',
+    coordinateTasks: 'Điều phối công việc',
     searchPlaceholder: 'Tìm bản ghi…',
     searchAria: 'Tìm trong {title}',
     searchDisabledHint: 'Truy vấn này không nhận tìm kiếm — hiển thị trang mới nhất',

@@ -19,6 +19,15 @@ vi.mock("../src/components/workspaces/SafeWidget", () => ({
   ),
 }));
 
+vi.mock("../src/components/workspaces/TaskDecisionDesk", () => ({
+  TaskDecisionDesk: ({ initialTaskIds, onChanged }: { initialTaskIds?: string[]; onChanged?: () => void }) => (
+    <>
+      <output>{JSON.stringify(initialTaskIds)}</output>
+      <button onClick={onChanged}>Confirm task change</button>
+    </>
+  ),
+}));
+
 const clients: QueryClient[] = [];
 
 function pageWidget(
@@ -89,6 +98,7 @@ function renderCard(
       >
         <RuntimeWidgetCard
           installedId="plugin-1"
+          product="city"
           widget={widget}
           widgets={[widget, queryAction(widget, includeOffset)]}
           cacheScope="test"
@@ -97,12 +107,55 @@ function renderCard(
     </QueryClientProvider>
     </I18nContext.Provider>,
   );
+  return client;
 }
 
 afterEach(() => {
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
   vi.clearAllMocks();
+});
+
+describe("coordination from a published Kanban", () => {
+  it("opens the canonical task desk on demand and invalidates the installed page after a change", async () => {
+    const run = vi.fn(async () => ({
+      rows: [{ id: "task-1" }, { id: "task-1" }, { id: "../foreign" }, { _id: "alias" }],
+      total: 4,
+      columns: ["name"],
+    }));
+    const client = renderCard(pageWidget("kanban", "commonTasks"), run);
+    const invalidated = vi.spyOn(client, "invalidateQueries");
+    await screen.findByText("4 loaded rows");
+    const toggle = screen.getByRole("button", { name: "Coordinate tasks" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Confirm task change" })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText('["task-1"]').tagName).toBe("OUTPUT");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm task change" }));
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ["workspace-widget", "test", "plugin-1"] });
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ["workspace-record", "test", "plugin-1"] });
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ["workspace-reference", "plugin-1"] });
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ["common-overview", "city"] });
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Confirm task change" })).toBeNull();
+  });
+
+  it("keeps coordination hidden on other resources, tables, and boards that opt out", () => {
+    const run = vi.fn(async () => ({ rows: [], total: 0, columns: ["name"] }));
+    for (const widget of [
+      pageWidget("kanban", "assets"),
+      pageWidget("table", "commonTasks"),
+      { ...pageWidget("kanban", "commonTasks"), taskDecisionEnabled: false },
+    ]) {
+      renderCard(widget, run);
+      expect(screen.queryByRole("button", { name: "Coordinate tasks" })).toBeNull();
+      cleanup();
+    }
+  });
 });
 
 describe("RuntimeWidgetCard pagination", () => {

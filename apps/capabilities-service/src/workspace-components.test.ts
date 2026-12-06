@@ -73,6 +73,46 @@ test('new components reject executable links, extra data bindings, unknown modul
     ),
   );
 });
+
+test('only canonical task Kanban can configure coordination and its opt-out survives Studio export and import', async () => {
+  const board = { id: 'task-board', type: 'kanban', title: 'Tasks', resource: 'commonTasks', columns: ['title', 'status'] };
+  assert.deepEqual(parseWidgets([{ ...board, taskDecisionEnabled: true }], 'city', limits), [board]);
+  for (const patch of [
+    { type: 'table', taskDecisionEnabled: false },
+    { resource: 'assets', taskDecisionEnabled: true },
+    { taskDecisionEnabled: 'false' },
+  ]) {
+    assert.throws(() => parseWidgets([{ ...board, ...patch }], 'city', limits));
+  }
+
+  const h = await startHarness();
+  try {
+    const base = '/v1/capabilities/workspaces';
+    const draft = await api(h, `${base}/plugins`, {
+      method: 'POST', token: 'admin-token', body: {
+        product: 'city', name: 'Coordination test', slug: 'coordination-test', audience: 'member', roles: ['volunteer'], widgets: [board],
+      },
+    });
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const path = `${base}/plugins/${draft.body.id}`;
+    assert.equal(Object.hasOwn(draft.body.widgets[0], 'taskDecisionEnabled'), false);
+
+    const saved = await api(h, path, {
+      method: 'PUT', token: 'admin-token', body: { version: draft.body.version, widgets: [{ ...board, taskDecisionEnabled: false }] },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.widgets[0].taskDecisionEnabled, false);
+    const exported = await api(h, `${path}/export?draft=1`, { token: 'admin-token' });
+    assert.equal(exported.status, 200, JSON.stringify(exported.body));
+    assert.equal(exported.body.plugin.widgets[0].taskDecisionEnabled, false);
+    const imported = await api(h, `${base}/import`, { method: 'POST', token: 'other-admin-token', body: exported.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    assert.equal(imported.body.widgets[0].taskDecisionEnabled, false);
+  } finally {
+    await h.close();
+  }
+});
+
 test('shared task board reads existing project tasks with pagination, tenant isolation and auth', async () => {
   const h = await startHarness();
   try {

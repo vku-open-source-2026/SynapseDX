@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Runtime widget card: loads DX widget data and executes bound forms in DX. */
-import { useContext, useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useContext, useEffect, useId, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CodeWidget } from "./CodeWidget";
 import { SafeWidget } from "./SafeWidget";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { BoardActions } from "./CollectionViews";
+import { TaskDecisionDesk } from "./TaskDecisionDesk";
 import type { WidgetData, WorkflowSdkVersions } from "../../lib/workspaces";
 import { useI18n, fill } from "../../lib/i18n-context";
 import {
   parseWidgetData,
   formReasonMessage,
+  isSafeRecordId,
+  isTaskDecisionBoard,
   type RuntimeWidget,
 } from "../../lib/workspaces";
 
@@ -63,6 +66,7 @@ export function RuntimeWidgetCard({
   cacheScope,
   formUnavailableReason,
   sdkVersions,
+  showTaskDecisionDesk = true,
 }: {
   installedId: string;
   widgets?: RuntimeWidget[];
@@ -71,18 +75,24 @@ export function RuntimeWidgetCard({
   cacheScope: string;
   formUnavailableReason?: string | null;
   sdkVersions?: WorkflowSdkVersions | null;
+  showTaskDecisionDesk?: boolean;
 }) {
   const actions = useContext(WorkspaceActions);
   const selection = useContext(RecordSelection);
+  const queryClient = useQueryClient();
   const [offset, setOffset] = useState(0),
     [search, setSearch] = useState(""),
     [term, setTerm] = useState(""),
     [bbox, setBbox] = useState(""),
     [mineOnly, setMineOnly] = useState(false);
   const [previousOffsets, setPreviousOffsets] = useState<number[]>([]);
+  const [taskDecisionIds, setTaskDecisionIds] = useState<string[] | null>(null);
+  const [taskDecisionOpen, setTaskDecisionOpen] = useState(false);
+  const taskDecisionId = useId();
   const { m } = useI18n();
   const isTaskWidget = widget.resource === "commonTasks";
   const read = widgets.find(w => w.id === widget.onLoad)?.operation;
+  const canOpenTaskDecisionDesk = showTaskDecisionDesk && isTaskDecisionBoard(widget) && !!read && !!actions;
   const accepts = (field: string) => read?.kind === "function" || read?.mappings.some(m => m.field === field && m.source === "event" && m.value === field);
   useEffect(() => {
     if (search === term) return;
@@ -205,6 +215,22 @@ export function RuntimeWidgetCard({
       ? m.workspace.paginationNoOffset
       : null;
   const pagination = paginationState(query.data, offset, previousOffsets);
+  const toggleTaskDecisionDesk = () => {
+    if (taskDecisionIds === null) {
+      // Only a declared canonical query can lend the desk its current rows.
+      const ids = read?.kind === "query" && read.source === "commonTasks"
+        ? query.data?.rows.flatMap(({ id }) => isSafeRecordId(id) ? [id] : []) ?? []
+        : [];
+      setTaskDecisionIds([...new Set(ids)]);
+    }
+    setTaskDecisionOpen(open => !open);
+  };
+  const refreshInstalledPage = () => {
+    void queryClient.invalidateQueries({ queryKey: ["workspace-widget", cacheScope, installedId] });
+    void queryClient.invalidateQueries({ queryKey: ["workspace-record", cacheScope, installedId] });
+    void queryClient.invalidateQueries({ queryKey: ["workspace-reference", installedId] });
+    void queryClient.invalidateQueries({ queryKey: ["common-overview", product] });
+  };
   return (
     <RecordSelection.Provider
       value={{ selected: selection.selected, select: governedSelect }}
@@ -269,6 +295,17 @@ export function RuntimeWidgetCard({
                     {m.workspace.myTasks}
                   </button>
                 ) : null}
+                {canOpenTaskDecisionDesk ? (
+                  <button
+                    type="button"
+                    aria-expanded={taskDecisionOpen}
+                    aria-controls={taskDecisionId}
+                    className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+                    onClick={toggleTaskDecisionDesk}
+                  >
+                    {m.workspace.coordinateTasks}
+                  </button>
+                ) : null}
               </div>
               {hasPagination ? (
                 <nav
@@ -328,6 +365,13 @@ export function RuntimeWidgetCard({
                     </p>
                   ) : null}
                 </nav>
+              ) : null}
+            </div>
+          ) : null}
+          {canOpenTaskDecisionDesk ? (
+            <div id={taskDecisionId} hidden={!taskDecisionOpen} className="mb-3">
+              {taskDecisionIds !== null ? (
+                <TaskDecisionDesk initialTaskIds={taskDecisionIds} onChanged={refreshInstalledPage} />
               ) : null}
             </div>
           ) : null}

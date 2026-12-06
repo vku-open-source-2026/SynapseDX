@@ -4,10 +4,11 @@
  * P-layer business modules: people/KPIs/timesheets (#36), forms and process
  * definitions (#37), projects/portfolio with HITL stage gates (#38).
  */
+import { createHash } from "node:crypto";
 import { Express } from "express";
 import type { SynapseOneClient } from "@synapseone/sdk";
 import { SynapseOneError } from "@synapseone/sdk";
-import { CallerPrincipal, isAdmin, isTenantAdmin } from "../auth";
+import { CallerPrincipal, hasWriteScope, isAdmin, isTenantAdmin } from "../auth";
 import { decideApproval } from "./approvals";
 import { ServiceConfig } from "../config";
 import { apiError } from "../errors";
@@ -17,16 +18,23 @@ import { parsePagination } from "../pagination";
 import {
   COLLECTIONS,
   CapabilityRecord,
+  DatasetRecord,
+  QueryOptions,
+  StoredDocument,
   correlationIdOf,
   getDocumentOrNull,
+  isConflict,
   queryDocuments,
   recordAudit,
 } from "../platform";
-import { accessibleDataset, authenticatedReadContext, canReadCapabilityRecord, readContext, writeContext } from "./shared";
+import {
+  accessibleDataset, authenticatedReadContext, canReadCapabilityRecord, expectedVersion,
+  readContext, requireVersionMatch, setVersionHeaders, writeContext,
+} from "./shared";
 import { readTaskSourceField, type TaskSourceMapping } from "../task-source";
 import { recordLineageEdge } from "./data-insights";
 import { workspaceAccess } from "../workspace-access";
-import { workspaceTenant } from "../workspace-plugins";
+import { workspaceTenant, type WorkspaceMemberRecord } from "../workspace-plugins";
 import {
   createScoped,
   dateValue,
@@ -54,6 +62,8 @@ interface PersonRecord {
   orgUnitId?: string;
   manager?: string;
   title?: string;
+  active?: boolean;
+  status?: string;
 }
 interface KpiRecord {
   id: string;
@@ -182,6 +192,18 @@ interface ProjectRecord {
     approvalId?: string;
   }>;
 }
+interface IntakeDecision {
+  kind: "llm-intake";
+  intentId: string;
+  priority: number;
+  quote?: string;
+}
+interface AssignmentDecision {
+  kind: "grasp-assignment";
+  planId: string;
+  expectedVersion: number;
+  assignee: string;
+}
 interface TaskHistoryEntry {
   at: string;
   by: string;
@@ -189,6 +211,7 @@ interface TaskHistoryEntry {
   from?: string;
   to?: string;
   note?: string;
+  decision?: AssignmentDecision;
 }
 interface ProjectTaskRecord {
   id: string;
@@ -199,6 +222,9 @@ interface ProjectTaskRecord {
   projectId: string;
   title: string;
   assignee?: string;
+  priority?: number | string;
+  requiredSkills?: string[];
+  intake?: IntakeDecision & { fingerprint: string };
   incidentId?: string;
   source?: { app: string; datasetId: string; recordId: string };
   assetId?: string;
@@ -369,7 +395,7 @@ function estimateHoursValue(value: unknown): number | undefined {
   return number;
 }
 
-async function cityUserRows(client: SynapseOneClient): Promise<Array<Record<string, unknown>>> {
+async function cityUserRows(client: SynapseOneClient, liveOnly = false): Promise<Array<Record<string, unknown>>> {
   const rows: Array<Record<string, unknown>> = [];
   for (let offset = 0; offset < 5000; offset += 500) {
     const page = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
@@ -377,7 +403,7 @@ async function cityUserRows(client: SynapseOneClient): Promise<Array<Record<stri
       limit: 500,
       offset,
     });
-    rows.push(...page.items.map((item) => (item.data.data ?? {}) as Record<string, unknown>));
+    rows.push(...page.items.flatMap(({ data }) => liveOnly && data.deletedAt ? [] : [data.data ?? {}]));
     if (page.items.length < 500 || offset + 500 >= page.total) break;
   }
   return rows;
@@ -402,9 +428,15 @@ async function assertAssignable(
   client: SynapseOneClient,
   principal: CallerPrincipal,
   assignee: string | undefined,
+  mode: "standard" | "decision" = "standard",
 ): Promise<void> {
   const raw = normalized(assignee);
   if (!raw) return;
+  if (mode === "decision") {
+    const directory = await decisionTaskDirectory(client, principal);
+    if (directory.some((person) => person.id === assignee)) return;
+    throw apiError(400, "invalid_request", "the assignee is not eligible in this task workspace");
+  }
   const city = await cityUserRows(client);
   const cityMatch = city.find((row) => {
     if (!assigneeAliases(row).includes(raw)) return false;
@@ -427,6 +459,155 @@ async function assertAssignable(
     "invalid_request",
     `assignee "${assignee}" is not an active operator or technician`,
   );
+}
+
+interface TaskDecisionResource {
+  id: string;
+  name: string;
+  aliases: string[];
+}
+
+async function listDecisionDocuments<T extends { tenant: string }>(
+  client: SynapseOneClient,
+  collection: string,
+  tenant: string,
+  where?: QueryOptions["where"],
+): Promise<Array<StoredDocument<T>>> {
+  const items: Array<StoredDocument<T>> = [];
+  let offset = 0;
+  for (;;) {
+    const page = await queryDocuments<T>(client, collection, {
+      where: where ? { and: [{ tenant }, where] } : { tenant },
+      orderBy: { field: "id", direction: "asc" },
+      limit: 500,
+      offset,
+    });
+    items.push(...page.items.filter((item) => item.data.tenant === tenant));
+    offset += page.items.length;
+    if (page.items.length === 0 || offset >= page.total) return items;
+  }
+}
+
+async function decisionTaskDirectory(
+  client: SynapseOneClient,
+  principal: CallerPrincipal,
+): Promise<TaskDecisionResource[]> {
+  const people = (await listDecisionDocuments<PersonRecord>(client, COLLECTIONS.people, principal.tenantKey))
+    .map(({ data }) => data);
+  const isActivePerson = (person: PersonRecord) => person.active !== false && (!person.status || normalized(person.status) === "active");
+  const peopleByAlias = new Map<string, PersonRecord>();
+  for (const person of people) {
+    for (const alias of [person.subject, person.email, person.id].map(normalized).filter(Boolean)) {
+      if (!peopleByAlias.has(alias)) peopleByAlias.set(alias, person);
+    }
+  }
+
+  const app = principal.workspaceApp;
+  const resources = new Map<string, TaskDecisionResource>();
+  function add(id: string, name: string, aliases: string[]) {
+    if (!id || id.length > 128 || resources.has(normalized(id))) return;
+    resources.set(normalized(id), { id, name, aliases: [...new Set([normalized(id), ...aliases].filter(Boolean))] });
+  }
+
+  if (!app) {
+    for (const person of people.filter((item) => isActivePerson(item) && isAssignableRoleValue(item.title))) {
+      add((person.subject || person.email || person.id).trim(), person.name, [person.email, person.name, person.id].map(normalized));
+    }
+  } else {
+    const sourceTenant = principal.sourceTenantKey || workspaceTenant(principal);
+    const memberships = await listDecisionDocuments<WorkspaceMemberRecord>(client, COLLECTIONS.workspaceMembers, sourceTenant);
+    // City profiles may enrich a verified City grant. The dataset never grants
+    // access to an identity from a different organization or workspace app.
+    const cityDataset = app === "city"
+      ? await getDocumentOrNull<DatasetRecord>(client, COLLECTIONS.datasets, "city-users")
+      : null;
+    const cityProfiles = cityDataset?.data.tenant === sourceTenant && cityDataset.data.status !== "revoked"
+      ? await cityUserRows(client, true)
+      : [];
+    const profilesByAlias = new Map<string, Record<string, unknown>>();
+    for (const profile of cityProfiles) {
+      for (const alias of [profile.subject, profile.username, profile.email, profile.id].map(normalized).filter(Boolean)) {
+        if (!profilesByAlias.has(alias)) profilesByAlias.set(alias, profile);
+      }
+    }
+    for (const { data: member } of memberships) {
+      const roles = member.productRoles?.[app];
+      if (typeof member.subject !== "string" || !Array.isArray(roles) ||
+          !roles.some((role) => isAssignableRoleValue(role) || (app === "sos" && normalized(role) === "responder"))) continue;
+      const id = member.subject.trim();
+      const person = peopleByAlias.get(normalized(id));
+      if (person && !isActivePerson(person)) continue;
+      const cityProfile = profilesByAlias.get(normalized(id)) || profilesByAlias.get(normalized(person?.email));
+      if (cityProfile && normalized(cityProfile.status || "active") !== "active") continue;
+      const name = person?.name || String(cityProfile?.full_name || cityProfile?.name || id);
+      add(id, name, [person?.email, person?.name, person?.id, ...assigneeAliases(cityProfile || {})].map(normalized));
+    }
+  }
+
+  return [...resources.values()].sort((left, right) => left.name.localeCompare(right.name, "vi") || left.id.localeCompare(right.id));
+}
+
+function decisionTaskPriority(value: ProjectTaskRecord["priority"]): number | undefined {
+  const priority = normalized(value);
+  if (/^[1-5]$/.test(priority)) return Number(priority);
+  switch (priority) {
+    case "critical":
+    case "urgent": return 5;
+    case "high": return 4;
+    case "medium":
+    case "normal": return 3;
+    case "low": return 2;
+    case "minor": return 1;
+    default: return undefined;
+  }
+}
+
+function decisionTaskSkills(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const skills = [...new Set(value.flatMap((item: unknown) => {
+    if (typeof item !== "string") return [];
+    const skill = item.trim();
+    return skill && skill.length <= 64 ? [skill] : [];
+  }))].slice(0, 32);
+  return skills.length ? skills : undefined;
+}
+
+function isDecisionProjectOpen(project: ProjectRecord): boolean {
+  return !project.archivedAt && (project.status === undefined || project.status === "active");
+}
+
+function decisionRequestBody(value: unknown, allowed: string[]): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).some((field) => !allowed.includes(field))) {
+    throw apiError(400, "invalid_request", "unsupported fields in task decision request");
+  }
+  return value as Record<string, unknown>;
+}
+
+function decisionUuid(value: unknown, field: string): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw apiError(400, "invalid_request", `decision.${field} must be a UUID`);
+  }
+  return value.toLowerCase();
+}
+
+function intakeDecision(body: Record<string, unknown>): IntakeDecision {
+  decisionRequestBody(body, ["title", "decision"]);
+  const decision = decisionRequestBody(body.decision, ["kind", "intentId", "priority", "quote"]);
+  const { priority } = decision;
+  if (decision.kind !== "llm-intake" || typeof priority !== "number" ||
+      !Number.isInteger(priority) || priority < 1 || priority > 5) {
+    throw apiError(400, "invalid_request", "intake decision requires kind llm-intake and priority 1–5");
+  }
+  if (decision.quote !== undefined && typeof decision.quote !== "string") {
+    throw apiError(400, "invalid_request", "decision.quote must be text");
+  }
+  const quote = optionalString(decision.quote, "decision.quote", 600);
+  return { kind: "llm-intake", intentId: decisionUuid(decision.intentId, "intentId"), priority, ...(quote ? { quote } : {}) };
+}
+
+function decisionHash(...parts: unknown[]): string {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 async function collectAllScoped<T extends Record<string, any>>(
@@ -1926,17 +2107,66 @@ function validatePokaYokeValues(
   );
 
   app.get(
+    "/v1/capabilities/project-tasks/decision-context",
+    handler(async (req, res) => {
+      const { principal, client } = await authenticatedReadContext(req, config);
+      const { limit, offset } = parsePagination(req, 200);
+      if (req.query.projectId !== undefined && typeof req.query.projectId !== "string") {
+        throw apiError(400, "invalid_request", "projectId must be text");
+      }
+      const projectId = optionalString(req.query.projectId, "projectId", 128);
+      const [projects, openTasks, directory] = await Promise.all([
+        listDecisionDocuments<ProjectRecord>(client, COLLECTIONS.projects, principal.tenantKey),
+        listDecisionDocuments<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, principal.tenantKey,
+          { field: "status", op: "in", value: ["todo", "doing"] }),
+        decisionTaskDirectory(client, principal),
+      ]);
+      const projectChoices = projects.map(({ data }) => data).filter(isDecisionProjectOpen)
+        .sort((left, right) => left.name.localeCompare(right.name, "vi") || left.id.localeCompare(right.id));
+      const openProjects = new Set(projectChoices.map((project) => project.id));
+      if (projectId && !openProjects.has(projectId)) {
+        throw apiError(404, "project_not_found", "active project not found in this task workspace");
+      }
+
+      const active = openTasks.filter(({ data }) => openProjects.has(data.projectId) && (data.status === "todo" || data.status === "doing"));
+      const scoped = active.filter(({ data }) => !projectId || data.projectId === projectId);
+      const assigneeCounts = new Map<string, number>();
+      for (const { data } of active) {
+        if (!data.assignee) continue;
+        const alias = normalized(data.assignee);
+        assigneeCounts.set(alias, (assigneeCounts.get(alias) || 0) + 1);
+      }
+      const resources = directory.map(({ id, name, aliases }) => ({
+        id, name, activeCount: aliases.reduce((count, alias) => count + (assigneeCounts.get(alias) || 0), 0),
+      }));
+      const sorted = scoped.sort((left, right) =>
+        String(left.data.endDate || "\uffff").localeCompare(String(right.data.endDate || "\uffff")) || left.id.localeCompare(right.id));
+      const items = sorted.slice(offset, offset + limit).map(({ data, version }) => ({
+        id: data.id, title: data.title, projectId: data.projectId, status: data.status,
+        assignee: data.assignee, priority: decisionTaskPriority(data.priority),
+        requiredSkills: decisionTaskSkills(data.requiredSkills), endDate: data.endDate, version,
+      }));
+      res.setHeader("cache-control", "no-store");
+      res.json({
+        projects: projectChoices.map(({ id, name }) => ({ id, name })),
+        items, resources, permissions: { canWrite: hasWriteScope(principal) }, total: scoped.length,
+      });
+    }),
+  );
+
+  app.get(
     "/v1/capabilities/project-tasks/:id",
     handler(async (req, res) => {
       const { principal, client } = await authenticatedReadContext(req, config);
-      const { record: task } = await getScoped<ProjectTaskRecord>(
+      const { record: task, version } = await getScoped<ProjectTaskRecord>(
         client,
         COLLECTIONS.projectTasks,
         String(req.params.id),
         principal,
         "task_not_found",
       );
-      res.json({ task });
+      setVersionHeaders(res, version);
+      res.json({ task, version });
     }),
   );
 
@@ -1953,6 +2183,45 @@ function validatePokaYokeValues(
         "project_not_found",
       );
       const b = (req.body || {}) as Record<string, unknown>;
+      if (b.decision !== undefined) {
+        const decision = intakeDecision(b);
+        if (typeof b.title !== "string") throw apiError(400, "invalid_request", "title must be text");
+        const title = requiredString(b.title, "title", 1, 240);
+        if (project.tenant !== principal.tenantKey) throw apiError(404, "project_not_found", "project not found");
+        const id = `dss-intake-${decisionHash(principal.tenantKey, principal.subject, decision.intentId)}`;
+        const fingerprint = decisionHash(project.id, title, decision);
+        let stored = await getDocumentOrNull<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, id);
+        let created = false;
+        if (!stored) {
+          if (!isDecisionProjectOpen(project)) {
+            throw apiError(409, "version_conflict", "the project is closed for DSS intake");
+          }
+          try {
+            await createScoped(client, COLLECTIONS.projectTasks, principal, {
+              id, projectId: project.id, title, status: "todo", priority: decision.priority,
+              intake: { ...decision, fingerprint },
+              history: [{ at: nowIso(), by: principal.subject, action: "create", to: "todo", note: "llm-intake" }],
+            });
+            created = true;
+          } catch (error) {
+            if (!isConflict(error)) throw error;
+          }
+          stored = await getDocumentOrNull<ProjectTaskRecord>(client, COLLECTIONS.projectTasks, id);
+        }
+        const task = stored?.data;
+        if (!task || task.tenant !== principal.tenantKey || task.createdBy !== principal.subject ||
+            task.intake?.fingerprint !== fingerprint) {
+          throw apiError(409, "idempotency_key_reuse", "the intake intent is already used for another task request");
+        }
+        await recordAudit(client, config, {
+          actor: task.createdBy, tenant: task.tenant, action: "project.task.create", at: task.createdAt,
+          correlationId: correlationIdOf(req),
+          details: { projectId: task.projectId, taskId: task.id, decision: decision.kind, intentId: decision.intentId, priority: decision.priority },
+        }, decisionHash("project.task.create", task.id));
+        setVersionHeaders(res, stored?.version);
+        res.status(created ? 201 : 200).json({ task, version: stored?.version });
+        return;
+      }
       const startDate = dateValue(b.startDate, "startDate");
       const endDate = dateValue(b.endDate, "endDate");
       if (
@@ -2053,6 +2322,33 @@ function validatePokaYokeValues(
         : b.assignee === null || b.assignee === ""
           ? ""
           : optionalString(b.assignee, "assignee", 128);
+      let assignment: AssignmentDecision | undefined;
+      if (b.decision !== undefined) {
+        decisionRequestBody(b, ["assignee", "ifVersion", "decision"]);
+        const decision = decisionRequestBody(b.decision, ["kind", "planId"]);
+        const requestedVersion = expectedVersion(req, b);
+        if (decision.kind !== "grasp-assignment" || typeof b.assignee !== "string" || !nextAssignee) {
+          throw apiError(400, "invalid_request", "assignment decision requires kind grasp-assignment and a selected assignee");
+        }
+        if (requestedVersion === undefined || !Number.isSafeInteger(requestedVersion)) {
+          throw apiError(400, "invalid_request", "assignment decision requires the task version");
+        }
+        assignment = {
+          kind: "grasp-assignment", planId: decisionUuid(decision.planId, "planId"),
+          expectedVersion: requestedVersion, assignee: nextAssignee,
+        };
+      }
+      const auditAssignment = async (task: ProjectTaskRecord, event: TaskHistoryEntry & { decision: AssignmentDecision }) => {
+        const { planId, expectedVersion, assignee } = event.decision;
+        await recordAudit(client, config, {
+          actor: event.by, tenant: task.tenant, action: "project.task.update", at: event.at,
+          correlationId: correlationIdOf(req),
+          details: {
+            projectId: task.projectId, taskId: task.id, fields: ["assignee"],
+            fromAssignee: event.from, toAssignee: assignee, decision: event.decision.kind, planId, expectedVersion,
+          },
+        }, decisionHash("project.task.assignment", task.id, planId));
+      };
       let nextStatus: ProjectTaskRecord["status"] | undefined;
       const statusProvided = b.status !== undefined;
       if (statusProvided) {
@@ -2119,7 +2415,31 @@ function validatePokaYokeValues(
           principal,
           "task_not_found",
         );
-        if (nextAssignee && normalized(nextAssignee) !== normalized(task.assignee)) {
+        if (assignment) {
+          if (task.tenant !== principal.tenantKey) throw apiError(404, "task_not_found", "task not found");
+          const replay = task.history?.find((entry): entry is TaskHistoryEntry & { decision: AssignmentDecision } =>
+            entry.decision?.kind === "grasp-assignment" && entry.decision.planId === assignment?.planId);
+          if (replay) {
+            if (replay.by !== principal.subject || replay.decision.expectedVersion !== assignment.expectedVersion ||
+                replay.decision.assignee !== assignment.assignee) {
+              throw apiError(409, "idempotency_key_reuse", "this plan already recorded a different task assignment");
+            }
+            if (task.assignee !== assignment.assignee) {
+              throw apiError(409, "version_conflict", "the assignment was superseded by a later task change");
+            }
+            await auditAssignment(task, replay);
+            setVersionHeaders(res, version);
+            res.json({ task, version });
+            return;
+          }
+          requireVersionMatch(assignment.expectedVersion, version, "task");
+          const { record: project } = await getScoped<ProjectRecord>(client, COLLECTIONS.projects, task.projectId, principal, "project_not_found");
+          if (project.tenant !== principal.tenantKey) throw apiError(404, "project_not_found", "project not found");
+          if (!isDecisionProjectOpen(project) || (task.status !== "todo" && task.status !== "doing")) {
+            throw apiError(409, "version_conflict", "the task is no longer available for assignment");
+          }
+          await assertAssignable(client, principal, assignment.assignee, "decision");
+        } else if (nextAssignee && normalized(nextAssignee) !== normalized(task.assignee)) {
           await assertAssignable(client, principal, nextAssignee);
         }
         const nextStartDate = startProvided ? requestedStartDate : task.startDate;
@@ -2192,7 +2512,14 @@ function validatePokaYokeValues(
             note: field,
           });
         };
-        if (assigneeProvided && normalized(nextAssignee) !== normalized(task.assignee)) {
+        const assignmentEvent = assignment ? {
+          at: now, by: principal.subject, action: "assignee" as const,
+          from: task.assignee || "Unassigned", to: assignment.assignee,
+          note: `DSS plan ${assignment.planId}`, decision: assignment,
+        } : null;
+        if (assignmentEvent) {
+          historyEntries.push(assignmentEvent);
+        } else if (assigneeProvided && normalized(nextAssignee) !== normalized(task.assignee)) {
           historyEntries.push({
             at: now,
             by: principal.subject,
@@ -2236,7 +2563,10 @@ function validatePokaYokeValues(
           }
           throw error;
         }
-        if (historyEntries.length !== (task.history || []).length) {
+        if (assignmentEvent) {
+          await auditAssignment(nextTask, assignmentEvent);
+          setVersionHeaders(res, saved.version);
+        } else if (historyEntries.length !== (task.history || []).length) {
           await recordAudit(client, config, {
             actor: principal.subject,
             tenant: principal.tenantKey,
@@ -2253,7 +2583,7 @@ function validatePokaYokeValues(
             },
           });
         }
-        res.json({ task: saved.data });
+        res.json({ task: saved.data, ...(assignmentEvent ? { version: saved.version } : {}) });
         return;
       }
     }),

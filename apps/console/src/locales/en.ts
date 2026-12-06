@@ -366,6 +366,7 @@ export const en: Messages = {
     applySuggestionReject: 'Apply AI suggestion (Reject)',
     decisionCallFailed: 'Synapse Decision Engine call failed',
     myTasks: 'My tasks',
+    coordinateTasks: 'Coordinate tasks',
     searchPlaceholder: 'Search records…',
     searchAria: 'Search {title}',
     searchDisabledHint: 'This query does not accept search — results show the latest page',

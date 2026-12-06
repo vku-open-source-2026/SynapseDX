@@ -100,6 +100,35 @@ Product datasets/actions remain bound to that app's allowlist and protected
 same-organization workflow artifacts. Reviewed workflow source can be edited in
 DX Workflow Studio and synchronized with its owning product repository.
 
+## Điều phối công việc từ DSS và Kanban
+
+DSS tổ chức tổng hợp số liệu của nhiều ứng dụng. Người điều phối mở Common workspace của ứng dụng mình phụ trách, vào **Công việc** và chọn **Điều phối công việc** trên Kanban. Màn hình DSS cùng ứng dụng dùng chung luồng và cùng bản ghi công việc theo dự án. Kiểm tra thực tế trước khi thay đổi ghi nhận 28 việc trên ba dự án City và 13 việc trên ba dự án SOS. Phạm vi tổ chức chưa có dự án riêng.
+
+1. **Chọn dự án.** Danh sách đến từ workspace hiện tại. Việc mới xuất hiện trong Kanban của chính ứng dụng và dự án đó.
+2. **Rà biên bản.** SynapseOne đề xuất các việc cùng đoạn trích nguồn. Người điều phối sửa tên hoặc độ ưu tiên rồi xác nhận tạo từng việc cần giữ. Công việc lưu thông tin truy vết thao tác và đoạn trích nếu người điều phối giữ lại.
+3. **Lập phương án.** Chọn các việc đang mở, người có quyền nhận việc và số suất làm việc cho đợt phân bổ. Số việc đang mở của mỗi người giúp cân nhắc công suất nhập. GRASP tạo phương án để so sánh người phụ trách hiện tại với người được đề xuất.
+4. **Xác nhận và theo dõi.** Xác nhận từng thay đổi. Kanban và DSS đọc lại cùng bản ghi. Nhật ký dùng chung mã phương án cho lượt chạy GRASP và các thay đổi đã xác nhận. Nếu người khác đã sửa hoặc đóng việc, cần làm mới phương án trước khi áp dụng lại.
+
+Studio dùng widget Kanban có nguồn `commonTasks` làm điểm vào luồng. Widget mặc định mở điều phối và quản trị viên có thể tắt trong cấu hình. Bản xuất giữ nguyên định dạng cũ khi dùng mặc định. Tuỳ chọn tắt đi cùng bản xuất DX và cần được thêm vào trình kiểm tra bundle của City/SOS nếu chuyển bundle đó sang hai repo sản phẩm.
+
+Danh sách nhận việc lấy từ quyền ứng dụng và danh bạ hiện có. Lần kiểm tra quyền trước triển khai ghi nhận một thành viên đủ vai trò ở City và chưa có thành viên phù hợp ở SOS. Khi roster trống, người điều phối vẫn có thể rà và tạo việc. Quyền của workspace, ứng dụng và dự án áp dụng cho các thao tác xác nhận. Dữ liệu demo vẫn dùng để mô phỏng.
+
+### Kịch bản review cho Product Owner
+
+| Tình huống | Kết quả cần quan sát |
+| --- | --- |
+| Chọn dự án City từ bảng đang dùng | Mở được luồng trong City và thấy đúng việc City, giữ lựa chọn app khi đi từ DSS sang Common |
+| Trích hai việc, sửa và xác nhận một việc | Kanban xuất hiện đúng một việc với tên đã sửa. Gửi lại lần xác nhận dùng cùng mã ý định trả về cùng bản ghi |
+| Xem phương án rồi xác nhận một dòng | Trước khi xác nhận, người phụ trách trên Kanban giữ nguyên. Sau khi xác nhận, cùng mã việc hiển thị người mới và có lịch sử thao tác |
+| Hai người cùng sửa hoặc một người vừa đóng việc | Phương án được báo đã cũ. Việc đã lưu giữ thông tin mới nhất |
+| Viewer hoặc ứng dụng khác mở luồng | Viewer xem được phạm vi được cấp. Việc riêng của City và SOS nằm trong đúng ứng dụng |
+| Nguồn lực trống hoặc thiếu suất | Giao diện chỉ ra phần việc còn thiếu người. Người điều phối xác nhận suất cho từng người từ roster đang có |
+| Mở chế độ demo | Gợi ý dùng dữ liệu demo. Nút tạo và áp dụng vào công việc sản xuất không xuất hiện |
+
+Dùng biên bản mô phỏng cho lần review để phần kiểm tra tách khỏi công việc đang vận hành. Luồng nghiệm thu tích hợp nằm trong `apps/capabilities-service/src/task-decision-flow.test.ts`. Hai bài kiểm thử trình duyệt chính nằm trong `workspace-member.spec.mjs` và `lcdp-common.spec.mjs`. Chạy các bài kiểm thử nhập CSV cần checkout SynapseCity cạnh repo SynapseDX.
+
+Bộ kiểm thử LCDP mở rộng còn bốn ca cũ về xem trước tệp, trình sửa schema và điền hình học. Đã tái hiện cả bốn trên bản đang triển khai khi đối chiếu nhánh review.
+
 ## Current LCDP boundary
 
 The two app-owned Common plugins contain 39 declarative widgets in eight sections

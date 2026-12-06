@@ -59,6 +59,7 @@ async function setup(page) {
     sos: [],
   };
   const submissions = [];
+  const decisionRequests = [];
   await page.route("**/v1/capabilities/**", async (route) => {
     const request = route.request(),
       url = new URL(request.url()),
@@ -90,7 +91,31 @@ async function setup(page) {
       };
     else if (path.endsWith("/workspaces/installed"))
       json = { items: plugins, total: 2 };
-    else if (path.includes("/widgets/")) {
+    else if (path.endsWith("/project-tasks/decision-context")) {
+      const app = request.headers()["x-workspace-app"];
+      decisionRequests.push({ app, method: request.method(), path });
+      const items = (tasks[app] ?? []).map(task => ({ ...task, version: task.version ?? 1 }));
+      json = {
+        projects: app === "city" ? [{ id: "project-1", name: "City improvements" }] : [],
+        items, resources: app === "city" ? [{ id: "team-b", name: "Team B", activeCount: 0 }] : [],
+        permissions: { canWrite: app === "city" }, total: items.length,
+      };
+    } else if (path.endsWith("/dss/resource-suggestions")) {
+      const app = request.headers()["x-workspace-app"];
+      const body = request.postDataJSON();
+      decisionRequests.push({ app, method: request.method(), path, body });
+      json = {
+        assignedCount: 1, demandCount: 1, assignments: [{ demandId: "task-1", resourceId: "team-b" }], unassigned: [],
+      };
+    } else if (path.endsWith("/project-tasks/task-1") && request.method() === "PATCH") {
+      const app = request.headers()["x-workspace-app"];
+      const body = request.postDataJSON();
+      decisionRequests.push({ app, method: request.method(), path, body });
+      const task = tasks[app].find(row => row.id === "task-1");
+      task.assignee = body.assignee;
+      task.version = 2;
+      json = { task, version: 2 };
+    } else if (path.includes("/widgets/")) {
       const match = path.match(
         /installed\/(city|sos)-common\/widgets\/([^/]+)\/(.*)/,
       );
@@ -160,7 +185,7 @@ async function setup(page) {
     }
     return route.fulfill({ json });
   });
-  return { submissions, tasks };
+  return { submissions, tasks, decisionRequests };
 }
 test("LCDP Common supports references, task creation, board drag, sections and app separation", async ({
   page,
@@ -193,18 +218,16 @@ test("LCDP Common supports references, task creation, board drag, sections and a
     },
     header: "city",
   });
-  await page.getByRole("button", { name: "Close dialog" }).click();
-  const card = page.locator("article").filter({
-    has: page.getByRole("button", { name: "Field inspection", exact: true }),
-  });
-  await card.dragTo(page.getByRole("region", { name: "doing column" }));
+  await page.getByRole("button", { name: "Quay lại", exact: true }).click();
+  const card = page.getByRole("article", { name: "Task Field inspection in todo" });
+  const doingColumn = page.getByRole("region", { name: "doing column" });
+  await expect(card).toBeVisible();
+  await card.dragTo(doingColumn);
   await page
     .getByRole("button", { name: "Confirm action", exact: true })
     .click();
   await expect(
-    page
-      .getByRole("region", { name: "doing column" })
-      .getByRole("button", { name: "Field inspection", exact: true }),
+    doingColumn.getByRole("article", { name: "Task Field inspection in doing" }),
   ).toBeVisible();
   expect(submissions.at(-1)).toEqual({
     app: "city",
@@ -219,6 +242,10 @@ test("LCDP Common supports references, task creation, board drag, sections and a
   await page.getByRole("link", { name: "Projects", exact: true }).click();
   await expect(page).toHaveURL(/section=projects/);
   await expect(
+    page.getByRole("heading", { name: "Projects and portfolio", exact: true }),
+  ).toBeVisible();
+  await page.getByText("Xem dữ liệu LCDP gốc (projects)", { exact: true }).click();
+  await expect(
     page.getByRole("heading", { name: "Project portfolio", exact: true }),
   ).toBeVisible();
   await expect(
@@ -230,9 +257,8 @@ test("LCDP Common supports references, task creation, board drag, sections and a
   await page.goto(
     "/workspace?product=sos&page=sos-common-workspace&section=tasks",
   );
-  await expect(
-    page.getByRole("button", { name: "Field inspection", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Task board", exact: true })).toBeVisible();
+  await expect(page.getByRole("article", { name: /^Task Field inspection in / })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Administration" })).toHaveCount(
     0,
   );
@@ -247,6 +273,41 @@ test("LCDP Common supports references, task creation, board drag, sections and a
     ),
   ).toBe(true);
 });
+
+test("LCDP Kanban opens app-scoped coordination and refreshes the canonical card after approval", async ({ page }) => {
+  const { decisionRequests } = await setup(page);
+  await page.goto("/workspace?product=city&page=city-common-workspace&section=tasks");
+  const card = page.getByRole("region", { name: "todo column" }).getByRole("article", { name: /Inspect field notes/ });
+  await expect(card).toContainText("Team A");
+  expect(decisionRequests).toEqual([]);
+
+  await page.getByRole("button", { name: "Coordinate tasks", exact: true }).click();
+  const desk = page.getByRole("region", { name: "Điều phối công việc dự án" });
+  await expect(desk.getByLabel("Dự án điều phối")).toHaveValue("project-1");
+  await expect(desk.getByRole("checkbox", { name: "Inspect field notes", exact: true })).toBeChecked();
+  await desk.getByRole("checkbox", { name: "Team B", exact: true }).check();
+  await desk.getByLabel("Số suất Team B").fill("1");
+  await desk.getByRole("button", { name: "Xem phương án phân công" }).click();
+  await expect(desk.getByRole("region", { name: "Phương án phân công" })).toContainText("Từ Team A sang Team B");
+  await desk.getByRole("button", { name: "Rà soát phân công" }).click();
+  const confirmation = desk.getByRole("region", { name: "Xác nhận phân công" });
+  await expect(confirmation).toBeVisible();
+  expect(decisionRequests.filter(item => item.method === "PATCH")).toEqual([]);
+
+  await confirmation.getByRole("button", { name: "Lưu phân công" }).click();
+  await expect(card).toContainText("team-b");
+  expect(decisionRequests.filter(item => item.method === "PATCH")).toEqual([{
+    app: "city", method: "PATCH", path: "/v1/capabilities/project-tasks/task-1",
+    body: { assignee: "team-b", ifVersion: 1, decision: { kind: "grasp-assignment", planId: expect.any(String) } },
+  }]);
+
+  await page.goto("/workspace?product=sos&page=sos-common-workspace&section=tasks");
+  await page.getByRole("button", { name: "Coordinate tasks", exact: true }).click();
+  await expect(desk.getByText("Phạm vi này chưa có dự án đang hoạt động.")).toBeVisible();
+  await expect(desk.getByText("Inspect field notes", { exact: true })).toHaveCount(0);
+  expect(decisionRequests.at(-1)).toMatchObject({ app: "sos", method: "GET" });
+});
+
 test("declarative assistant renders an answer and citations without exposing the transport payload", async ({
   page,
 }) => {

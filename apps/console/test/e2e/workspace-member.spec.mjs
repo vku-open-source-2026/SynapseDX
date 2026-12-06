@@ -2,13 +2,17 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { test, expect } from '@playwright/test';
 
-async function mockMember(page, organizationModules, admin = false) {
+async function mockMember(page, organizationModules, admin = false, options = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({
       accessToken: 'fixture', refreshToken: '', obtainedAt: new Date().toISOString(),
     }));
   });
   const assessments = [];
+  const creates = [];
+  const patches = [];
+  const plans = [];
+  const projectTasks = [{ id: 'task-1', title: 'Kiểm tra tủ điện', projectId: 'project-1', status: 'todo', version: 2, priority: 4 }];
   const shares = Object.fromEntries(['org', 'city', 'sos'].map(target => [target, { version: 0, value: null }]));
   const rows = [{ id: 'task-1', title: 'Kiểm tra tủ điện', assignee: 'Đội điện', priority: 'normal',
     category: 'Hạ tầng', status: 'todo', slaBreached: true, currentLagHours: 50, createdAt: '2026-12-06T12:00:00Z' }];
@@ -32,10 +36,38 @@ async function mockMember(page, organizationModules, admin = false) {
       json = { shares };
     } else if (path.endsWith('/dss/hpdi')) {
       json = { assessment: shares.org.value };
+    } else if (path.endsWith('/project-tasks/decision-context')) {
+      const projectId = new URL(route.request().url()).searchParams.get('projectId');
+      const items = options.noProjects ? [] : projectTasks.filter(task => !projectId || task.projectId === projectId);
+      json = {
+        projects: options.noProjects ? [] : [{ id: 'project-1', name: 'Bảo trì hạ tầng' }], items,
+        resources: [{ id: 'team-dien', name: 'Đội điện', activeCount: 1 }],
+        permissions: { canWrite: options.readOnly !== true }, total: items.length,
+      };
+    } else if (path.endsWith('/projects/project-1/tasks') && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      creates.push(body);
+      const task = { id: 'task-intake', title: body.title, projectId: 'project-1', status: 'todo', version: 1, priority: body.decision.priority };
+      projectTasks.push(task);
+      return route.fulfill({ status: 201, json: { task, version: task.version } });
+    } else if (path.endsWith('/project-tasks/task-intake') && route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON();
+      patches.push(body);
+      const task = projectTasks.find(item => item.id === 'task-intake');
+      if (options.conflict && patches.length === 1) {
+        Object.assign(task, { assignee: 'Nhóm trực', version: task.version + 1 });
+        return route.fulfill({ status: 409, json: { error: { code: 'version_conflict', message: 'Task changed' } } });
+      }
+      if (body.ifVersion !== task.version) {
+        return route.fulfill({ status: 409, json: { error: { code: 'version_conflict', message: 'Task changed' } } });
+      }
+      Object.assign(task, { version: task.version + 1, assignee: body.assignee });
+      json = { task, version: task.version };
     } else if (path.endsWith('/dss/extract-tasks')) {
       json = { model: 'fixture', tasks: [{ title: 'Đo mực nước', priority: 3, quote: 'Đo mực nước ở hố ga A' }] };
     } else if (path.endsWith('/dss/resource-suggestions')) {
-      const { demands, resources } = route.request().postDataJSON();
+      const { demands, resources, planId } = route.request().postDataJSON();
+      plans.push({ planId, demands, resources });
       json = { algorithm: 'grasp', seed: 42, assignedCount: demands.length, demandCount: demands.length,
         assignments: demands.map(item => ({ demandId: item.id, resourceId: resources[0].id })),
         resourceUsage: [{ resourceId: resources[0].id, used: demands.length, capacity: resources[0].capacity }], unassigned: [] };
@@ -58,6 +90,7 @@ async function mockMember(page, organizationModules, admin = false) {
     }
     await route.fulfill({ json });
   });
+  return { creates, patches, plans };
 }
 
 test('admin customizes HPDI in the control plane and shares a read-only radar into DSS', async ({ page }) => {
@@ -154,9 +187,9 @@ test('DSS opens inside the member workspace and reloads data for the selected pr
   }
 });
 
-test('DSS combines selected structured tasks and reviewed LLM suggestions in resource allocation', async ({ page }) => {
-  await mockMember(page, ['reports']);
-  await page.goto('/workspace?section=dss');
+test('DSS demo suggests allocation without writing canonical tasks', async ({ page }) => {
+  const { creates, patches } = await mockMember(page, ['reports']);
+  await page.goto('/workspace?section=dss&dssSource=demo');
   await expect(page.getByRole('heading', { name: 'Gợi ý xử lý và phân bổ công việc' })).toBeVisible();
   await page.getByText('Trích công việc từ nội dung phi cấu trúc', { exact: true }).click();
   await page.getByLabel('Biên bản, yêu cầu hoặc nhật ký').fill('Đo mực nước ở hố ga A');
@@ -170,4 +203,100 @@ test('DSS combines selected structured tasks and reviewed LLM suggestions in res
   await page.getByRole('button', { name: 'Chạy gợi ý phân bổ' }).click();
   await expect(page.getByText('Đã gợi ý 2/2 việc · GRASP')).toBeVisible();
   await expect(page.getByText('Đo mực nước → Đội điện')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Điều phối công việc dự án' })).toHaveCount(0);
+  expect(creates).toHaveLength(0);
+  expect(patches).toHaveLength(0);
+});
+
+test('DSS accepts reviewed intake and saves an explicitly confirmed, current assignment', async ({ page }) => {
+  const { creates, patches, plans } = await mockMember(page, ['reports'], false, { conflict: true });
+  await page.goto('/workspace?section=dss');
+  const desk = page.getByRole('region', { name: 'Điều phối công việc dự án' });
+  await expect(desk).toBeVisible();
+  await desk.getByLabel('Dự án điều phối').selectOption('project-1');
+  await desk.getByText('Tiếp nhận việc từ biên bản', { exact: true }).click();
+  await desk.getByLabel('Biên bản, yêu cầu hoặc nhật ký').fill('Đo mực nước ở hố ga A');
+  await desk.getByRole('button', { name: 'Trích việc từ biên bản' }).click();
+  await expect(desk.getByRole('blockquote')).toHaveText('Đo mực nước ở hố ga A');
+  expect(creates).toHaveLength(0);
+  await desk.getByLabel('Tiêu đề công việc').fill('Đo mực nước tại hố ga A');
+  await desk.getByRole('button', { name: 'Tạo công việc', exact: true }).click();
+  await expect(desk.getByText('Đã tạo công việc Đo mực nước tại hố ga A')).toBeVisible();
+  expect(creates).toHaveLength(1);
+  expect(creates[0]).toMatchObject({
+    title: 'Đo mực nước tại hố ga A',
+    decision: { kind: 'llm-intake', priority: 3, quote: 'Đo mực nước ở hố ga A' },
+  });
+  await desk.getByRole('button', { name: 'Chọn việc vừa tạo' }).click();
+  await expect(desk.getByRole('checkbox', { name: 'Đo mực nước tại hố ga A', exact: true })).toBeChecked();
+  await desk.getByRole('checkbox', { name: 'Đội điện', exact: true }).check();
+  await desk.getByRole('spinbutton', { name: 'Số suất Đội điện' }).fill('1');
+  await desk.getByRole('button', { name: 'Xem phương án phân công' }).click();
+  const plan = desk.getByRole('region', { name: 'Phương án phân công' });
+  await expect(plan.getByText('Từ chưa phân công sang Đội điện')).toBeVisible();
+  expect(patches).toHaveLength(0);
+  await plan.getByRole('button', { name: 'Rà soát phân công' }).click();
+  const confirm = plan.getByRole('region', { name: 'Xác nhận phân công' });
+  await expect(confirm.getByText('Áp dụng thay đổi này trong dự án Bảo trì hạ tầng.')).toBeVisible();
+  expect(patches).toHaveLength(0);
+  await confirm.getByRole('button', { name: 'Lưu phân công' }).click();
+  await expect(plan.getByRole('alert')).toHaveText('Công việc đã thay đổi. Tải lại để lập phương án mới.');
+  expect(patches[0]).toMatchObject({ assignee: 'team-dien', ifVersion: 1, decision: { kind: 'grasp-assignment' } });
+  await plan.getByRole('button', { name: 'Tải việc mới nhất để lập lại phương án' }).click();
+  await expect(plan).toHaveCount(0);
+  await desk.getByRole('button', { name: 'Xem phương án phân công' }).click();
+  await expect(plan.getByText('Từ Nhóm trực sang Đội điện')).toBeVisible();
+  await plan.getByRole('button', { name: 'Rà soát phân công' }).click();
+  await confirm.getByRole('button', { name: 'Lưu phân công' }).click();
+  await expect(plan.getByText('Đã lưu phân công')).toBeVisible();
+  expect(patches[1]).toMatchObject({ assignee: 'team-dien', ifVersion: 2, decision: { kind: 'grasp-assignment' } });
+  expect(patches.map(patch => patch.decision.planId)).toEqual(plans.map(plan => plan.planId));
+  expect(patches[1].decision.planId).not.toBe(patches[0].decision.planId);
+});
+
+test('DSS read-only role can preview a plan without task creation or assignment buttons', async ({ page }) => {
+  const { creates, patches } = await mockMember(page, ['reports'], false, { readOnly: true });
+  await page.goto('/workspace?section=dss');
+  const desk = page.getByRole('region', { name: 'Điều phối công việc dự án' });
+  await desk.getByLabel('Dự án điều phối').selectOption('project-1');
+  await expect(desk.getByText('Quyền hiện tại cho phép xem công việc và lập phương án.')).toBeVisible();
+  await desk.getByText('Tiếp nhận việc từ biên bản', { exact: true }).click();
+  await desk.getByLabel('Biên bản, yêu cầu hoặc nhật ký').fill('Đo mực nước ở hố ga A');
+  await desk.getByRole('button', { name: 'Trích việc từ biên bản' }).click();
+  await expect(desk.getByRole('blockquote')).toBeVisible();
+  await expect(desk.getByRole('button', { name: 'Tạo công việc', exact: true })).toHaveCount(0);
+  await desk.getByRole('checkbox', { name: 'Kiểm tra tủ điện', exact: true }).check();
+  await desk.getByRole('checkbox', { name: 'Đội điện', exact: true }).check();
+  await desk.getByRole('spinbutton', { name: 'Số suất Đội điện' }).fill('1');
+  await desk.getByRole('button', { name: 'Xem phương án phân công' }).click();
+  const plan = desk.getByRole('region', { name: 'Phương án phân công' });
+  await expect(plan.getByText('Từ chưa phân công sang Đội điện')).toBeVisible();
+  await expect(plan.getByRole('button', { name: 'Rà soát phân công' })).toHaveCount(0);
+  expect(creates).toHaveLength(0);
+  expect(patches).toHaveLength(0);
+});
+
+test('organization DSS directs dispatchers to an installed Common task board when projects are app-scoped', async ({ page }) => {
+  await mockMember(page, ['reports'], false, { noProjects: true });
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
+    products: ['city'], productRoles: { city: ['technician'] },
+    modules: ['tasks', 'reports'], organizationModules: ['reports'], isOrganizationAdmin: false,
+  } }));
+  await page.route('**/v1/capabilities/workspaces/installed', route => route.fulfill({ json: {
+    items: [{
+      id: 'city-common', product: 'city', slug: 'city-common-workspace', name: 'City Common',
+      audience: 'member', roles: ['technician'], version: 1, publishedVersion: 1,
+      publishedAt: '2026-12-06T12:00:00Z', checksum: 'test',
+      widgets: [{
+        type: 'kanban', id: 'board', title: 'Bảng công việc',
+        resource: 'commonTasks', section: 'tasks', columns: ['title', 'status'], groupBy: 'status', groups: ['todo', 'doing', 'done'],
+      }],
+    }], total: 1,
+  } }));
+  await page.goto('/workspace?section=dss');
+  const desk = page.getByRole('region', { name: 'Điều phối công việc dự án' });
+  await expect(desk.getByText('Phạm vi này chưa có dự án đang hoạt động.')).toBeVisible();
+  const link = desk.getByRole('link', { name: 'Công việc SynapseCity' });
+  await expect(link).toHaveAttribute('href', /product=city.*page=city-common-workspace.*section=tasks/);
+  await expect(desk.getByRole('link', { name: 'Công việc SynapseCity SOS' })).toHaveCount(0);
 });

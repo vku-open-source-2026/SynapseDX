@@ -27,6 +27,7 @@ import {
   isSafeRecordId,
   isSafeResourceKey,
   isSafeWidgetId,
+  isTaskDecisionBoard,
   type InstalledPlugin,
   type RuntimeWidget,
   type WorkflowSdkVersions,
@@ -620,6 +621,7 @@ export function OperationalPage({
       (widget.type !== "form" || widget.presentation === "inline") &&
       !(widget.type === "heading" && !widget.section),
   );
+  const taskDecisionBoard = content.find((widget) => widget.onLoad && isTaskDecisionBoard(widget));
   const heading = visible.find((widget) => widget.type === "heading");
   const recordActions = visible
     .filter((widget) => widget.type === "form")
@@ -732,6 +734,7 @@ export function OperationalPage({
       widget={widget}
       cacheScope={cacheScope}
       sdkVersions={sdkVersions}
+      showTaskDecisionDesk={widget.id === taskDecisionBoard?.id}
     />
   );
   return (

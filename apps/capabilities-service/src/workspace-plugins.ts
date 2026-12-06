@@ -390,6 +390,7 @@ export interface WorkspaceWidget {
   groupBy?: string;
   groups?: string[];
   updateForm?: string;
+  taskDecisionEnabled?: boolean;
   section?: string;
   presentation?: "inline" | "dialog";
   id: string;
@@ -859,6 +860,7 @@ const WIDGET_KEYS = [
   "groupBy",
   "groups",
   "updateForm",
+  "taskDecisionEnabled",
   "id",
   "type",
   "title",
@@ -1050,7 +1052,8 @@ function validateWidget(
   if (["table", "chart", "list", "map", "kanban", "timeline"].includes(type))
     allowed.add("columns");
   if (type === "kanban")
-    for (const key of ["groupBy", "groups", "updateForm"]) allowed.add(key);
+    for (const key of ["groupBy", "groups", "updateForm", "taskDecisionEnabled"])
+      allowed.add(key);
   if (type === "form")
     for (const key of [
       "fields",
@@ -1263,6 +1266,13 @@ function validateWidget(
     }
     widget.columns = [...new Set(normalized)];
     if (type === "kanban") {
+      if (raw.taskDecisionEnabled !== undefined) {
+        if (widget.resource !== "commonTasks" || typeof raw.taskDecisionEnabled !== "boolean") {
+          throw apiError(400, "invalid_widget", "Task coordination can only be configured on a commonTasks Kanban");
+        }
+        // Enabled is the default so existing bundles keep their portable shape.
+        if (!raw.taskDecisionEnabled) widget.taskDecisionEnabled = false;
+      }
       if (raw.groupBy !== undefined) {
         if (
           !COLUMN_RE.test(String(raw.groupBy)) ||

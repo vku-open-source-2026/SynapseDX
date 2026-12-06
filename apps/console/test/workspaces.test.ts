@@ -17,6 +17,7 @@ import {
   isSafePlainText,
   isSafeRecordId,
   isSafeWorkflowArtifactId,
+  isTaskDecisionBoard,
   moveItem,
   parseInstalledList,
   parseMembers,
@@ -797,6 +798,21 @@ it("preserves declarative sections, advanced fields and board actions in the por
       ],
     }).length,
   ).toBeGreaterThan(0);
+});
+
+it("normalizes the canonical Kanban coordination default and preserves explicit opt-out", () => {
+  const board = { id: "task-board", type: "kanban", title: "Tasks", resource: "commonTasks", columns: ["status"] } as const;
+  const disabled = { ...board, taskDecisionEnabled: false };
+  expect(validateWidget(disabled)).toEqual([]);
+  const draft = parsePlugin({ ...plugin, widgets: [disabled] });
+  expect(toWriteWidget(draft.widgets[0])).toEqual(disabled);
+  expect(isTaskDecisionBoard(draft.widgets[0])).toBe(false);
+  const enabled = parsePlugin({ ...plugin, widgets: [{ ...board, taskDecisionEnabled: true }] });
+  expect(toWriteWidget(enabled.widgets[0])).toEqual(board);
+  expect(isTaskDecisionBoard(enabled.widgets[0])).toBe(true);
+  expect(isTaskDecisionBoard(board)).toBe(true);
+  expect(validateWidget({ ...disabled, type: "table" }).map(issue => issue.path)).toContain("widgets[0].taskDecisionEnabled");
+  expect(validateWidget({ ...disabled, resource: "assets" }).map(issue => issue.path)).toContain("widgets[0].taskDecisionEnabled");
 });
 
 it('keeps Studio code through API parsing and draft serialization while validating local bindings', () => {

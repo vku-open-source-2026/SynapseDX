@@ -680,6 +680,9 @@ function WidgetEditor({
                       : undefined;
                   onChange({
                     resource: nextRes,
+                    ...(nextRes !== "commonTasks" && widget.taskDecisionEnabled !== undefined
+                      ? { taskDecisionEnabled: undefined }
+                      : {}),
                     ...(nextRes?.startsWith("common")
                       ? { workflowArtifactId: undefined }
                       : {}),
@@ -699,6 +702,17 @@ function WidgetEditor({
                 ))}
               </select>
             </Field>
+          ) : null}
+
+          {widget.type === "kanban" && widget.resource === "commonTasks" ? (
+            <label className="flex items-center gap-2 text-sm font-medium text-dx-fg">
+              <input
+                type="checkbox"
+                checked={widget.taskDecisionEnabled !== false}
+                onChange={(event) => onChange({ taskDecisionEnabled: event.target.checked ? undefined : false })}
+              />
+              Hiện nút điều phối công việc
+            </label>
           ) : null}
 
           {isColumnType ? (

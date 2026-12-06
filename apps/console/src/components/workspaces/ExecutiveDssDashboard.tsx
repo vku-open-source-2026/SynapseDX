@@ -53,6 +53,7 @@ import { DssChart, DssDailyTrend, DssIndicatorBadge } from '../ui/DssChart';
 import { cn } from '../../lib/utils';
 import { DssHpdiSummary } from './DssHpdiSummary';
 import { DssDecisionPanel, decisionPriority, decisionSkills } from './DssDecisionPanel';
+import { TaskDecisionDesk } from './TaskDecisionDesk';
 
 export interface DssTaskItem {
   id: string;
@@ -369,11 +370,21 @@ export function ExecutiveDssDashboard({
       </div>
 
       <DssHpdiSummary />
-      {data && <DssDecisionPanel key={queryParams} sourceLabel={data.activeSource?.label ?? 'Tasks'} demo={isDemo}
-        resourceDatasets={data.availableDatasets} tasks={visibleItems.filter(item => item.status !== 'done').map(item => ({
-          id: item.id, title: item.title, priority: decisionPriority(item.priority), overdue: item.slaBreached,
-          assignee: item.assignee, skills: decisionSkills(item.requiredSkills),
-        }))} />}
+      {data && (!isDemo && data.activeSource?.id === 'tasks' ? (
+        <TaskDecisionDesk />
+      ) : (
+        <div className="space-y-2">
+          {!isDemo && <Button type="button" variant="ghost" onClick={() => {
+            setDatasetSource('tasks');
+            setPriorityFilter(''); setStatusFilter(''); setAssigneeFilter(''); setCrossFilter(null);
+          }}>Điều phối công việc dự án</Button>}
+          <DssDecisionPanel key={queryParams} sourceLabel={data.activeSource?.label ?? 'Dataset'} demo={isDemo}
+            resourceDatasets={data.availableDatasets} tasks={visibleItems.filter(item => item.status !== 'done').map(item => ({
+              id: item.id, title: item.title, priority: decisionPriority(item.priority), overdue: item.slaBreached,
+              assignee: item.assignee, skills: decisionSkills(item.requiredSkills),
+            }))} />
+        </div>
+      ))}
 
       {/* Period Close Legal Attestation Banner */}
       {!isDemo && lastAttestation ? (

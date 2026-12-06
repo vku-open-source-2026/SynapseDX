@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { WorkspaceDssSummary } from './ExecutiveDssDashboard';
 import { DssDecisionPanel, decisionPriority, decisionSkills } from './DssDecisionPanel';
+import { TaskDecisionDesk } from './TaskDecisionDesk';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
@@ -470,6 +471,7 @@ export function DxPortalView({
         </>
       ) : (
         <div className="space-y-4">
+          <TaskDecisionDesk />
           <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-xs font-semibold text-dx-fg">
@@ -507,16 +509,22 @@ export function DxPortalView({
             </SmallButton>
           </Card>
 
-          {activeDatasetId && records.isSuccess && <DssDecisionPanel key={activeDatasetId}
-            sourceLabel={datasetList.find(item => item.id === activeDatasetId)?.name ?? activeDatasetId}
-            resourceDatasets={datasetList} tasks={(records.data ?? []).filter(item => normalizeStatus(item) !== 'done').map(item => {
-              const row = recordPayload(item);
-              return {
-                id: item.id, title: String(row.title ?? row.name ?? item.id), assignee: String(row.assignee ?? ''),
-                priority: decisionPriority(row.priority), skills: decisionSkills(row.requiredSkills),
-                overdue: typeof row.dueAt === 'string' && Date.parse(row.dueAt) < Date.now(),
-              };
-            })} />}
+          {activeDatasetId && records.isSuccess && (
+            <details className="rounded-xl border border-dx-line bg-dx-surface">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Mô phỏng phân bổ từ dataset</summary>
+              <p className="px-4 pb-2 text-sm text-dx-muted">Dùng bản ghi và nguồn lực trong dataset để thử phương án.</p>
+              <DssDecisionPanel key={activeDatasetId}
+                sourceLabel={datasetList.find(item => item.id === activeDatasetId)?.name ?? activeDatasetId}
+                resourceDatasets={datasetList} tasks={(records.data ?? []).filter(item => normalizeStatus(item) !== 'done').map(item => {
+                  const row = recordPayload(item);
+                  return {
+                    id: item.id, title: String(row.title ?? row.name ?? item.id), assignee: String(row.assignee ?? ''),
+                    priority: decisionPriority(row.priority), skills: decisionSkills(row.requiredSkills),
+                    overdue: typeof row.dueAt === 'string' && Date.parse(row.dueAt) < Date.now(),
+                  };
+                })} />
+            </details>
+          )}
 
           {createOpen && activeDatasetId ? (
             <Card className="border-indigo-300 p-4 dark:border-indigo-800">

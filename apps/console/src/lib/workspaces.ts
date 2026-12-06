@@ -216,6 +216,7 @@ export interface WorkspaceWidget {
   groupBy?: string;
   groups?: string[];
   updateForm?: string;
+  taskDecisionEnabled?: boolean;
   section?: string;
   presentation?: "inline" | "dialog";
   id: string;
@@ -251,6 +252,12 @@ export interface RuntimeWidget extends WorkspaceWidget {
   canSubmit?: boolean;
   /** Server-provided reason when canSubmit is false (global SDK or per-org identity). */
   canSubmitReason?: string;
+}
+
+export function isTaskDecisionBoard(
+  widget: Pick<WorkspaceWidget, "type" | "resource" | "taskDecisionEnabled">,
+): boolean {
+  return widget.type === "kanban" && widget.resource === "commonTasks" && widget.taskDecisionEnabled !== false;
 }
 
 /** Repository sync provenance of the last Tier-3 build (management metadata). */
@@ -658,7 +665,12 @@ export function validateWidget(
   if (["table", "chart", "list", "map", "kanban", "timeline"].includes(type))
     allowed.add("columns");
   if (type === "kanban") {
-    for (const key of ["groupBy", "groups", "updateForm"]) allowed.add(key);
+    for (const key of ["groupBy", "groups", "updateForm", "taskDecisionEnabled"])
+      allowed.add(key);
+    if (input.taskDecisionEnabled !== undefined &&
+        (input.resource !== "commonTasks" || typeof input.taskDecisionEnabled !== "boolean")) {
+      push("taskDecisionEnabled", "Task coordination can only be configured on a commonTasks Kanban");
+    }
     if (
       input.groupBy !== undefined &&
       (typeof input.groupBy !== "string" || !isSafeColumnName(input.groupBy))
@@ -1830,6 +1842,7 @@ export function toWriteWidget(widget: WorkspaceWidget): WorkspaceWidget {
     ...(widget.groupBy ? { groupBy: widget.groupBy } : {}),
     ...(widget.groups ? { groups: [...widget.groups] } : {}),
     ...(widget.updateForm ? { updateForm: widget.updateForm } : {}),
+    ...(widget.taskDecisionEnabled === false ? { taskDecisionEnabled: false } : {}),
     ...(widget.section !== undefined ? { section: widget.section } : {}),
     ...(widget.presentation ? { presentation: widget.presentation } : {}),
     ...(widget.text !== undefined ? { text: widget.text } : {}),
@@ -1990,6 +2003,7 @@ function parseWidget(input: unknown): RuntimeWidget {
     widget.groupBy = input.groupBy as string | undefined;
     widget.groups = input.groups as string[] | undefined;
     widget.updateForm = input.updateForm as string | undefined;
+    if (input.taskDecisionEnabled === false) widget.taskDecisionEnabled = false;
   }
   if (typeof input.section === "string") widget.section = input.section;
   if (input.presentation === "inline" || input.presentation === "dialog")
