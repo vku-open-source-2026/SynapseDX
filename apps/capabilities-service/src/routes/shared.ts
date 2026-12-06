@@ -13,7 +13,7 @@ import { CapabilityRecord, DatasetRecord, serviceClient } from '../platform';
 import { DatasetDocument, isRecordPublished, loadDataset } from '../publication';
 import { workspaceAccess } from '../workspace-access';
 
-const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files|signatures|para|dss)(?:\/|$)/;
+const COMMON_ROUTES = /^\/v1\/capabilities\/(?:comments|inbox|notification-preferences|workspaces|workspace-overview|pages|page-search|people|org-units|kpis|kpi-checkins|timesheets|forms|processes|process-instances|projects|project-tasks|milestones|raid|project-dependencies|project-capacity|reports|dashboards|report-runs|report-schedules|contracts|quality|lineage|ocr|agents|agent-runs|rag|assistant|approvals|files|signatures|para|dss|hpdi)(?:\/|$)/;
 
 export function canUseOrganizationCommonCapabilities(principal: CallerPrincipal): boolean {
   return isTenantAdmin(principal) || isMachineCredential(principal) || hasReadScope(principal);

@@ -8,6 +8,7 @@ async function mockMember(page, organizationModules) {
       accessToken: 'fixture', refreshToken: '', obtainedAt: new Date().toISOString(),
     }));
   });
+  const assessments = [];
   await page.route('**/v1/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let json = { items: [], total: 0 };
@@ -16,6 +17,14 @@ async function mockMember(page, organizationModules) {
         roles: ['member'], isOrganizationAdmin: false, permissions: [] };
     } else if (path.endsWith('/workspaces/access')) {
       json = { products: [], productRoles: {}, modules: [], organizationModules, isOrganizationAdmin: false };
+    } else if (path.endsWith('/hpdi/assessments')) {
+      if (route.request().method() === 'POST') {
+        const saved = { ...route.request().postDataJSON(), id: 'hpdi-1', createdBy: 'member-1',
+          createdAt: '2026-12-06T12:00:00Z', methodVersion: 'dx-os-ch2-v1', scores: [28, 24, 24, 24] };
+        assessments.push(saved);
+        return route.fulfill({ status: 201, json: saved });
+      }
+      json = { items: assessments, total: assessments.length, permissions: { canSave: true } };
     } else if (path.endsWith('/dss/executive')) {
       json = { activeSource: { id: 'tasks', label: 'Công việc thử nghiệm' },
         lagging: { totalReceived: 8, completionRatePct: 50 }, leading: { pendingApprovals: 1 } };
@@ -39,19 +48,38 @@ test('member opens Radar from the workspace shell and keeps their draft through 
   await expect(page.locator('header').getByText('Radar HPDI', { exact: true })).toBeVisible();
   await expect(page.getByRole('navigation')).toHaveCount(0);
   await expect(page.getByText('Công việc thử nghiệm', { exact: true })).toBeVisible();
+  await page.getByLabel('Bộ tiêu chí DTI').selectOption('sme');
+  await page.getByLabel('Kỳ đánh giá').fill('2026-12');
+  await page.getByLabel('Ngành hoặc lĩnh vực').fill('Bán lẻ');
+  await page.getByLabel('Phạm vi tổ chức hoặc luồng việc').fill('Xử lý đơn hàng');
+  await page.getByLabel('Mã, liên kết hoặc phiên bản bảng điểm DTI').fill('DTI-2026-12');
   const sections = page.locator('fieldset');
   for (let i = 0; i < 3; i++) {
+    await sections.nth(i).getByLabel('Mã tiêu chí và nội dung').fill(['2.2 Tự động hóa', '2.3 Dashboard', '7.2 Dự báo'][i]);
     await sections.nth(i).getByLabel('Điểm đạt', { exact: true }).fill('8');
     await sections.nth(i).getByLabel('Điểm tối đa', { exact: true }).fill('10');
-    await sections.nth(i).getByRole('combobox').selectOption('1');
+    await sections.nth(i).getByLabel('Hệ số thực chứng').selectOption('1');
+    await sections.nth(i).getByLabel('Bằng chứng và lý do chọn hệ số').fill('Nhật ký vận hành ' + (i + 1));
   }
-  await expect(page.getByRole('status')).toContainText('3/3');
+  await expect(page.getByText('3/3 trục đã có điểm và bằng chứng')).toBeVisible();
   await page.getByRole('link', { name: 'Xem kết quả HPDI', exact: true }).click();
   await expect(page.getByRole('img', { name: /Radar tỷ trọng HPDI, H 28%, P 24%, D 24%, I 24%/ })).toBeInViewport();
+  await page.getByRole('button', { name: 'Lưu hồ sơ cho tổ chức' }).click();
+  await expect(page.getByText('Đã lưu hồ sơ kỳ 2026-12.')).toBeVisible();
+  await page.getByText('2026-12 · Xử lý đơn hàng · H 28%').click();
+  await expect(page.getByText('Nhật ký vận hành 1').last()).toBeVisible();
   await page.reload();
   await expect(sections.first().getByLabel('Điểm đạt', { exact: true })).toHaveValue('8');
   await page.goto('/workspace');
   await page.goBack();
+  await expect(sections.first().getByLabel('Điểm đạt', { exact: true })).toHaveValue('8');
+  await page.getByRole('button', { name: 'Khảo sát nhanh', exact: true }).click();
+  await sections.nth(0).getByRole('radio').nth(2).check();
+  await sections.nth(1).getByRole('radio').nth(1).check();
+  await sections.nth(2).getByRole('radio').nth(1).check();
+  await expect(page.getByRole('img', { name: 'Radar tỷ trọng HPDI, H 60%, P 20%, D 10%, I 10%' })).toBeVisible();
+  await expect(page.getByText('Mức 2 · Rời rạc')).toBeVisible();
+  await page.getByRole('button', { name: 'Đánh giá theo DTI', exact: true }).click();
   await expect(sections.first().getByLabel('Điểm đạt', { exact: true })).toHaveValue('8');
 });
 

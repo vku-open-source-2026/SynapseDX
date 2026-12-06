@@ -67,6 +67,7 @@ export const COLLECTIONS = {
   raid: 'synapsedx_capability_raid',
   projectDependencies: 'synapsedx_capability_project_dependencies',
   reports: 'synapsedx_capability_reports',
+  hpdiAssessments: 'synapsedx_capability_hpdi_assessments',
   dashboards: 'synapsedx_capability_dashboards',
   reportRuns: 'synapsedx_capability_report_runs',
   contracts: 'synapsedx_capability_contracts',
