@@ -770,11 +770,11 @@ export function WorkspacePage() {
               <ExecutiveDssDashboard
                 key={JSON.stringify([scope, app])}
                 compact
-                isDemo={search.dssSource === "demo"}
+                isDemo={search.dssSource === "demo" || (activeApp === "city" && search.dssSource !== "live")}
                 onDemoChange={(enabled) => {
                   void navigate({
                     to: "/workspace",
-                    search: { ...search, dssSource: enabled ? "demo" : undefined },
+                    search: { ...search, dssSource: enabled ? "demo" : "live" },
                   });
                 }}
               />

@@ -415,9 +415,9 @@ export function ExecutiveDssDashboard({
             }}
             className={`${selectClassName} max-w-[200px] py-1 text-xs`}
           >
-            <option value="">Tự động ({(isDemo ? null : data?.activeSource?.label) || 'Tasks / Datasets'})</option>
+            <option value="">{isDemo ? 'Dữ liệu vận hành (tự động)' : `Tự động (${data?.activeSource?.label || 'Tasks / Datasets'})`}</option>
             <option value="tasks">Công việc &amp; Dự án (Tasks)</option>
-            {onDemoChange && <option value={demoSourceOption}>Dữ liệu demo · Điều phối hạ tầng</option>}
+            {onDemoChange && <option value={demoSourceOption}>Dữ liệu demo · Hạ tầng</option>}
             {(data?.availableDatasets ?? []).map((ds) => (
               <option key={ds.id} value={ds.id}>
                 Dataset: {ds.name}

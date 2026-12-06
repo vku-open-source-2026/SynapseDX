@@ -24,7 +24,7 @@ export const Route = createFileRoute('/workspace')({
     folder?: string;
     asset?: string;
     wikiPage?: string;
-    dssSource?: 'demo';
+    dssSource?: 'demo' | 'live';
   } => ({
     ...paraSearch(search),
     product: search.product === 'city' || search.product === 'sos' || search.product === 'dx' ? search.product : undefined,
@@ -39,7 +39,7 @@ export const Route = createFileRoute('/workspace')({
     record: typeof search.record === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.record) ? search.record : undefined,
     resource: typeof search.resource === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(search.resource) ? search.resource : undefined,
     widget: typeof search.widget === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(search.widget) ? search.widget : undefined,
-    ...(search.dssSource === 'demo' ? { dssSource: 'demo' } : {}),
+    ...(search.dssSource === 'demo' || search.dssSource === 'live' ? { dssSource: search.dssSource } : {}),
     ...(typeof search.dataset === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.dataset) ? { dataset: search.dataset } : {}),
     ...(typeof search.room === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(search.room) ? { room: search.room } : {}),
   }),
