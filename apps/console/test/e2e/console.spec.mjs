@@ -38,6 +38,7 @@ const datasets = [
 async function mockApi(page, context) {
   await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', dependencies: [] } }));
   await page.route('**/v1/capabilities/management/context', (route) => route.fulfill({ json: context }));
+  await page.route('**/v1/capabilities/chat/rooms', (route) => route.fulfill({ json: { items: [], total: 0, totalUnread: 0 } }));
   let requireReview = false;
   await page.route('**/v1/capabilities/approvals**', (route) => {
     if (route.request().method() === 'POST') {
