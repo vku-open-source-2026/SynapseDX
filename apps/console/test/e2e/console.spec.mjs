@@ -162,6 +162,10 @@ test('City workspace opens the SynapseCity sign-in and keeps its destination', a
 
   await page.goto(`/login?${new URLSearchParams({ redirect: destination })}`);
   await expect(page).toHaveURL(isDestination);
+
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in to SynapseCity' })).toBeVisible();
+  await expect(page).toHaveURL(url => url.pathname === '/login' && url.searchParams.get('redirect') === destination);
 });
 
 for (const role of ['manager', 'operator', 'moderator']) {
