@@ -4,7 +4,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router';
 import { LoginPage } from '../pages/LoginPage';
 import { api } from '../lib/api';
 import { clearSession, loadSession } from '../lib/httpClient';
-import { resolveLoginTarget } from '../lib/landing';
+import { resolvePostLoginTarget } from '../lib/landing';
 import type { ManagementContext } from '../lib/rbac';
 
 export const Route = createFileRoute('/login')({
@@ -23,7 +23,7 @@ export const Route = createFileRoute('/login')({
       return;
     }
     if (!context) return;
-    throw redirect({ to: resolveLoginTarget(search.redirect, context) as never, replace: true });
+    throw redirect({ href: await resolvePostLoginTarget(search.redirect, context), replace: true });
   },
   component: LoginPage,
 });

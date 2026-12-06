@@ -10,6 +10,10 @@
  * enforces every read and mutation on the server.
  */
 import type { ManagementContext } from './rbac';
+import { fetchWorkspaceAccess } from './workspacesApi';
+
+const CONSOLE_ORIGIN = 'https://synapsedx.sbs';
+const CITY_WORKSPACE = '/workspace?product=city';
 
 /** Roles that may open the management console shell. */
 export const MANAGEMENT_ROLES = ['admin', 'manager', 'operator', 'moderator'] as const;
@@ -31,9 +35,17 @@ export function landingPath(context: ManagementContext | null): '/admin' | '/wor
 export function safeRedirectPath(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const candidate = value.trim();
-  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\')) return null;
-  if (candidate === '/login' || candidate.startsWith('/login?') || candidate.startsWith('/login/')) return null;
-  return candidate;
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\') || /[\r\n\t]/.test(candidate)) return null;
+  const url = new URL(candidate, CONSOLE_ORIGIN);
+  if (url.origin !== CONSOLE_ORIGIN || url.pathname.startsWith('//') || /^\/login(?:\/|$)/i.test(url.pathname)) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function isCityWorkspaceRedirect(rawRedirect: unknown): boolean {
+  const path = safeRedirectPath(rawRedirect);
+  if (!path) return false;
+  const url = new URL(path, CONSOLE_ORIGIN);
+  return /^\/workspace\/?$/.test(url.pathname) && url.searchParams.get('product') === 'city';
 }
 
 /**
@@ -44,8 +56,24 @@ export function resolveLoginTarget(rawRedirect: unknown, context: ManagementCont
   const landing = landingPath(context);
   const redirect = safeRedirectPath(rawRedirect);
   if (!redirect) return landing;
-  if (!hasManagementAccess(context) && (redirect === '/admin' || redirect.startsWith('/admin/'))) {
+  if (!hasManagementAccess(context) && /^\/admin(?:\/|[?#]|$)/i.test(redirect)) {
     return landing;
   }
   return redirect;
+}
+
+export async function resolvePostLoginTarget(rawRedirect: unknown, context: ManagementContext): Promise<string> {
+  const target = resolveLoginTarget(rawRedirect, context);
+  // Older City links sent users to the bare workspace. Resolve that ambiguous
+  // link only when the verified account administers City and no other app.
+  if (!/^\/workspace\/?$/.test(target) || !safeRedirectPath(rawRedirect)) return target;
+  try {
+    const access = await fetchWorkspaceAccess();
+    if (access.products.includes('city') && access.productRoles.city?.includes('admin') && !access.productRoles.sos?.includes('admin')) {
+      return CITY_WORKSPACE;
+    }
+  } catch {
+    // The workspace can display its own access error and retry.
+  }
+  return target;
 }

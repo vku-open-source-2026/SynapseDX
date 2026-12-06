@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearch, Link } from "@tanstack/react-router";
+import { useLocation, useNavigate, useSearch, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -99,6 +99,7 @@ const ORGANIZATION_THEME = {
 export function WorkspacePage() {
   const navigate = useNavigate(),
     search = useSearch({ from: "/workspace" });
+  const returnTo = useLocation({ select: (location) => location.href });
   const session = useAuthStore((state) => state.session),
     context = useAuthStore((state) => state.context),
     fetchContext = useAuthStore((state) => state.fetchContext),
@@ -236,10 +237,13 @@ export function WorkspacePage() {
   };
   useEffect(() => {
     if (!session && !access.isLoading) {
-      const redirect = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/workspace";
-      void navigate({ to: "/login", search: { redirect }, replace: true });
+      void navigate({ to: "/login", search: { redirect: returnTo }, replace: true });
     }
-  }, [session, access.isLoading]);
+  }, [session, access.isLoading, navigate, returnTo]);
+  const signOut = async () => {
+    await logout();
+    await navigate({ to: "/login", search: { redirect: returnTo }, replace: true });
+  };
   useEffect(() => {
     if (!mobile || typeof document === "undefined") return;
     const previousOverflow = document.body.style.overflow;
@@ -283,7 +287,7 @@ export function WorkspacePage() {
         />
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
           <button className="text-teal-600" onClick={() => void access.refetch()}>Try again</button>
-          <button className="text-teal-600" onClick={() => void logout().then(() => navigate({ to: "/login" }))}>Sign in again</button>
+          <button className="text-teal-600" onClick={() => void signOut()}>Sign in again</button>
           <a className="text-dx-muted" href="/">Back to catalog</a>
         </div>
       </main>
@@ -308,7 +312,7 @@ export function WorkspacePage() {
             </button>
           ))}
           <button
-            onClick={() => void logout().then(() => navigate({ to: "/login" }))}
+            onClick={() => void signOut()}
             className="text-sm text-dx-muted"
           >
             Sign out
@@ -664,9 +668,7 @@ export function WorkspacePage() {
             </div>
             <button
               aria-label="Sign out"
-              onClick={() =>
-                void logout().then(() => navigate({ to: "/login" }))
-              }
+              onClick={() => void signOut()}
             >
               <LogOut size={14} className="text-dx-muted" />
             </button>

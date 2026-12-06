@@ -140,6 +140,30 @@ test('public visitor sees the catalog but no management navigation', async ({ pa
   await expect(page.locator('[data-nav]')).toHaveCount(0);
 });
 
+test('City workspace opens the SynapseCity sign-in and keeps its destination', async ({ page }) => {
+  const destination = '/workspace?product=city&page=city-iot-network';
+  const cityAdmin = { ...contexts.operator, roles: ['viewer'], isOrganizationAdmin: false };
+  await page.addInitScript(() => localStorage.setItem('synapsedx.lang', 'en'));
+  await mockApi(page, cityAdmin);
+  await page.route('**/v1/capabilities/auth/login', route => route.fulfill({ json: { accessToken: 'city-admin-session' } }));
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({
+    json: { products: ['city'], productRoles: { city: ['admin'] }, modules: [], isOrganizationAdmin: false },
+  }));
+  await page.route('**/v1/capabilities/workspaces/installed', route => route.fulfill({ json: { items: [] } }));
+
+  await page.goto(destination);
+  await expect(page.getByRole('heading', { name: 'Sign in to SynapseCity' })).toBeVisible();
+  await page.locator('input[name="email"]').fill('city-admin@example.com');
+  await page.locator('input[name="password"]').fill('test-password');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  const isDestination = url => url.pathname === '/workspace' &&
+    url.searchParams.get('product') === 'city' && url.searchParams.get('page') === 'city-iot-network';
+  await expect(page).toHaveURL(isDestination);
+
+  await page.goto(`/login?${new URLSearchParams({ redirect: destination })}`);
+  await expect(page).toHaveURL(isDestination);
+});
+
 for (const role of ['manager', 'operator', 'moderator']) {
   test(`${role} cannot navigate to organization administration`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({accessToken:'test',refreshToken:'',obtainedAt:new Date().toISOString()})));

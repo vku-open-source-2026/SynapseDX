@@ -2,15 +2,17 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import React, { useEffect, useState, useId } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { ShieldCheck, Layers, ScrollText, Loader2, KeyRound } from 'lucide-react';
+import { Building2, ShieldCheck, Layers, ScrollText, Loader2, KeyRound } from 'lucide-react';
 import { PublicHeader } from '../components/PublicHeader';
 import { PublicFooter } from '../components/PublicFooter';
+import { SiteToggles } from '../components/SiteToggles';
 import { useAuthStore } from '../stores/authStore';
 import { toast } from '../stores/toastStore';
 import { Toaster } from '../components/Toaster';
 import { Button, Field, inputClassName } from '../components/ui';
 import { useI18n, fill } from '../lib/i18n-context';
-import { resolveLoginTarget } from '../lib/landing';
+import { isCityWorkspaceRedirect, resolvePostLoginTarget } from '../lib/landing';
+import { SITES } from '../lib/site';
 
 const POINT_ICONS = [Layers, ShieldCheck, ScrollText];
 
@@ -18,7 +20,8 @@ export function LoginPage() {
   const navigate = useNavigate();
   const { m } = useI18n();
   const t = m.login;
-  const search = useSearch({ strict: false }) as { redirect?: string };
+  const { redirect } = useSearch({ from: '/login' });
+  const cityLogin = isCityWorkspaceRedirect(redirect);
   const login = useAuthStore((state) => state.login);
   const session = useAuthStore((state) => state.session);
   const context = useAuthStore((state) => state.context);
@@ -35,9 +38,20 @@ export function LoginPage() {
   const passwordId = useId();
   const orgId = useId();
   const errorId = useId();
+  const header = cityLogin ? (
+    <header className="border-b border-dx-line bg-dx-surface">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+        <a href={SITES.city} className="inline-flex items-center gap-2 font-semibold text-dx-fg">
+          <Building2 size={22} className="text-teal-600" aria-hidden="true" /> SynapseCity
+        </a>
+        <SiteToggles />
+      </div>
+    </header>
+  ) : <PublicHeader />;
+  const footer = cityLogin ? null : <PublicFooter />;
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || submitting) return;
     let cancelled = false;
     const go = async () => {
       setCheckingSession(true);
@@ -47,8 +61,8 @@ export function LoginPage() {
       }
       if (cancelled) return;
       if (current) {
-        const target = resolveLoginTarget(search?.redirect, current);
-        await navigate({ to: target as never, replace: true });
+        const href = await resolvePostLoginTarget(redirect, current);
+        if (!cancelled) await navigate({ href, replace: true });
         return;
       }
       setCheckingSession(false);
@@ -58,12 +72,12 @@ export function LoginPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, search?.redirect]);
+  }, [session, redirect]);
 
   if (session && (checkingSession || status === 'loading')) {
     return (
       <div className="flex min-h-full flex-col bg-dx-bg text-dx-fg">
-        <PublicHeader />
+        {header}
         <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-4 py-16">
           <div className="w-full max-w-md rounded-2xl border border-dx-line bg-dx-surface p-8 text-center shadow-sm">
             <Loader2 size={28} className="mx-auto animate-spin text-dx-accent" aria-hidden="true" />
@@ -74,7 +88,7 @@ export function LoginPage() {
             </Link>
           </div>
         </main>
-        <PublicFooter />
+        {footer}
       </div>
     );
   }
@@ -82,7 +96,7 @@ export function LoginPage() {
   if (session && !context && status === 'unavailable') {
     return (
       <div className="flex min-h-full flex-col bg-dx-bg text-dx-fg">
-        <PublicHeader />
+        {header}
         <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-4 py-16">
           <div className="w-full max-w-md rounded-2xl border border-dx-line bg-dx-surface p-8 text-center shadow-sm">
             <ShieldCheck size={28} className="mx-auto text-amber-500" aria-hidden="true" />
@@ -95,7 +109,7 @@ export function LoginPage() {
                   void (async () => {
                     const current = await fetchContext();
                     if (current) {
-                      await navigate({ to: resolveLoginTarget(search?.redirect, current) as never, replace: true });
+                      await navigate({ href: await resolvePostLoginTarget(redirect, current), replace: true });
                     }
                   })();
                 }}
@@ -111,7 +125,7 @@ export function LoginPage() {
             </div>
           </div>
         </main>
-        <PublicFooter />
+        {footer}
       </div>
     );
   }
@@ -132,8 +146,7 @@ export function LoginPage() {
     try {
       const next = await login(email.trim(), password, orgSlug.trim() || undefined);
       toast(fill(t.signedIn, { who: next.user?.email || next.user?.id || 'operator' }));
-      const target = resolveLoginTarget(search?.redirect, next);
-      await navigate({ to: target as never, replace: true });
+      await navigate({ href: await resolvePostLoginTarget(redirect, next), replace: true });
     } catch (failure) {
       setError((failure as Error)?.message || t.errRefused);
     } finally {
@@ -143,23 +156,25 @@ export function LoginPage() {
 
   return (
     <div className="flex min-h-full flex-col bg-dx-bg text-dx-fg">
-      <PublicHeader />
+      {header}
       <main className="mx-auto grid w-full max-w-6xl flex-1 gap-10 px-4 py-12 sm:px-6 lg:grid-cols-2 lg:items-center lg:py-20">
         <div className="hidden min-w-0 lg:block">
-          <p className="text-sm font-medium text-dx-accent">{m.home.tierLine}</p>
-          <p className="mt-3 max-w-lg text-4xl font-semibold leading-[1.15] tracking-tight text-balance">{m.home.title}</p>
-          <p className="mt-5 max-w-md leading-relaxed text-dx-muted text-pretty">{t.lead}</p>
-          <ul className="mt-8 max-w-md divide-y divide-dx-line border-y border-dx-line">
-            {t.points.map((point, index) => {
-              const Icon = POINT_ICONS[index];
-              return (
-                <li key={point} className="flex items-center gap-3 py-3 text-sm text-dx-fg">
-                  <Icon size={17} className="shrink-0 text-dx-accent" aria-hidden="true" /> {point}
-                </li>
-              );
-            })}
-          </ul>
-          <p className="mt-6 max-w-md text-xs leading-relaxed text-dx-muted">{t.footnote}</p>
+          {!cityLogin && <p className="text-sm font-medium text-dx-accent">{m.home.tierLine}</p>}
+          <p className="mt-3 max-w-lg text-4xl font-semibold leading-[1.15] tracking-tight text-balance">{cityLogin ? t.cityWorkspace : m.home.title}</p>
+          {!cityLogin && <>
+            <p className="mt-5 max-w-md leading-relaxed text-dx-muted text-pretty">{t.lead}</p>
+            <ul className="mt-8 max-w-md divide-y divide-dx-line border-y border-dx-line">
+              {t.points.map((point, index) => {
+                const Icon = POINT_ICONS[index];
+                return (
+                  <li key={point} className="flex items-center gap-3 py-3 text-sm text-dx-fg">
+                    <Icon size={17} className="shrink-0 text-dx-accent" aria-hidden="true" /> {point}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-6 max-w-md text-xs leading-relaxed text-dx-muted">{t.footnote}</p>
+          </>}
         </div>
 
         <div className="flex justify-center lg:justify-end">
@@ -173,7 +188,7 @@ export function LoginPage() {
                 <KeyRound size={20} aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h1 className="text-lg font-semibold tracking-tight text-dx-fg">{t.formTitle}</h1>
+                <h1 className="text-lg font-semibold tracking-tight text-dx-fg">{cityLogin ? t.cityTitle : t.formTitle}</h1>
                 <p className="text-sm text-dx-muted">{t.formLead}</p>
               </div>
             </div>
@@ -238,15 +253,15 @@ export function LoginPage() {
               {t.submit}
             </Button>
             <p className="mt-5 text-center text-sm text-dx-muted">
-              {t.noAccount}{' '}
-              <Link to="/" className="font-semibold text-dx-accent hover:underline">
-                {t.back}
-              </Link>
+              {cityLogin ? <a href={SITES.city} className="font-semibold text-dx-accent hover:underline">{t.cityBack}</a> : <>
+                {t.noAccount}{' '}
+                <Link to="/" className="font-semibold text-dx-accent hover:underline">{t.back}</Link>
+              </>}
             </p>
           </form>
         </div>
       </main>
-      <PublicFooter />
+      {footer}
       <Toaster />
     </div>
   );

@@ -98,6 +98,9 @@ export const vi = {
     footnote:
       'SynapseDX là tầng năng lực dùng chung của nền tảng SynapseOne. Mật khẩu và phiên đăng nhập do dịch vụ định danh Tầng 1 giữ, console này không lưu.',
     formTitle: 'Đăng nhập SynapseDX',
+    cityTitle: 'Đăng nhập SynapseCity',
+    cityWorkspace: 'Không gian vận hành đô thị',
+    cityBack: 'Quay về SynapseCity',
     formLead: 'Dùng tài khoản IAM Tầng 1 của bạn.',
     email: 'Email',
     password: 'Mật khẩu',

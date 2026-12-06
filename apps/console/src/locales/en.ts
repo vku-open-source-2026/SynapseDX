@@ -100,6 +100,9 @@ export const en: Messages = {
     footnote:
       'SynapseDX is the reusable capability tier of the SynapseOne platform. Passwords and sessions stay with the Tier-1 identity service and are never stored by this console.',
     formTitle: 'Sign in to SynapseDX',
+    cityTitle: 'Sign in to SynapseCity',
+    cityWorkspace: 'City operations workspace',
+    cityBack: 'Back to SynapseCity',
     formLead: 'Use your Tier-1 IAM account.',
     email: 'Email',
     password: 'Password',
