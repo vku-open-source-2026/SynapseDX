@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { useAuthStore } from "../stores/authStore";
 import { Sidebar } from "./Sidebar";
@@ -17,6 +17,7 @@ export function AdminLayout() {
   const { m } = useI18n();
   const t = useAdminT();
   const { session, context, status, fetchContext } = useAuthStore();
+  const [mobileNav, setMobileNav] = useState(false);
 
   const fetchedForToken = useRef<string | null>(null);
   useEffect(() => {
@@ -89,14 +90,14 @@ export function AdminLayout() {
 
   return (
     <div className="flex h-full overflow-hidden bg-dx-bg text-dx-fg">
-      <a
+      {!mobileNav && <a
         href="#admin-main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-dx-surface focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-dx-fg focus:shadow-lg focus:ring-2 focus:ring-dx-accent"
       >
         {t("Chuyển tới nội dung chính", "Skip to main content")}
-      </a>
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      </a>}
+      <Sidebar isMobileOpen={mobileNav} setIsMobileOpen={setMobileNav} />
+      <div inert={mobileNav || undefined} className="flex min-w-0 flex-1 flex-col">
         <Topbar context={ready ? context : null} />
         <main id="admin-main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto focus:outline-none">
           {ready ? (

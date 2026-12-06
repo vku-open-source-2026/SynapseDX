@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { Link } from '@tanstack/react-router';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { ArrowRight, ChevronDown, CircleCheck, ClipboardList, FileText, Users } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { ApiError, formatApiError, getWorkspaceAppScope } from '../../lib/httpClient';
 import { isTaskDecisionBoard } from '../../lib/workspaces';
@@ -44,8 +45,11 @@ const DSS = '/v1/capabilities/dss';
 const TASKS = '/v1/capabilities/project-tasks';
 const PAGE_SIZE = 50;
 const LIMIT = 200;
-const field = inputClassName + ' mt-1 w-full';
+const field = inputClassName + ' mt-1 min-h-11';
 const errorCl = 'text-sm text-red-700 dark:text-red-300';
+const focusTarget = 'scroll-mt-20 rounded-sm';
+const touchButton = 'min-h-11 max-w-full whitespace-normal text-left';
+const panel = 'min-w-0 rounded-xl border border-dx-line bg-dx-surface';
 const priorityOptions = [
   { value: 1, label: '1 · Thấp' }, { value: 2, label: '2' }, { value: 3, label: '3 · Bình thường' },
   { value: 4, label: '4' }, { value: 5, label: '5 · Khẩn cấp' },
@@ -55,6 +59,12 @@ const identity = (value?: string) => value?.trim().toLowerCase() || '';
 const isSameAssignee = (task: Task, resource: Resource) =>
   Boolean(task.assignee && identity(resource.id) === identity(task.assignee));
 const overdue = (task: Task) => Boolean(task.endDate && Date.parse(task.endDate) < Date.now());
+
+function focusSection(element: HTMLElement | null) {
+  if (!element || !element.getClientRects().length) return;
+  element.focus({ preventScroll: true });
+  element.scrollIntoView({ block: 'nearest' });
+}
 
 function readContext(projectId?: string, offset = 0, limit = PAGE_SIZE) {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
@@ -84,9 +94,10 @@ function WorkspacesWithTasks({ sessionKey }: { sessionKey: string }) {
               module: undefined, record: undefined, resource: undefined, widget: undefined,
               ...(board ? {} : { dssSource: 'live' as const }),
             }}
-            className="inline-flex min-h-10 items-center rounded-xl border border-dx-line px-3 text-sm font-semibold text-dx-accent"
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-3 text-sm font-semibold hover:bg-dx-subtle"
           >
             Công việc {product === 'city' ? 'SynapseCity' : 'SynapseCity SOS'}
+            <ArrowRight size={15} aria-hidden="true" />
           </Link>
         );
       })}
@@ -100,6 +111,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
 }) {
   const [source, setSource] = useState('');
   const [rows, setRows] = useState<IntakeRow[]>([]);
+  const results = useRef<HTMLHeadingElement>(null);
   const updateRow = (id: string, update: Partial<IntakeRow>) =>
     setRows(current => current.map(row => row.key === id ? { ...row, ...update } : row));
 
@@ -141,98 +153,117 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
     create.mutate({ attempt, key: row.key });
   };
 
+  useEffect(() => {
+    if (extract.isSuccess) focusSection(results.current);
+  }, [extract.data, extract.isSuccess]);
+
+  const savedCount = rows.filter(row => row.taskId).length;
+
   return (
-    <details className="rounded-xl border border-dx-line p-3">
-      <summary className="cursor-pointer text-sm font-semibold">Tiếp nhận việc từ biên bản</summary>
-      <p className="mt-3 text-sm text-dx-muted">Rà từng gợi ý trước khi tạo trong dự án {project.name}.</p>
-      <label className="mt-2 block text-sm font-medium">
-        Biên bản, yêu cầu hoặc nhật ký
-        <textarea
-          value={source}
-          rows={4}
-          maxLength={8000}
-          disabled={extract.isPending || create.isPending}
-          onChange={event => setSource(event.target.value)}
-          className={field}
-        />
-      </label>
-      <Button
-        type="button"
-        className="mt-2"
-        disabled={!source.trim() || extract.isPending || create.isPending || busy || rows.some(row => row.attempt && !row.taskId)}
-        onClick={() => extract.mutate(source.trim())}
-      >
-        {extract.isPending ? 'Đang trích xuất…' : 'Trích việc từ biên bản'}
-      </Button>
-      {extract.isError && <p role="alert" className={errorCl}>{formatApiError(extract.error, 'Không thể trích công việc.')}</p>}
-      {extract.isSuccess && rows.length === 0 && <p className="mt-2 text-sm">Chưa tìm thấy công việc có trích dẫn.</p>}
-      {rows.length > 0 && (
-        <ul className="mt-3 grid gap-2">
-          {rows.map(row => (
-            <li key={row.key} className="space-y-2 rounded-xl border border-dx-line bg-dx-subtle/40 p-3">
-              <blockquote className="break-words whitespace-pre-wrap text-sm text-dx-muted">{row.quote}</blockquote>
-              {row.taskId ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <p role="status" className="break-words text-sm font-semibold">Đã tạo công việc {row.title}</p>
-                  {row.saved && <Button type="button" disabled={busy} onClick={() => row.saved && onSelect(row.saved)}>
-                    Chọn việc vừa tạo
-                  </Button>}
-                </div>
-              ) : (
-                <>
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                    <label className="min-w-0 text-sm font-medium">
-                      Tiêu đề công việc
-                      <input
-                        value={row.title}
-                        maxLength={240}
-                        disabled={!canWrite || Boolean(row.attempt) || create.isPending}
-                        onChange={event => updateRow(row.key, { title: event.target.value })}
-                        className={field}
-                      />
-                    </label>
-                    <label className="text-sm font-medium">
-                      Ưu tiên
-                      <select
-                        value={row.priority}
-                        disabled={!canWrite || Boolean(row.attempt) || create.isPending}
-                        onChange={event => updateRow(row.key, { priority: Number(event.target.value) })}
-                        className={selectClassName + ' mt-1 w-full'}
-                      >
-                        {priorityOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      </select>
-                    </label>
+    <details className={panel + ' group/intake'}>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
+        <FileText size={17} className="shrink-0 text-dx-muted" aria-hidden="true" />
+        <span className="min-w-0 flex-1">Tiếp nhận việc từ biên bản</span>
+        {savedCount > 0 && <span className="text-xs font-medium text-dx-muted">Đã tạo {savedCount} việc</span>}
+        <ChevronDown size={16} className="shrink-0 text-dx-muted group-open/intake:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="space-y-3 border-t border-dx-line p-3 sm:p-4">
+        <label className="block max-w-3xl text-sm font-medium">
+          Biên bản, yêu cầu hoặc nhật ký
+          <textarea
+            value={source}
+            rows={4}
+            maxLength={8000}
+            disabled={extract.isPending || create.isPending}
+            onChange={event => setSource(event.target.value)}
+            className={field + ' block resize-y'}
+          />
+        </label>
+        <Button
+          type="button"
+          className={touchButton}
+          disabled={!source.trim() || extract.isPending || create.isPending || busy || rows.some(row => row.attempt && !row.taskId)}
+          onClick={() => extract.mutate(source.trim())}
+        >
+          {extract.isPending ? 'Đang trích xuất…' : rows.length > 0 ? 'Trích lại công việc' : 'Trích việc từ biên bản'}
+        </Button>
+        {rows.length > savedCount && <p className="text-sm text-dx-muted">Trích lại sẽ thay danh sách gợi ý đang hiển thị.</p>}
+        {extract.isError && <p role="alert" className={errorCl}>{formatApiError(extract.error, 'Không thể trích công việc.')}</p>}
+        {extract.isSuccess && <h3 ref={results} tabIndex={-1} className={focusTarget + ' text-sm font-semibold'}>
+          {rows.length > 0 ? `${rows.length} việc đề xuất` : 'Chưa tìm thấy công việc có trích dẫn.'}
+        </h3>}
+        {rows.length > 0 && (
+          <ul className="grid max-w-3xl gap-2">
+            {rows.map(row => (
+              <li key={row.key} className="space-y-2 rounded-xl border border-dx-line bg-dx-subtle/40 p-3">
+                {row.taskId ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p role="status" className="flex min-w-0 items-start gap-2 text-sm font-semibold">
+                      <CircleCheck size={17} className="shrink-0 text-teal-700 dark:text-teal-300" aria-hidden="true" />
+                      <span className="[overflow-wrap:anywhere]">Đã tạo công việc {row.title}</span>
+                    </p>
+                    {row.saved && <Button type="button" className={touchButton} disabled={busy} onClick={() => row.saved && onSelect(row.saved)}>
+                      Chọn việc vừa tạo <ArrowRight size={15} aria-hidden="true" />
+                    </Button>}
                   </div>
-                  {canWrite && (
-                    <>
-                      <label className="flex items-center gap-2 text-sm">
+                ) : (
+                  <>
+                    <blockquote className="whitespace-pre-wrap border-l-2 border-dx-line pl-3 text-sm text-dx-muted [overflow-wrap:anywhere]">{row.quote}</blockquote>
+                    <div className="grid gap-2 @lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                      <label className="min-w-0 text-sm font-medium">
+                        Tiêu đề công việc
                         <input
-                          type="checkbox"
-                          checked={row.includeQuote}
-                          disabled={Boolean(row.attempt) || create.isPending}
-                          onChange={event => updateRow(row.key, { includeQuote: event.target.checked })}
+                          value={row.title}
+                          maxLength={240}
+                          disabled={!canWrite || Boolean(row.attempt) || create.isPending}
+                          onChange={event => updateRow(row.key, { title: event.target.value })}
+                          className={field}
                         />
-                        Lưu trích dẫn trong lịch sử công việc
                       </label>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        disabled={busy || extract.isPending || create.isPending || !row.title.trim()}
-                        onClick={() => createTask(row)}
-                      >
-                        {create.isPending && create.variables?.key === row.key
-                          ? 'Đang tạo…'
-                          : row.error ? 'Thử lại yêu cầu tạo' : 'Tạo công việc'}
-                      </Button>
-                    </>
-                  )}
-                  {row.error && <p role="alert" className={errorCl}>{row.error}</p>}
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                      <label className="text-sm font-medium">
+                        Ưu tiên
+                        <select
+                          value={row.priority}
+                          disabled={!canWrite || Boolean(row.attempt) || create.isPending}
+                          onChange={event => updateRow(row.key, { priority: Number(event.target.value) })}
+                          className={selectClassName + ' mt-1 min-h-11'}
+                        >
+                          {priorityOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    {canWrite && (
+                      <>
+                        <label className="flex min-h-11 items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={row.includeQuote}
+                            disabled={Boolean(row.attempt) || create.isPending}
+                            onChange={event => updateRow(row.key, { includeQuote: event.target.checked })}
+                          />
+                          Lưu trích dẫn trong lịch sử công việc
+                        </label>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          className={touchButton}
+                          disabled={busy || extract.isPending || create.isPending || !row.title.trim()}
+                          onClick={() => createTask(row)}
+                        >
+                          {create.isPending && create.variables?.key === row.key
+                            ? 'Đang tạo…'
+                            : row.error ? 'Thử lại yêu cầu tạo' : 'Tạo công việc'}
+                        </Button>
+                      </>
+                    )}
+                    {row.error && <p role="alert" className={errorCl}>{row.error}</p>}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </details>
   );
 }
@@ -246,6 +277,12 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
   const [roster, setRoster] = useState<Record<string, ResourceSettings>>({});
   const [confirm, setConfirm] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<Record<string, ApplyStatus>>({});
+  const peopleHeading = useRef<HTMLHeadingElement>(null);
+  const planHeading = useRef<HTMLHeadingElement>(null);
+  const confirmHeading = useRef<HTMLHeadingElement>(null);
+  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const appliedRowHeading = useRef<HTMLElement | null>(null);
+  const readinessId = useId();
   const orgAdmin = useAuthStore(store => store.context?.isOrganizationAdmin === true);
   const observe = useQuery({
     queryKey: [...scopeKey, project.id, offset],
@@ -262,9 +299,15 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
   const candidates = [...checkedTasks.values()];
   const requestedSkills = [...new Set(candidates.flatMap(task => decisionSkills(task.requiredSkills)))];
   const availableResources = resources.filter(resource => roster[resource.id]);
-  const canPlan = candidates.length > 0 && candidates.length <= LIMIT && availableResources.length > 0 &&
-    availableResources.length <= LIMIT && availableResources.every(resource => /^\d+$/.test(roster[resource.id].capacity) &&
-      Number(roster[resource.id].capacity) >= 1 && Number(roster[resource.id].capacity) <= 20);
+  const validCapacity = (value: string) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 20;
+  const planBlocked = (() => {
+    if (candidates.length > LIMIT || availableResources.length > LIMIT) return `Chọn tối đa ${LIMIT} việc và ${LIMIT} người.`;
+    if (!candidates.length) return 'Chọn ít nhất một việc đang mở để lập phương án.';
+    if (!availableResources.length) return 'Chọn ít nhất một người để phân bổ công việc.';
+    if (availableResources.some(resource => !validCapacity(roster[resource.id].capacity))) return 'Nhập từ 1 đến 20 suất cho mỗi người đã chọn.';
+    return null;
+  })();
+  const assigneeName = (value?: string) => value && resources.find(resource => identity(resource.id) === identity(value))?.name || value;
 
   const refreshSources = async () => {
     onChanged?.();
@@ -368,9 +411,20 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
       setSelected(selection);
       setConfirm(null);
       suggest.reset();
+      focusSection(peopleHeading.current);
     },
   });
   const locked = suggest.isPending || apply.isPending || reloadSelection.isPending;
+  useEffect(() => {
+    if (currentPlan) focusSection(planHeading.current);
+  }, [currentPlan]);
+  useEffect(() => {
+    if (confirm) focusSection(confirmHeading.current);
+  }, [confirm]);
+  useEffect(() => {
+    focusSection(appliedRowHeading.current);
+    appliedRowHeading.current = null;
+  }, [outcomes]);
 
   return (
     <div className="space-y-3">
@@ -385,138 +439,162 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
       {ready && (
         <TaskIntake
           project={project} scopeKey={scopeKey} canWrite={canWrite} busy={locked}
-          onChanged={refreshSources} onSelect={task => toggleTask(task, true)}
+          onChanged={refreshSources} onSelect={task => {
+            toggleTask(task, true);
+            focusSection(peopleHeading.current);
+          }}
         />
       )}
       {ready && (
-        <>
-          <details open className="rounded-xl border border-dx-line p-3">
-            <summary className="cursor-pointer text-sm font-semibold">Chọn việc đang mở</summary>
-            {visibleTasks.length > 0 ? (
-              <ul className="mt-2 max-h-72 divide-y divide-dx-line overflow-auto">
-                {visibleTasks.map(task => (
-                  <li key={task.id} className="py-2 text-sm">
-                    <label className="flex items-start gap-2">
-                      <input
-                        type="checkbox"
-                        checked={checkedTasks.has(task.id)}
-                        disabled={locked}
-                        onChange={event => toggleTask(task, event.target.checked)}
-                        className="mt-1"
-                        aria-label={task.title}
-                      />
-                      <span className="min-w-0 break-words">
-                        <span className="font-medium">{task.title}</span>
-                        <span className="block text-xs text-dx-muted">
-                          {task.assignee || 'Chưa phân công'} · Ưu tiên {decisionPriority(task.priority)}
-                          {overdue(task) ? ' · Quá hạn' : ''}
-                          {task.requiredSkills?.length ? ' · ' + task.requiredSkills.join(', ') : ''}
+        <section className={panel} aria-label="Công việc và nguồn lực">
+          <div className="grid @2xl:grid-cols-2">
+            <div className="min-w-0 space-y-2 p-3 sm:p-4">
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <ClipboardList size={17} className="text-dx-muted" aria-hidden="true" /> Chọn việc đang mở
+              </h3>
+              <p className="text-sm text-dx-muted"><strong className="text-dx-fg">{candidates.length} đã chọn</strong> / {observe.data.total} việc đang mở</p>
+              {visibleTasks.length > 0 ? (
+                <ul className="max-h-72 divide-y divide-dx-line overflow-y-auto overscroll-contain rounded-lg border border-dx-line">
+                  {visibleTasks.map(task => (
+                    <li key={task.id} className="text-sm">
+                      <label className="flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2 hover:bg-dx-subtle has-checked:bg-dx-accent-soft">
+                        <input
+                          type="checkbox"
+                          checked={checkedTasks.has(task.id)}
+                          disabled={locked}
+                          onChange={event => toggleTask(task, event.target.checked)}
+                          className="mt-1 size-4 shrink-0 accent-dx-accent"
+                          aria-label={task.title}
+                        />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          <span className="font-medium">{task.title}</span>
+                          <span className="block text-xs text-dx-muted">
+                            {assigneeName(task.assignee) || 'Chưa phân công'} · Ưu tiên {decisionPriority(task.priority)}
+                            {overdue(task) ? ' · Quá hạn' : ''}
+                            {task.requiredSkills?.length ? ' · ' + task.requiredSkills.join(', ') : ''}
+                          </span>
                         </span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="mt-2 text-sm text-dx-muted">Dự án chưa có công việc mở trên trang này.</p>}
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-dx-muted">
-              <span>{candidates.length} việc đã chọn · {observe.data.total} việc đang mở</span>
-              {offset > 0 && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Trang trước</Button>}
-              {offset + PAGE_SIZE < observe.data.total && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOffset(offset + PAGE_SIZE)}>Trang sau</Button>}
-              {candidates.length > LIMIT && <p role="status">Chọn tối đa {LIMIT} việc cho mỗi phương án.</p>}
-            </div>
-          </details>
-          <details open className="rounded-xl border border-dx-line p-3">
-            <summary className="cursor-pointer text-sm font-semibold">Chọn người và số suất phân bổ</summary>
-            {resources.length === 0 ? (
-              <div className="mt-2 space-y-1 text-sm text-dx-muted">
-                <p>Phân công cần một thành viên đang hoạt động có quyền nhận việc trong phạm vi này.</p>
-                {orgAdmin && scopeKey[2] && (
-                  <Link
-                    to="/admin/workspaces"
-                    search={{ product: scopeKey[2], tab: 'members', plugin: undefined }}
-                    className="font-semibold text-dx-accent underline"
-                  >
-                    Mở quản lý thành viên workspace
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <>
-                <p className="mt-2 text-sm text-dx-muted">Nhập số việc mỗi người có thể nhận trong phương án này.</p>
-                <ul className="mt-2 max-h-72 divide-y divide-dx-line overflow-auto">
-                  {resources.map(resource => {
-                    const settings = roster[resource.id];
-                    return (
-                      <li key={resource.id} className="space-y-2 py-2 text-sm">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <label className="flex min-w-0 items-start gap-2">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(settings)}
-                              disabled={locked}
-                              onChange={event => updateResource(resource.id, event.target.checked ? initialResource : null)}
-                              className="mt-1"
-                              aria-label={resource.name}
-                            />
-                            <span className="break-words">{resource.name} · {resource.activeCount} việc đang mở</span>
-                          </label>
-                          {settings && (
-                            <label className="flex items-center gap-2">
-                              Số suất
-                              <input
-                                type="number"
-                                min={1}
-                                max={20}
-                                value={settings.capacity}
-                                disabled={locked}
-                                className={inputClassName + ' w-20'}
-                                aria-label={'Số suất ' + resource.name}
-                                onChange={event => updateResource(resource.id, { ...settings, capacity: event.target.value })}
-                              />
-                            </label>
-                          )}
-                        </div>
-                        {settings && requestedSkills.length > 0 && (
-                          <fieldset className="flex flex-wrap gap-2">
-                            <legend className="text-xs text-dx-muted">Kỹ năng đã xác nhận cho {resource.name}</legend>
-                            {requestedSkills.map(skill => (
-                              <label key={skill} className="flex items-center gap-1 text-xs">
-                                <input
-                                  type="checkbox"
-                                  checked={settings.skills.includes(skill)}
-                                  disabled={locked}
-                                  onChange={event => updateResource(resource.id, {
-                                    ...settings, skills: event.target.checked ? [...settings.skills, skill] : settings.skills.filter(item => item !== skill),
-                                  })}
-                                />
-                                {skill}
-                              </label>
-                            ))}
-                          </fieldset>
-                        )}
-                      </li>
-                    );
-                  })}
+                      </label>
+                    </li>
+                  ))}
                 </ul>
-                {availableResources.length > LIMIT && <p role="status">Chọn tối đa {LIMIT} người cho mỗi phương án.</p>}
-                <Button className="mt-3" type="button" disabled={!canPlan || locked} onClick={() => { setConfirm(null); suggest.mutate(); }}>
-                  {suggest.isPending ? 'Đang lập phương án…' : 'Xem phương án phân công'}
-                </Button>
-              </>
-            )}
-            {suggest.isError && <p role="alert" className={errorCl}>{formatApiError(suggest.error, 'Không thể lập phương án.')}</p>}
-          </details>
-        </>
+              ) : <p className="rounded-lg bg-dx-subtle p-3 text-sm text-dx-muted">Dự án chưa có việc đang mở trên trang này.</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                {offset > 0 && <Button className={touchButton} type="button" disabled={locked} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Trang trước</Button>}
+                {offset + PAGE_SIZE < observe.data.total && <Button className={touchButton} type="button" disabled={locked} onClick={() => setOffset(offset + PAGE_SIZE)}>Trang sau</Button>}
+              </div>
+            </div>
+            <div className="min-w-0 space-y-2 border-t border-dx-line p-3 sm:p-4 @2xl:border-t-0 @2xl:border-l">
+              <h3 ref={peopleHeading} tabIndex={-1} className={focusTarget + ' flex items-center gap-2 text-sm font-semibold'}>
+                <Users size={17} className="text-dx-muted" aria-hidden="true" /> Chọn người và số suất
+              </h3>
+              {resources.length === 0 ? (
+                <div className="rounded-lg bg-dx-subtle p-3 text-sm text-dx-muted">
+                  <p>Chưa có người có quyền nhận việc trong workspace này.</p>
+                  {orgAdmin && scopeKey[2] && (
+                    <Link
+                      to="/admin/workspaces"
+                      search={{ product: scopeKey[2], tab: 'members', plugin: undefined }}
+                      className="inline-flex min-h-11 items-center font-semibold text-dx-accent underline"
+                    >
+                      Mở quản lý thành viên workspace
+                    </Link>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-dx-muted">Một suất tương ứng một việc trong phương án này.</p>
+                  <ul className="max-h-72 divide-y divide-dx-line overflow-y-auto overscroll-contain rounded-lg border border-dx-line">
+                    {resources.map(resource => {
+                      const settings = roster[resource.id];
+                      return (
+                        <li key={resource.id} className={'text-sm ' + (settings ? 'bg-dx-accent-soft' : 'hover:bg-dx-subtle')}>
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 px-3">
+                            <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-3 py-2">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(settings)}
+                                disabled={locked}
+                                onChange={event => updateResource(resource.id, event.target.checked ? initialResource : null)}
+                                className="mt-1 size-4 shrink-0 accent-dx-accent"
+                                aria-label={resource.name}
+                              />
+                              <span className="min-w-0 [overflow-wrap:anywhere]">
+                                <span className="font-medium">{resource.name}</span>
+                                <span className="block text-xs text-dx-muted">{resource.activeCount} việc đang mở</span>
+                              </span>
+                            </label>
+                            {settings && (
+                              <label className="ml-auto flex items-center gap-2 py-2">
+                                Số suất
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={20}
+                                  value={settings.capacity}
+                                  disabled={locked}
+                                  className={inputClassName + ' min-h-11 w-20'}
+                                  aria-label={'Số suất ' + resource.name}
+                                  aria-invalid={Boolean(settings.capacity && !validCapacity(settings.capacity))}
+                                  onChange={event => updateResource(resource.id, { ...settings, capacity: event.target.value })}
+                                />
+                              </label>
+                            )}
+                          </div>
+                          {settings && requestedSkills.length > 0 && (
+                            <fieldset className="mx-3 mb-2 flex min-w-0 flex-wrap gap-x-3">
+                              <legend className="text-xs text-dx-muted">Kỹ năng đã xác nhận cho {resource.name}</legend>
+                              {requestedSkills.map(skill => (
+                                <label key={skill} className="flex min-h-11 items-center gap-2 text-sm">
+                                  <input
+                                    type="checkbox"
+                                    checked={settings.skills.includes(skill)}
+                                    disabled={locked}
+                                    onChange={event => updateResource(resource.id, {
+                                      ...settings, skills: event.target.checked ? [...settings.skills, skill] : settings.skills.filter(item => item !== skill),
+                                    })}
+                                  />
+                                  {skill}
+                                </label>
+                              ))}
+                            </fieldset>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+          </div>
+          {resources.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-dx-line bg-dx-subtle/55 p-3 sm:px-4">
+              <p id={readinessId} role="status" className="text-sm text-dx-muted">
+                {planBlocked ?? `${candidates.length} việc · ${availableResources.length} người · ${availableResources.reduce((sum, item) => sum + Number(roster[item.id].capacity), 0)} suất`}
+              </p>
+              <Button
+                className={touchButton} variant="primary" type="button" aria-describedby={readinessId}
+                disabled={Boolean(planBlocked) || locked} onClick={() => { setConfirm(null); suggest.mutate(); }}
+              >
+                {suggest.isPending ? 'Đang lập phương án…' : 'Xem phương án phân công'}
+                {!suggest.isPending && <ArrowRight size={16} className="shrink-0" aria-hidden="true" />}
+              </Button>
+              {suggest.isError && <p role="alert" className={errorCl + ' basis-full'}>{formatApiError(suggest.error, 'Không thể lập phương án.')}</p>}
+            </div>
+          )}
+        </section>
       )}
       {currentPlan && (
-        <section aria-label="Phương án phân công" className="space-y-2 rounded-xl border border-dx-line p-3">
-          <h3 className="font-semibold">Phương án phân công</h3>
-          <p role="status" className="text-sm text-dx-muted">
-            GRASP tìm được {currentPlan.result.assignedCount}/{currentPlan.result.demandCount} việc · {
-              Object.values(outcomes).filter(outcome => outcome.kind === 'applied').length
-            } thay đổi đã lưu
-          </p>
-          <ul className="divide-y divide-dx-line">
+        <section aria-label="Phương án phân công" className={panel}>
+          <header className="space-y-1 rounded-t-xl border-b border-dx-line bg-dx-accent-soft p-3 sm:px-4">
+            <h3 ref={planHeading} tabIndex={-1} className={focusTarget + ' text-base font-semibold'}>Phương án phân công</h3>
+            <p role="status" className="text-sm text-dx-muted">
+              {currentPlan.result.assignedCount}/{currentPlan.result.demandCount} việc có đề xuất · {
+                Object.values(outcomes).filter(outcome => outcome.kind === 'applied').length
+              } phân công đã lưu
+            </p>
+          </header>
+          <ul className="divide-y divide-dx-line px-3 sm:px-4">
             {currentPlan.changes.map(change => {
               const { task, resource } = change;
               const outcome = outcomes[task.id];
@@ -526,26 +604,44 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
               );
               const unchanged = isSameAssignee(task, resource);
               const confirming = confirm === task.id;
+              const rowId = `${readinessId}-${task.id}`;
               return (
-                <li key={task.id} className="space-y-1 py-2 text-sm">
-                  <p className="break-words font-medium">{task.title}</p>
-                  <p className="break-words text-dx-muted">Từ {task.assignee || 'chưa phân công'} sang {resource.name}</p>
-                  {outcome?.kind === 'applied' ? <p role="status" className="font-medium">Đã lưu phân công</p> :
-                    unchanged ? <p>Giữ người phụ trách hiện tại</p> :
+                <li key={task.id} className="space-y-2 py-3 text-sm">
+                  <h4 id={rowId} tabIndex={-1} className={focusTarget + ' font-semibold [overflow-wrap:anywhere]'}>{task.title}</h4>
+                  <p className="text-dx-muted [overflow-wrap:anywhere]">
+                    Từ {assigneeName(task.assignee) || 'chưa phân công'} sang <strong className="text-dx-fg">{resource.name}</strong>
+                  </p>
+                  {outcome?.kind === 'applied' ? (
+                    <p role="status" className="flex items-center gap-2 font-medium text-teal-800 dark:text-teal-300">
+                      <CircleCheck size={16} aria-hidden="true" /> Đã lưu phân công
+                    </p>
+                  ) :
                     stale ? <p role="alert" className={errorCl}>Công việc đã thay đổi. Tải lại để lập phương án mới.</p> :
+                    unchanged ? <p className="text-dx-muted">Giữ người phụ trách hiện tại</p> :
                     canWrite && <Button
-                      variant="ghost" type="button" disabled={locked} aria-expanded={confirming}
-                      onClick={() => setConfirm(confirming ? null : task.id)}
+                      className={touchButton} type="button" disabled={locked} aria-expanded={confirming}
+                      aria-controls={confirming ? `${rowId}-confirm` : undefined} aria-describedby={rowId}
+                      onClick={event => {
+                        reviewTrigger.current = event.currentTarget;
+                        setConfirm(confirming ? null : task.id);
+                      }}
                     >
                       {outcome?.kind === 'retry' ? 'Thử lại phân công' : 'Rà soát phân công'}
                     </Button>}
                   {confirming && canWrite && !stale && (
-                    <section aria-label="Xác nhận phân công" className="space-y-2 rounded-xl border border-dx-line bg-dx-subtle p-3">
-                      <h4 className="font-semibold">Xác nhận phân công</h4>
-                      <p>Áp dụng thay đổi này trong dự án {project.name}.</p>
+                    <section id={`${rowId}-confirm`} aria-label="Xác nhận phân công" className="max-w-2xl space-y-2 rounded-xl border border-dx-line bg-dx-subtle p-3">
+                      <h5 ref={confirmHeading} tabIndex={-1} aria-describedby={`${rowId}-summary`} className={focusTarget + ' font-semibold'}>Xác nhận phân công</h5>
+                      <p id={`${rowId}-summary`} className="[overflow-wrap:anywhere]">Giao <strong>{task.title}</strong> cho <strong>{resource.name}</strong>.</p>
+                      <p className="text-dx-muted [overflow-wrap:anywhere]">Áp dụng thay đổi này trong dự án {project.name}.</p>
                       <div className="flex flex-wrap gap-2">
-                        <Button type="button" disabled={apply.isPending} onClick={() => setConfirm(null)}>Quay lại</Button>
-                        <Button variant="primary" type="button" disabled={apply.isPending} onClick={() => apply.mutate(change)}>
+                        <Button className={touchButton} type="button" disabled={apply.isPending} onClick={() => {
+                          setConfirm(null);
+                          focusSection(reviewTrigger.current);
+                        }}>Quay lại</Button>
+                        <Button className={touchButton} variant="primary" type="button" disabled={apply.isPending} onClick={event => {
+                          appliedRowHeading.current = event.currentTarget.closest('li')?.querySelector('h4') ?? null;
+                          apply.mutate(change);
+                        }}>
                           {apply.isPending ? 'Đang lưu…' : 'Lưu phân công'}
                         </Button>
                       </div>
@@ -556,20 +652,21 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
               );
             })}
             {currentPlan.result.unassigned.map(row => (
-              <li key={row.demandId} className="py-2 text-sm text-dx-muted">
-                {currentPlan.tasks.find(task => task.id === row.demandId)?.title ?? row.demandId} · {reasons[row.reason]}
+              <li key={row.demandId} className="space-y-1 py-3 text-sm [overflow-wrap:anywhere]">
+                <h4 className="font-medium">{currentPlan.tasks.find(task => task.id === row.demandId)?.title ?? row.demandId}</h4>
+                <p className="text-amber-900 dark:text-amber-300">Chưa phân công · {reasons[row.reason]}</p>
               </li>
             ))}
           </ul>
-          <Button
-            variant="ghost"
-            type="button"
-            disabled={locked || observe.isFetching}
-            onClick={() => reloadSelection.mutate()}
-          >
-            {reloadSelection.isPending ? 'Đang tải việc mới nhất…' : 'Tải việc mới nhất để lập lại phương án'}
-          </Button>
-          {reloadSelection.isError && <p role="alert" className={errorCl}>{formatApiError(reloadSelection.error, 'Không thể tải lại các công việc đã chọn.')}</p>}
+          <div className="space-y-2 border-t border-dx-line p-3 sm:px-4">
+            <Button
+              className={touchButton} type="button" disabled={locked || observe.isFetching}
+              onClick={() => reloadSelection.mutate()}
+            >
+              {reloadSelection.isPending ? 'Đang tải việc mới nhất…' : 'Tải việc mới nhất để lập lại phương án'}
+            </Button>
+            {reloadSelection.isError && <p role="alert" className={errorCl}>{formatApiError(reloadSelection.error, 'Không thể tải lại các công việc đã chọn.')}</p>}
+          </div>
         </section>
       )}
     </div>
@@ -613,11 +710,10 @@ function TaskDeskScope({ sessionKey, scope, initialTaskIds, onChanged }: {
   const chosen = projects.find(project => project.id === (projectId ?? seededProject));
 
   return (
-    <Card className="space-y-3 p-4 print:hidden">
+    <Card className="@container min-w-0 p-3 print:hidden sm:p-4">
       <section aria-labelledby={heading} className="space-y-3">
         <div>
-          <h2 id={heading} className="font-semibold">Điều phối công việc dự án</h2>
-          <p className="mt-1 text-sm text-dx-muted">Chọn dự án để tiếp nhận việc, lập phương án và xác nhận phân công.</p>
+          <h2 id={heading} className="text-lg font-semibold tracking-tight">Điều phối công việc dự án</h2>
         </div>
         {context.isError && (
           <div className="flex flex-wrap items-center gap-2">
@@ -627,7 +723,7 @@ function TaskDeskScope({ sessionKey, scope, initialTaskIds, onChanged }: {
         )}
         {context.isPending && <p role="status" className="text-sm text-dx-muted">Đang tải các dự án đang hoạt động…</p>}
         {context.isSuccess && projects.length === 0 && (
-          <div>
+          <div className="rounded-xl bg-dx-subtle p-3">
             <p className="text-sm text-dx-muted">Phạm vi này chưa có dự án đang hoạt động.</p>
             {!scope && <WorkspacesWithTasks sessionKey={sessionKey} />}
           </div>
@@ -639,7 +735,7 @@ function TaskDeskScope({ sessionKey, scope, initialTaskIds, onChanged }: {
               value={chosen?.id ?? ''}
               disabled={writing}
               onChange={event => setProjectId(event.target.value)}
-              className={selectClassName + ' mt-1 block w-full'}
+              className={selectClassName + ' mt-1 block min-h-11'}
             >
               <option value="">Chọn dự án</option>
               {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}

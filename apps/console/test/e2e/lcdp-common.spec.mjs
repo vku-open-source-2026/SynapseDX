@@ -276,7 +276,14 @@ test("LCDP Common supports references, task creation, board drag, sections and a
 
 test("LCDP Kanban opens app-scoped coordination and refreshes the canonical card after approval", async ({ page }) => {
   const { decisionRequests } = await setup(page);
+  let failedRead = false;
+  await page.route('**/v1/capabilities/workspaces/installed/city-common/widgets/task-board/data?*', route => {
+    if (failedRead) return route.fallback();
+    failedRead = true;
+    return route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Temporary issue' } } });
+  });
   await page.goto("/workspace?product=city&page=city-common-workspace&section=tasks");
+  await page.getByRole('button', { name: 'Retry: Task board', exact: true }).click();
   const card = page.getByRole("region", { name: "todo column" }).getByRole("article", { name: /Inspect field notes/ });
   await expect(card).toContainText("Team A");
   expect(decisionRequests).toEqual([]);
@@ -353,13 +360,14 @@ test("native file fields preview CSV and upload/download through explicitly name
     return route.fallback();
   });
   await page.goto('/workspace?product=city&page=city-common-workspace&section=files');
+  await page.getByText('Xem dữ liệu LCDP gốc (files)', { exact: true }).click();
   await page.getByLabel('File', { exact: true }).setInputFiles({ name: 'assets.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
   await expect(page.getByText('CSV preview · 1 rows')).toBeVisible();
   await page.getByRole('button', { name: 'Upload file', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Uploaded' })).toBeVisible();
   expect(seen).toEqual(['upload']);
-  await page.getByRole('button', { name: /assets.csv/ }).first().click();
-  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'assets.csv', exact: true }).click();
+  await page.getByRole('button', { name: 'Quay lại danh sách' }).click();
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download selected file', exact: true }).click();
   const download = await downloading;
@@ -417,6 +425,7 @@ test('native schema, query and map editors preserve advanced settings and submit
   await page.route('**/v1/capabilities/workspaces/installed/editors/widgets/configure/execute?*', async route => { expect(new URL(route.request().url()).searchParams.get('action')).toBe('act-configure-submit'); submissions.push(route.request().postDataJSON().values); return route.fulfill({ json: { completed: true, result: {} } }); });
   await page.route('**/v1/capabilities/geo/tiles/**', route => route.fulfill({ status: 404 }));
   await page.goto('/workspace?product=city&page=editor-test');
+  await page.getByText(/^Cấu hình JSON nâng cao/).click();
   await page.getByLabel('Schema title').fill('Site inspection');
   await page.getByRole('button', { name: 'Add schema field', exact: true }).click();
   await page.getByLabel('Schema field field_1', { exact: true }).fill('email');
@@ -434,6 +443,9 @@ test('native schema, query and map editors preserve advanced settings and submit
   for (const position of [{ x: 120, y: 80 }, { x: 200, y: 80 }, { x: 180, y: 160 }]) await map.click({ position });
   await page.getByRole('button', { name: 'Use geometry', exact: true }).click();
   await page.screenshot({ path: TMP + '/dx-native-editors.png', fullPage: true });
+  const jsonTab = page.getByRole('tablist', { name: 'Service area editor', exact: true }).getByRole('tab', { name: 'JSON', exact: true });
+  await jsonTab.click();
+  const editorGeometry = JSON.parse(await page.getByLabel('Service area', { exact: true }).inputValue());
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm action', exact: true }).click();
   await expect(page.getByText('Completed successfully.', { exact: true })).toBeVisible();
@@ -441,9 +453,8 @@ test('native schema, query and map editors preserve advanced settings and submit
   const schema = JSON.parse(submissions[0].schema), query = JSON.parse(submissions[0].query), geometry = JSON.parse(submissions[0].geometry_json);
   expect(schema.description).toBe('Keep advanced metadata'); expect(schema.properties.name.minLength).toBe(2); expect(schema.properties.email.format).toBe('email');
   expect(query).toEqual({ limit: 20, aggregate: 'sum', field: 'cost', where: { status: 'completed', reference: '002', threshold: -3.5, critical: true }, extension: { preserved: true } });
+  expect(geometry).toEqual(editorGeometry);
   expect(geometry.type).toBe('Polygon'); expect(geometry.coordinates[0]).toHaveLength(4); expect(geometry.coordinates[0][0]).toEqual(geometry.coordinates[0][3]);
-  const jsonTab = page.getByRole('tablist', { name: 'Service area editor', exact: true }).getByRole('tab', { name: 'JSON', exact: true });
-  await jsonTab.click(); await expect(page.getByLabel('Service area', { exact: true })).toHaveValue(JSON.stringify(geometry, null, 2));
 });
 
 test('selected record bindings prefill nested geometry without replacing it with the record identifier', async ({ page }) => {
@@ -459,16 +470,17 @@ test('selected record bindings prefill nested geometry without replacing it with
   await page.route('**/v1/capabilities/workspaces/installed/bound-editor/widgets/**', route => route.fulfill({ json: route.request().url().includes('/records/') ? { data: route.request().url().includes('/records/area-2') ? other : row, version: 1 } : { type: 'table', columns: ['name', 'metadata'], items: [row, other], total: 2 } }));
   await page.route('**/v1/capabilities/geo/tiles/**', route => route.fulfill({ status: 404 }));
   await page.goto('/workspace?product=city&page=bound-editor-test');
-  await page.getByRole('button', { name: 'Old service area', exact: true }).click(); await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Area record', { exact: true })).toHaveValue('area-1');
+  await page.getByRole('link', { name: 'Old service area', exact: true }).click();
+  await page.getByRole('button', { name: 'Quay lại danh sách' }).click();
+  await expect(page.locator('p[title="area-1"]')).toBeVisible();
   await page.getByRole('tablist', { name: 'Area geometry editor', exact: true }).getByRole('tab', { name: 'JSON', exact: true }).click();
   await expect(page.getByLabel('Area geometry', { exact: true })).toHaveValue(JSON.stringify(geometry));
   await page.getByRole('tablist', { name: 'Area geometry editor', exact: true }).getByRole('tab', { name: 'Visual', exact: true }).click();
   await page.getByRole('button', { name: 'Edit vertices', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Use geometry', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Other service area', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Area record', { exact: true })).toHaveValue('area-2');
+  await page.getByRole('link', { name: 'Other service area', exact: true }).click();
+  await page.getByRole('button', { name: 'Quay lại danh sách' }).click();
+  await expect(page.locator('p[title="area-2"]')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Use geometry', exact: true })).toHaveCount(0);
   await page.getByRole('tablist', { name: 'Area geometry editor', exact: true }).getByRole('tab', { name: 'JSON', exact: true }).click();
   await expect(page.getByLabel('Area geometry', { exact: true })).toHaveValue(JSON.stringify(other.metadata.area));
@@ -500,12 +512,12 @@ test('late record details fill untouched fields while preserving the geometry be
   });
   await page.route('**/v1/capabilities/geo/tiles/**', route => route.fulfill({ status: 404 }));
   await page.goto('/workspace?product=city&page=bound-editor-test');
-  await page.getByRole('button', { name: 'Saved area', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Saved area', exact: true }).click();
+  await page.getByRole('button', { name: 'Quay lại danh sách' }).click();
   await page.getByRole('tablist', { name: 'Area geometry editor', exact: true }).getByRole('tab', { name: 'JSON', exact: true }).click();
   await page.getByLabel('Area geometry', { exact: true }).fill(draftGeometry);
   releaseDetails();
   await expect(page.getByLabel('Area description', { exact: true })).toHaveValue('Loaded description');
   await expect(page.getByLabel('Area geometry', { exact: true })).toHaveValue(draftGeometry);
-  await expect(page.getByLabel('Area record', { exact: true })).toHaveValue('area-1');
+  await expect(page.locator('p[title="area-1"]')).toBeVisible();
 });

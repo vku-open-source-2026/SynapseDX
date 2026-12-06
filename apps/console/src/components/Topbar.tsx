@@ -23,6 +23,7 @@ const PAGE_PREFIX: Array<{ prefix: string; key: PageKey }> = [
   { prefix: '/admin/events', key: 'events' },
   { prefix: '/admin/workspaces', key: 'workspaces' },
   { prefix: '/admin/workflows', key: 'workflows' },
+  { prefix: '/admin/hpdi', key: 'hpdi' },
   { prefix: '/admin/audit', key: 'audit' },
   { prefix: '/admin/settings', key: 'settings' },
   { prefix: '/admin', key: 'overview' },
@@ -77,6 +78,7 @@ export function Topbar({ context }: { context: ManagementContext | null }) {
   const { pathname } = useLocation();
   const { m } = useI18n();
   const match = PAGE_PREFIX.find((item) => pathname.startsWith(item.prefix)) ?? PAGE_PREFIX[PAGE_PREFIX.length - 1];
+  const Title = ['hpdi', 'modules', 'workspaces'].includes(match.key) ? 'p' : 'h1';
   const email = context?.user?.email || m.shell.publicVisitor;
   const role = primaryRole(context);
   const roleText = role ? (m.shell.roles as Record<string, string>)[role] ?? role : m.shell.publicRole;
@@ -84,9 +86,9 @@ export function Topbar({ context }: { context: ManagementContext | null }) {
   return (
     <header className="sticky top-0 z-40 border-b border-dx-line bg-dx-surface/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-3 px-5 pl-14 lg:pl-5">
-        <h1 id="page-title" className="min-w-0 truncate text-base font-semibold tracking-tight text-dx-fg md:text-lg">
+        <Title id="page-title" className="min-w-0 truncate text-base font-semibold tracking-tight text-dx-fg md:text-lg">
           {m.shell.pages[match.key]}
-        </h1>
+        </Title>
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <HealthPill />
           <span className="role-badge hidden items-center whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 sm:inline-flex dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200">

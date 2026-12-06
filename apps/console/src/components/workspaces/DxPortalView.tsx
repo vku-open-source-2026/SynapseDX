@@ -19,7 +19,7 @@ import { TaskDecisionDesk } from './TaskDecisionDesk';
 import { api } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useToastStore } from '../../stores/toastStore';
-import { Card, EmptyState, Pill, Skeleton, SmallButton, inputClassName } from '../ui';
+import { Button, Card, EmptyState, Pill, Skeleton, SmallButton, inputClassName } from '../ui';
 
 interface InboxItem {
   id: string;
@@ -473,14 +473,13 @@ export function DxPortalView({
         <div className="space-y-4">
           <TaskDecisionDesk />
           <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-xs font-semibold text-dx-fg">
-                <Database size={15} className="text-indigo-500" />
-                Dataset nguồn:
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-3 lg:w-auto">
+              <label className="grid w-full min-w-0 gap-1 text-xs font-semibold text-dx-fg sm:w-auto sm:max-w-full">
+                <span className="flex items-center gap-2"><Database size={15} className="text-dx-muted" aria-hidden="true" /> Bộ dữ liệu nguồn</span>
                 <select
                   value={activeDatasetId}
                   onChange={(e) => onSelectDataset?.(e.target.value)}
-                  className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs text-dx-fg"
+                  className="min-h-11 w-full min-w-0 max-w-full truncate rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-sm text-dx-fg"
                 >
                   {datasetList.length === 0 ? (
                     <option value="">{datasets.isPending ? 'Đang tải…' : datasets.isError ? 'Không tải được Dataset' : '-- Chưa có Dataset --'}</option>
@@ -493,20 +492,20 @@ export function DxPortalView({
                   )}
                 </select>
               </label>
-              <input
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Lọc nhanh bản ghi..."
-                className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs text-dx-fg"
-              />
+              <label className="grid w-full min-w-0 gap-1 text-xs font-semibold text-dx-fg sm:w-auto">
+                Lọc bản ghi
+                <input type="search" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Nhập từ khóa"
+                  className="min-h-11 w-full min-w-0 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-sm text-dx-fg" />
+              </label>
             </div>
-            <SmallButton
+            <Button
               variant="primary"
               disabled={!activeDatasetId}
               onClick={() => setCreateOpen((prev) => !prev)}
             >
               <Plus size={14} /> Thêm bản ghi
-            </SmallButton>
+            </Button>
           </Card>
 
           {activeDatasetId && records.isSuccess && (

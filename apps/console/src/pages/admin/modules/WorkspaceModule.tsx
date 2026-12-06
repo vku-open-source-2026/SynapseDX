@@ -353,11 +353,11 @@ export function WorkspaceModule({
   };
 
   return (
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
-          <h2 className="text-lg font-semibold tracking-tight text-dx-fg">Workspace and wiki</h2>
+          <h2 className="text-lg font-semibold tracking-tight text-dx-fg">{t('Không gian làm việc và Wiki', 'Workspace and wiki')}</h2>
           <p className="text-sm text-dx-muted">
             {t(
               'Thư mục PARA, tài liệu SOP có lịch sử phiên bản và đồng bộ trực tiếp sang Kho tri thức Trợ lý AI (RAG).',
@@ -384,11 +384,11 @@ export function WorkspaceModule({
 
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <input
+        <input type="search" aria-label={t('Tìm trong Wiki', 'Search wiki')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Tìm theo tên Workspace, tiêu đề Wiki, nội dung hoặc thẻ…"
-          className={`${inputClassName} min-w-[220px] flex-1`}
+          className={`${inputClassName} min-h-11 min-w-0 sm:max-w-lg`}
         />
         <div className="flex flex-wrap items-center gap-1">
           {(
@@ -403,6 +403,7 @@ export function WorkspaceModule({
             <button
               key={chip.id}
               type="button"
+              aria-pressed={paraFilter === chip.id}
               onClick={() => setParaFilter(chip.id)}
               className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                 paraFilter === chip.id
@@ -448,16 +449,16 @@ export function WorkspaceModule({
               </button>
             </p>
           ) : null}
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {visibleEntries.map(({ ws, wsPages }) => {
               return (
                 <Card key={ws.id} className="p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                         <BookOpen size={18} aria-hidden="true" />
                       </div>
-                      <div>
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
                         <p className="font-semibold text-dx-fg">{ws.name}</p>
                         <p className="text-xs text-dx-muted">
                           {ws.para || 'para'} · {ws.visibility || 'private'} · {wsPages.length} page
@@ -465,8 +466,8 @@ export function WorkspaceModule({
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {ws.owner ? <Chip>{ws.owner}</Chip> : null}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      {ws.owner ? <Chip><span className="min-w-0 [overflow-wrap:anywhere]">{ws.owner}</span></Chip> : null}
                       {ws.canEdit !== false && <>
                       <button
                         type="button"

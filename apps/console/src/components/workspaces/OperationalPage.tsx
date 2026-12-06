@@ -404,6 +404,7 @@ export function OperationalPage({
     [action, setAction] = useState<RuntimeWidget | null>(null),
     [actionsOpen, setActionsOpen] = useState(false),
     [copied, setCopied] = useState(false);
+  const [openNativeSections, setOpenNativeSections] = useState<string[]>([]);
   const active =
     section || plugin.widgets.find((widget) => widget.section)?.section;
   const select = useCallback(
@@ -1170,7 +1171,18 @@ export function OperationalPage({
                 <ProjectsModule />
               )}
               {content.some((widget) => widget.section === active) ? (
-                <details className="rounded-xl border border-dx-line bg-dx-surface px-4 py-3">
+                <details
+                  className="rounded-xl border border-dx-line bg-dx-surface px-4 py-3"
+                  open={openNativeSections.includes(active)}
+                  onToggle={event => {
+                    if (event.target !== event.currentTarget) return;
+                    const open = event.currentTarget.open;
+                    setOpenNativeSections(current => {
+                      if (open === current.includes(active)) return current;
+                      return open ? [...current, active] : current.filter(section => section !== active);
+                    });
+                  }}
+                >
                   <summary className="cursor-pointer text-xs font-semibold text-dx-muted hover:text-dx-fg">
                     Xem dữ liệu LCDP gốc ({active})
                   </summary>

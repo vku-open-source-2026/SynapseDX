@@ -1183,6 +1183,7 @@ export function AiAssistantDock({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       const isToggle =
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "j";
@@ -1194,7 +1195,7 @@ export function AiAssistantDock({
         toggle();
         return;
       }
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && (panelRef.current?.contains(document.activeElement) || fabRef.current === document.activeElement)) {
         setMode((current) => {
           if (current === "open" || current === "peek") {
             requestAnimationFrame(() => fabRef.current?.focus());
@@ -1210,30 +1211,9 @@ export function AiAssistantDock({
 
   useEffect(() => {
     if (mode !== "open") return;
-    inputRef.current?.focus();
-    const panel = panelRef.current;
-    if (!panel) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
-      const focusables = panel.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      if (focusables.length === 0) {
-        event.preventDefault();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    panel.addEventListener("keydown", onKey);
-    return () => panel.removeEventListener("keydown", onKey);
+    const input = inputRef.current;
+    if (input && !input.disabled) input.focus();
+    else panelRef.current?.focus();
   }, [mode]);
 
   const prefillForm = useCallback(
@@ -1370,9 +1350,9 @@ export function AiAssistantDock({
         <div
           ref={panelRef}
           role="dialog"
-          aria-modal="false"
+          tabIndex={-1}
           aria-label={copy.title}
-          className="flex h-[min(520px,calc(100dvh-7rem))] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-2xl max-sm:h-[70dvh]"
+          className="flex h-[min(520px,calc(100dvh-7rem))] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-2xl max-sm:h-[min(70dvh,calc(100dvh-6rem))]"
         >
           <div className="flex items-center gap-2 border-b border-dx-line px-4 py-3">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-teal-600 text-white">
@@ -1381,8 +1361,8 @@ export function AiAssistantDock({
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold">{copy.title}</p>
               <p className="truncate text-[11px] text-dx-muted">
-                {t.contextPage} {pageSlug}
-                {record ? ` · ?${t.contextRecord}=${record}` : ""}
+                {t.contextPage} {pageTitle || pageSlug}
+                {record ? ` · ${t.contextRecord} ${record}` : ""}
                 {role ? ` · ${t.contextRole}: ${role}` : ""}
               </p>
             </div>
@@ -1390,7 +1370,7 @@ export function AiAssistantDock({
               type="button"
               onClick={collapse}
               aria-label={copy.close}
-              className="rounded-lg p-1.5 hover:bg-dx-subtle"
+              className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-dx-subtle pointer-coarse:size-11"
             >
               <X size={16} />
             </button>

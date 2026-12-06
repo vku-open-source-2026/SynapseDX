@@ -53,6 +53,8 @@ import { useToastStore } from "../stores/toastStore";
 import { fetchInstalled, fetchWorkspaceAccess } from "../lib/workspacesApi";
 import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
+import { useI18n, useAdminT } from "../lib/i18n-context";
+import { useOverlayFocus } from "../lib/useOverlayFocus";
 
 const APPS: Record<
   "city" | "sos",
@@ -96,6 +98,8 @@ const ORGANIZATION_THEME = {
   ink: "text-indigo-600",
 };
 export function WorkspacePage() {
+  const { m } = useI18n();
+  const t = useAdminT();
   const navigate = useNavigate(),
     search = useSearch({ from: "/workspace" });
   const returnTo = useLocation({
@@ -110,6 +114,13 @@ export function WorkspacePage() {
     [iconEditor, setIconEditor] = useState<WorkspaceIconEditorTarget | null>(
       null,
     );
+  const mobilePanel = useRef<HTMLElement>(null);
+  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const closeNavigation = useRef<HTMLButtonElement>(null);
+  useOverlayFocus(mobile, mobilePanel, {
+    onDismiss: () => setMobile(false), initialFocus: () => closeNavigation.current,
+    returnFocus: mobileTrigger, mobileOnly: true,
+  });
   const pushToast = useToastStore((state) => state.push);
   const warnedInvalidRecord = useRef(false);
   const iconUserKey = useWorkspaceIconUserKey();
@@ -240,25 +251,6 @@ export function WorkspacePage() {
     }
   }, [session, access.isLoading, navigate, returnTo]);
   useEffect(() => {
-    if (!mobile || typeof document === "undefined") return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMobile(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    const focusTimer = window.setTimeout(() => {
-      document
-        .querySelector<HTMLElement>("aside nav a, aside nav button")
-        ?.focus?.();
-    }, 0);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", onKeyDown);
-      window.clearTimeout(focusTimer);
-    };
-  }, [mobile]);
-  useEffect(() => {
     if (warnedInvalidRecord.current || typeof window === "undefined") return;
     const rawRecord = new URLSearchParams(window.location.search).get("record");
     if (rawRecord && !search.record && search.page) {
@@ -318,14 +310,19 @@ export function WorkspacePage() {
   return (
     <div className="flex min-h-screen bg-[#f5f7f9] text-dx-fg dark:bg-dx-bg">
       {mobile ? (
-        <button
-          aria-label="Close navigation"
+        <div
+          aria-hidden="true"
           className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
           onClick={() => setMobile(false)}
         />
       ) : null}
       <aside
+        ref={mobilePanel}
         id="workspace-sidebar"
+        role={mobile ? "dialog" : undefined}
+        aria-modal={mobile || undefined}
+        aria-label={mobile ? m.workspace.sectionsLabel : undefined}
+        tabIndex={mobile ? -1 : undefined}
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-[248px] flex-col border-r border-dx-line bg-dx-surface lg:sticky lg:top-0 lg:h-screen lg:shrink-0",
           mobile ? "visible translate-x-0" : "invisible -translate-x-full lg:visible lg:translate-x-0",
@@ -334,8 +331,9 @@ export function WorkspacePage() {
         <div className="flex h-[64px] items-center justify-between px-5">
           <BrandMark />
           <button
-            aria-label="Close navigation"
-            className="lg:hidden"
+            ref={closeNavigation}
+            aria-label={m.shell.closeNav}
+            className="inline-flex size-11 items-center justify-center rounded-lg hover:bg-dx-subtle lg:hidden"
             onClick={() => setMobile(false)}
           >
             <X size={18} />
@@ -670,10 +668,14 @@ export function WorkspacePage() {
           </div>
         </div>
       </aside>
-      <div className="min-w-0 flex-1">
+      <div inert={mobile || undefined} className="min-w-0 flex-1">
+        <a href="#workspace-main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[70] focus:rounded-xl focus:bg-dx-surface focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg">
+          {t("Chuyển tới nội dung chính", "Skip to main content")}
+        </a>
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-dx-line bg-dx-surface/95 px-4 backdrop-blur lg:px-8">
           <button
-            aria-label="Open navigation"
+            ref={mobileTrigger}
+            aria-label={t("Mở điều hướng", "Open navigation")}
             aria-expanded={mobile}
             aria-controls="workspace-sidebar"
             className="-ms-2 inline-flex size-11 shrink-0 items-center justify-center rounded-lg lg:hidden"
@@ -722,10 +724,12 @@ export function WorkspacePage() {
           </div>
         </header>
         <main
+          id="workspace-main"
+          tabIndex={-1}
           className={
             isChatView
-              ? "h-[calc(100vh-4rem)] overflow-hidden p-0"
-              : "mx-auto max-w-[1560px] space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6"
+              ? "h-[calc(100dvh-4rem)] scroll-mt-16 overflow-hidden p-0"
+              : "mx-auto max-w-[1560px] scroll-mt-16 space-y-5 px-4 pt-5 pb-24 sm:px-8 sm:pt-6"
           }
         >
           {activeApp && canOpenDss && !search.page && !currentSection && <WorkspaceDssSummary product={activeApp} />}

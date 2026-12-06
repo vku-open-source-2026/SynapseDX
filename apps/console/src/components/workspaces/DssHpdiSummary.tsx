@@ -21,17 +21,19 @@ export function DssHpdiSummary() {
   if (query.isError) return <p className="text-sm text-dx-muted" role="alert">HPDI · {formatApiError(query.error)}</p>;
   if (!share) return null;
   return <Card className="p-4">
-    <div className="grid items-center gap-3 sm:grid-cols-[1fr_230px]">
-      <div>
+    <div className="grid items-center gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,13rem)]">
+      <div className="min-w-0">
         <h2 className="font-semibold">Radar HPDI</h2>
-        <p className="mt-1 text-sm text-dx-muted">{share.scope} · Kỳ {share.period} · {
+        <p className="mt-1 text-sm text-dx-muted [overflow-wrap:anywhere]">{share.scope} · Kỳ {share.period} · {
           share.methodVersion === HPDI_OPERATIONAL_VERSION ? 'Dữ liệu vận hành' : 'Điểm DTI và thực chứng'
         }</p>
-        <dl className="mt-3 flex flex-wrap gap-3 text-sm">{['H', 'P', 'D', 'I'].map((axis, index) =>
-          <div key={axis} className="rounded-lg bg-dx-subtle px-3 py-2"><dt>{axis}</dt><dd className="font-semibold">{percent(share.scores[index])}</dd></div>)}</dl>
+        <dl className="mt-3 grid max-w-lg grid-cols-2 gap-2 text-sm min-[26rem]:grid-cols-4">{['H', 'P', 'D', 'I'].map((axis, index) =>
+          <div key={axis} className="rounded-lg bg-dx-subtle px-2.5 py-2">
+            <dt className="font-medium text-dx-muted">{axis}</dt><dd className="font-semibold tabular-nums">{percent(share.scores[index])}</dd>
+          </div>)}</dl>
         <p className="mt-3 text-xs text-dx-muted">Quản trị viên chia sẻ ngày {new Date(share.sharedAt).toLocaleDateString('vi-VN')}.</p>
       </div>
-      <Radar scores={share.scores} />
+      <div className="mx-auto w-full max-w-64"><Radar scores={share.scores} /></div>
     </div>
   </Card>;
 }

@@ -6,6 +6,25 @@ form is not by itself evidence of feature parity or successful production
 workflow completion. The original console sources remain archived in each
 product's `plugins/source/`; they are not DX runtime imports.
 
+## Review giao diện tầng 2 ngày 06/12/2026
+
+Đối chiếu 107 điểm vào trên Chromium ở 375 px và 1.440 px, gồm 5 trang công khai, 14 trang quản trị, 12 màn Studio theo ứng dụng, 17 màn cấp tổ chức, 10 màn cấp ứng dụng, 44 điểm vào plugin và 5 bản xem trước trong Studio. Lượt xem hẹp dùng tiếng Việt và giao diện sáng. Lượt xem rộng dùng tiếng Anh và giao diện tối. Việc rà bố cục, tương phản, focus và phản hồi của biểu mẫu dùng tiêu chí của UI UX Pro Max. [Nguồn skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)
+
+| Bề mặt | Phát hiện và thay đổi |
+| --- | --- |
+| Trang công khai, console, quản trị | Nút chính dùng màu có tương phản tốt hơn. Tải mã theo route, giảm kích thước tệp JavaScript chính sau gzip từ 557 xuống 165 kB. Tiêu đề HPDI trên thanh quản trị dùng đúng tên mục. |
+| Điều hướng mobile, biểu mẫu, Studio | Menu quản trị và workspace đưa focus vào menu, giữ vòng Tab và trả focus khi đóng. Hộp thoại chia sẻ cách xử lý focus và Escape, dùng chiều cao động của cửa sổ để giữ vùng nội dung cuộn. Mô tả dài trong danh mục ứng dụng Studio xuống dòng. |
+| Cài đặt và bảng LCDP | Giữ bảng rộng trong khung cuộn riêng có thể nhận focus bàn phím. Nhãn dài và mã định danh được ngắt dòng trong thẻ. Bộ lọc bảng công bố trạng thái nút đã chọn cho trình đọc màn hình. |
+| Task Hub, Wiki và trợ lý | Bộ chọn dataset, tên workspace và tên tài liệu dài bám theo chiều rộng khả dụng. Trợ lý nổi cho phép dùng Tab để quay lại nội dung trang. |
+| Plugin City/SOS | Tiêu đề widget có thể xuống dòng. Widget dữ liệu hiển thị lỗi tải và nút thử lại ngay tại chỗ. Khi quay lại từ chi tiết tệp, bộ dữ liệu và thao tác LCDP đang mở được giữ lại. |
+| DSS, HPDI và Kanban | Thẻ HPDI trình bày bốn điểm trên bố cục co giãn. Luồng phân bổ nêu điều kiện còn thiếu, chuyển focus đến kết quả và ghi rõ việc, người nhận và dự án ở bước xác nhận. |
+
+Tài khoản quản trị mở được 26 plugin City/SOS đã cài. Các plugin `city-technician-work`, `city-volunteer-desk`, `sos-responder-board`, `sos-volunteer-desk` và draft `dx-team-workspace` được kiểm tra qua Studio. Widget của bốn plugin theo vai trò trả 403 trong bản xem trước với tài khoản này. Kiểm thử cả bốn bundle dùng dữ liệu mô phỏng. Backend đang chạy chưa có API điều phối công việc của nhánh review, nên luồng tạo việc và phân công được nghiệm thu trên backend kiểm thử.
+
+Bản build cuối qua 214 lượt mở màn hình, không ghi nhận lỗi JavaScript chưa xử lý hay tràn ngang toàn trang. 88 ca Playwright đã qua, gồm 30 bundle nguồn City/SOS, luồng điều phối Kanban và các trình sửa của LCDP. Console cũng qua 153 ca Vitest, 7 ca cấu hình Nginx và kiểm tra TypeScript.
+
+Khi review trên điện thoại, mở menu bằng bàn phím, cuộn bảng có nhiều cột, thử tải lại một widget đang lỗi và đi từ biên bản tới xác nhận phân công. Trên desktop, đối chiếu cùng bản ghi trong Kanban và DSS, rồi mở Preview/Edit trong Studio với một plugin City và một plugin SOS. [Kịch bản Product Owner](WORKSPACE_STUDIO.md#kịch-bản-review-cho-product-owner)
+
 ## Authorization findings and fixes
 
 | Finding | Resolution |

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   LayoutDashboard,
@@ -40,6 +40,7 @@ import {
   type NavItem,
 } from "../lib/rbac";
 import { useI18n } from "../lib/i18n-context";
+import { useOverlayFocus } from "../lib/useOverlayFocus";
 import { BrandMark } from "./BrandMark";
 
 const ICONS: Record<
@@ -86,11 +87,15 @@ function initialsOf(email?: string): string {
 const SECONDARY_LINK =
   "flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium text-slate-400 transition-colors hover:bg-slate-800/70 hover:text-white";
 
-export function Sidebar() {
+export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
+  isMobileOpen: boolean; setIsMobileOpen: (open: boolean) => void;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const { m } = useI18n();
-  const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const mobilePanel = useRef<HTMLDivElement>(null);
+  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const mobileClose = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return (
@@ -111,14 +116,10 @@ export function Sidebar() {
     }
   }, [collapsed]);
 
-  useEffect(() => {
-    if (!isMobileOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setIsMobileOpen(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isMobileOpen]);
+  useOverlayFocus(isMobileOpen, mobilePanel, {
+    onDismiss: () => setIsMobileOpen(false), initialFocus: () => mobileClose.current,
+    returnFocus: mobileTrigger, mobileOnly: true,
+  });
 
   const labelClass = collapsed ? "lg:sr-only" : undefined;
   const secondaryClass = cn(
@@ -196,25 +197,27 @@ export function Sidebar() {
   return (
     <>
       <button
+        ref={mobileTrigger}
         type="button"
-        onClick={() => setIsMobileOpen((value) => !value)}
+        onClick={() => setIsMobileOpen(true)}
         aria-label={m.shell.toggleNav}
         aria-expanded={isMobileOpen}
         aria-controls="admin-sidebar"
-        className="fixed left-3 top-3.5 z-[60] inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white shadow-lg lg:hidden"
+        className={cn("fixed left-2 top-2.5 z-[60] inline-flex size-11 items-center justify-center rounded-lg bg-slate-900 text-white shadow-lg lg:hidden", isMobileOpen && "invisible")}
       >
-        {isMobileOpen ? (
-          <X size={20} aria-hidden="true" />
-        ) : (
-          <Menu size={20} aria-hidden="true" />
-        )}
+        <Menu size={20} aria-hidden="true" />
       </button>
 
       <div
+        ref={mobilePanel}
         id="admin-sidebar"
+        tabIndex={isMobileOpen ? -1 : undefined}
+        role={isMobileOpen ? "dialog" : undefined}
+        aria-modal={isMobileOpen || undefined}
+        aria-label={isMobileOpen ? m.shell.sections : undefined}
         data-collapsed={collapsed}
         className={cn(
-          "fixed inset-y-0 left-0 z-[55] flex w-[264px] shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-[width,transform,visibility] duration-200 motion-reduce:transition-none dark:border-[#1a2638] dark:bg-[#0b1322]",
+          "fixed inset-y-0 left-0 z-[55] flex w-[264px] shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-[width,transform] duration-200 motion-reduce:transition-none dark:border-[#1a2638] dark:bg-[#0b1322]",
           "lg:visible lg:pointer-events-auto lg:static lg:z-auto lg:flex lg:translate-x-0",
           collapsed ? "lg:w-[72px]" : "lg:w-[264px]",
           isMobileOpen
@@ -222,6 +225,10 @@ export function Sidebar() {
             : "invisible pointer-events-none -translate-x-full lg:translate-x-0",
         )}
       >
+        {isMobileOpen && <button ref={mobileClose} type="button" aria-label={m.shell.closeNav} onClick={() => setIsMobileOpen(false)}
+          className="absolute left-2 top-2.5 inline-flex size-11 items-center justify-center rounded-lg text-white hover:bg-slate-800 lg:hidden">
+          <X size={20} aria-hidden="true" />
+        </button>}
         <div
           className={cn(
             "flex h-16 shrink-0 items-center border-b border-slate-800 pl-14 pr-5 dark:border-[#1a2638] lg:pl-5",
@@ -461,9 +468,8 @@ export function Sidebar() {
       </div>
 
       {isMobileOpen ? (
-        <button
-          type="button"
-          aria-label={m.shell.closeNav}
+        <div
+          aria-hidden="true"
           className="fixed inset-0 z-[50] bg-slate-950/50 lg:hidden"
           onClick={() => setIsMobileOpen(false)}
         />

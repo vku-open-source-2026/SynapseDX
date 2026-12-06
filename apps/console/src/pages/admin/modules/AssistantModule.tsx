@@ -133,7 +133,7 @@ export function AssistantModule() {
   const docs = allDocs.slice(0, 30);
 
   return (
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
@@ -230,7 +230,7 @@ export function AssistantModule() {
             <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-dx-fg">
               {answer.noAnswer ? 'No grounded answer' : !answer.citations?.length || answer.grounded === false ? 'Conversational answer without sources' : `Confidence ${Math.round((answer.confidence || 0) * 100)}%`}
             </h3>
-            <p className="mt-2 leading-7 text-dx-fg">{answer.answer}</p>
+            <p className="mt-2 leading-7 text-dx-fg [overflow-wrap:anywhere]">{answer.answer}</p>
             {!!answer.citations?.length && answer.grounded !== false && answer.generator ? (
               <p className="mt-2 text-xs text-dx-muted" data-testid="rag-provenance">
                 {answer.generator === 'llm' ? `Written by ${answer.model || 'the Tier-1 LLM'} from the cited sources` : 'Quoted from the cited sources'}
@@ -292,15 +292,15 @@ export function AssistantModule() {
             )}
           </p>
         ) : (
-          <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+          <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {docs.map((doc) => (
               <li
                 key={doc.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs"
+                className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs"
               >
-                <span className="flex min-w-0 items-center gap-1.5 font-medium text-dx-fg">
+                <span className="flex min-w-0 flex-1 basis-40 items-center gap-1.5 font-medium text-dx-fg">
                   <FileText size={13} className="shrink-0 text-indigo-500" aria-hidden="true" />
-                  <span className="truncate">{doc.title}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{doc.title}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   <Pill tone="neutral">{doc.sourceType || 'manual'}</Pill>

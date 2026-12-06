@@ -210,10 +210,14 @@ test('DSS demo suggests allocation without writing canonical tasks', async ({ pa
 
 test('DSS accepts reviewed intake and saves an explicitly confirmed, current assignment', async ({ page }) => {
   const { creates, patches, plans } = await mockMember(page, ['reports'], false, { conflict: true });
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/workspace?section=dss');
   const desk = page.getByRole('region', { name: 'Điều phối công việc dự án' });
   await expect(desk).toBeVisible();
   await desk.getByLabel('Dự án điều phối').selectOption('project-1');
+  const preview = desk.getByRole('button', { name: 'Xem phương án phân công' });
+  await expect(preview).toBeDisabled();
+  await expect(preview).toHaveAccessibleDescription('Chọn ít nhất một việc đang mở để lập phương án.');
   await desk.getByText('Tiếp nhận việc từ biên bản', { exact: true }).click();
   await desk.getByLabel('Biên bản, yêu cầu hoặc nhật ký').fill('Đo mực nước ở hố ga A');
   await desk.getByRole('button', { name: 'Trích việc từ biên bản' }).click();
@@ -228,17 +232,26 @@ test('DSS accepts reviewed intake and saves an explicitly confirmed, current ass
     decision: { kind: 'llm-intake', priority: 3, quote: 'Đo mực nước ở hố ga A' },
   });
   await desk.getByRole('button', { name: 'Chọn việc vừa tạo' }).click();
+  await expect(desk.getByRole('heading', { name: 'Chọn người và số suất' })).toBeFocused();
   await expect(desk.getByRole('checkbox', { name: 'Đo mực nước tại hố ga A', exact: true })).toBeChecked();
   await desk.getByRole('checkbox', { name: 'Đội điện', exact: true }).check();
+  await expect(preview).toHaveAccessibleDescription('Nhập từ 1 đến 20 suất cho mỗi người đã chọn.');
   await desk.getByRole('spinbutton', { name: 'Số suất Đội điện' }).fill('1');
-  await desk.getByRole('button', { name: 'Xem phương án phân công' }).click();
+  await preview.click();
   const plan = desk.getByRole('region', { name: 'Phương án phân công' });
+  await expect(plan.getByRole('heading', { name: 'Phương án phân công' })).toBeFocused();
   await expect(plan.getByText('Từ chưa phân công sang Đội điện')).toBeVisible();
   expect(patches).toHaveLength(0);
-  await plan.getByRole('button', { name: 'Rà soát phân công' }).click();
+  const review = plan.getByRole('button', { name: 'Rà soát phân công' });
+  await review.click();
   const confirm = plan.getByRole('region', { name: 'Xác nhận phân công' });
+  await expect(confirm.getByRole('heading')).toBeFocused();
+  await expect(confirm).toContainText('Giao Đo mực nước tại hố ga A cho Đội điện.');
   await expect(confirm.getByText('Áp dụng thay đổi này trong dự án Bảo trì hạ tầng.')).toBeVisible();
+  await confirm.getByRole('button', { name: 'Quay lại' }).click();
+  await expect(review).toBeFocused();
   expect(patches).toHaveLength(0);
+  await review.click();
   await confirm.getByRole('button', { name: 'Lưu phân công' }).click();
   await expect(plan.getByRole('alert')).toHaveText('Công việc đã thay đổi. Tải lại để lập phương án mới.');
   expect(patches[0]).toMatchObject({ assignee: 'team-dien', ifVersion: 1, decision: { kind: 'grasp-assignment' } });

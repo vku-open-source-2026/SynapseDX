@@ -521,7 +521,7 @@ export function WorkspacesPage() {
           </div>
           <Pill tone="ok">{(workspaceAppsQuery.data?.items ?? []).length} ứng dụng mở rộng</Pill>
         </div>
-        <form onSubmit={registerTier3App} className="mt-4 grid gap-2 sm:grid-cols-4">
+        <form onSubmit={registerTier3App} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Field label="Slug *" required>
             <input className={inputClassName} value={appSlug} onChange={(e) => setAppSlug(e.target.value)} placeholder="vd: vku-twin" required />
           </Field>
@@ -534,8 +534,8 @@ export function WorkspacesPage() {
           <Field label="Dataset nguồn công việc (tùy chọn)">
             <input className={inputClassName} value={appTaskDataset} onChange={(e) => setAppTaskDataset(e.target.value)} placeholder="maintenance-requests" />
           </Field>
-          <div className="flex items-end gap-2">
-            <div className="flex-1">
+          <div className="flex min-w-0 items-end gap-2 sm:col-span-full">
+            <div className="min-w-0 flex-1">
               <Field label="Mô tả ngắn">
                 <input className={inputClassName} value={appDesc} onChange={(e) => setAppDesc(e.target.value)} placeholder="Quản lý tài sản 3D" />
               </Field>
@@ -546,12 +546,12 @@ export function WorkspacesPage() {
           </div>
         </form>
         {(workspaceAppsQuery.data?.items ?? []).length > 0 ? (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {(workspaceAppsQuery.data?.items ?? []).map((appItem) => (
-              <div key={appItem.id} className="flex items-center justify-between rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs">
-                <div className="min-w-0">
-                  <p className="truncate font-semibold text-dx-fg">{appItem.name}</p>
-                  <p className="truncate font-mono text-[11px] text-dx-muted">{appItem.slug}{appItem.description ? ` · ${appItem.description}` : ""}</p>
+              <div key={appItem.id} className="flex min-w-0 items-start justify-between gap-2 rounded-xl border border-dx-line bg-dx-subtle/40 px-3 py-2 text-xs">
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <p className="font-semibold text-dx-fg">{appItem.name}</p>
+                  <p className="text-xs text-dx-muted">{appItem.slug}{appItem.description ? ` · ${appItem.description}` : ""}</p>
                 </div>
                 <Pill tone="ok">{appItem.status || "active"}</Pill>
               </div>

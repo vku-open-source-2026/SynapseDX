@@ -260,6 +260,7 @@ export const en: Messages = {
       viewer: 'Viewer',
     },
     pages: {
+      hpdi: 'HPDI assessments',
       datasets: 'Datasets and publication',
       warehouse: 'Analytical warehouse',
       records: 'Records and projections',

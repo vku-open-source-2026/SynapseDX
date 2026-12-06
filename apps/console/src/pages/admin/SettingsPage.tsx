@@ -121,25 +121,25 @@ export function SettingsPage() {
           <CardHeader eyebrow={t('DANH TÍNH ĐÃ XÁC THỰC', 'VERIFIED PRINCIPAL')} title={email} />
           <div className="space-y-3 px-5 py-4 text-sm text-dx-muted">
             <p>{t('Vai trò', 'Roles')}: <span className="font-medium text-dx-fg">{(context?.roles ?? []).join(', ') || t('không có', 'none')}</span></p>
-            <dl className="grid grid-cols-[110px_1fr] gap-y-2">
+            <dl className="grid grid-cols-[minmax(5rem,7rem)_minmax(0,1fr)] gap-y-2">
               <dt className="text-dx-muted">Tenant</dt>
-              <dd className="flex items-center gap-2 font-mono text-xs text-dx-fg">
-                {context?.tenant || '—'}
+              <dd className="flex min-w-0 items-center gap-2 font-mono text-xs text-dx-fg">
+                <span className="[overflow-wrap:anywhere]">{context?.tenant || '—'}</span>
                 {context?.tenant ? (
                   <button
                     type="button"
                     onClick={() => void copyTenant()}
                     aria-label={t('Sao chép mã tenant', 'Copy tenant id')}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-dx-muted hover:bg-dx-subtle hover:text-dx-fg pointer-coarse:size-11"
                   >
                     {copied ? <Check size={14} className="text-emerald-500" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                   </button>
                 ) : null}
               </dd>
               <dt className="text-dx-muted">{t('Tài khoản', 'Account')}</dt>
-              <dd className="font-mono text-xs text-dx-fg">{context?.account || '—'}</dd>
+              <dd className="font-mono text-xs text-dx-fg [overflow-wrap:anywhere]">{context?.account || '—'}</dd>
               <dt className="text-dx-muted">{t('Tổ chức', 'Organization')}</dt>
-              <dd className="font-mono text-xs text-dx-fg">{context?.org || '—'}</dd>
+              <dd className="font-mono text-xs text-dx-fg [overflow-wrap:anywhere]">{context?.org || '—'}</dd>
               <dt className="text-dx-muted">{t('Xác thực', 'Credential')}</dt>
               <dd className="font-mono text-xs text-dx-fg">{context?.auth?.kind || '—'}</dd>
             </dl>
@@ -159,7 +159,7 @@ export function SettingsPage() {
             description={t('Bảng điều khiển chỉ đọc qua biên API công khai.', 'The console reads the public boundary only.')}
           />
           <div className="space-y-3 px-5 py-4 text-sm text-dx-muted">
-            <dl className="grid grid-cols-[110px_1fr] gap-y-2">
+            <dl className="grid grid-cols-[minmax(5rem,7rem)_minmax(0,1fr)] gap-y-2">
               <dt className="text-dx-muted">Gateway</dt>
               <dd>
                 {healthQuery.isLoading ? (
@@ -171,7 +171,7 @@ export function SettingsPage() {
                 )}
               </dd>
               <dt className="text-dx-muted">API base</dt>
-              <dd className="font-mono text-xs text-dx-fg">{window.location.origin}</dd>
+              <dd className="font-mono text-xs text-dx-fg [overflow-wrap:anywhere]">{window.location.origin}</dd>
               <dt className="text-dx-muted">{t('Tài liệu', 'Docs')}</dt>
               <dd>
                 <a className="text-dx-accent hover:underline" href="https://github.com/vku-open-source-2026/SynapseDX/blob/main/docs/API.md" target="_blank" rel="noreferrer">

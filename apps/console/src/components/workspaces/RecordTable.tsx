@@ -16,7 +16,7 @@ import { RecordSelection } from "./RecordSelection";
 import { useI18n, fill } from "../../lib/i18n-context";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
 import { relativeTime } from "../../lib/format";
-import { EmptyState, Skeleton } from "../ui";
+import { EmptyState, ScrollRegion, Skeleton } from "../ui";
 import { SemanticBadge, summarizeCompactValue } from "./StructuredFieldView";
 import {
   TicketStagePill,
@@ -148,7 +148,7 @@ export function RecordTable({
       <div>
         {filterTabs.length > 0 ? (
           <div
-            role="tablist"
+            role="group"
             aria-label={m.workspace.stageFiltersLabel}
             className="mb-3 flex flex-wrap gap-1.5"
           >
@@ -156,8 +156,7 @@ export function RecordTable({
               <button
                 key={tab.key}
                 type="button"
-                role="tab"
-                aria-selected={stageFilter === tab.key}
+                aria-pressed={stageFilter === tab.key}
                 onClick={() => setStageFilter(tab.key)}
                 className="inline-flex items-center gap-1.5 rounded-full border border-dx-line bg-dx-surface px-3 py-1 text-[11px] font-semibold text-dx-muted"
               >
@@ -185,8 +184,8 @@ export function RecordTable({
     <div>
       {filterTabs.length > 0 ? (
         <div
-          role="tablist"
-          aria-label="Workflow stage filters"
+          role="group"
+          aria-label={m.workspace.stageFiltersLabel}
           className="mb-3 flex flex-wrap gap-1.5"
         >
           {filterTabs.map((tab) => {
@@ -211,8 +210,7 @@ export function RecordTable({
               <button
                 key={tab.key}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                aria-pressed={active}
                 onClick={() => setStageFilter(tab.key)}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition",
@@ -230,7 +228,7 @@ export function RecordTable({
           })}
         </div>
       ) : null}
-      <div className="mb-3 flex items-center justify-between text-xs text-dx-muted">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-dx-muted">
         <span>
           {stageFilter === "all"
             ? fill(m.workspace.recordsTotal, {
@@ -259,7 +257,7 @@ export function RecordTable({
           {m.workspace.exportPage}
         </button>
       </div>
-      <div className="max-h-[32rem] overflow-auto rounded-xl border border-dx-line">
+      <ScrollRegion label={widget.title} className="max-h-[32rem] overflow-auto rounded-xl border border-dx-line">
         <table className="min-w-full text-left text-xs">
           <thead className="sticky top-0 z-10 bg-dx-subtle">
             <tr>
@@ -494,7 +492,7 @@ export function RecordTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollRegion>
     </div>
   );
 }

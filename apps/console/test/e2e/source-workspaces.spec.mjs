@@ -16,6 +16,10 @@ const sources = ["SynapseCity", "SynapseCitySOS"].flatMap(repository => {
   return fs.readdirSync(directory).filter(file => file.endsWith(".plugin.json")).sort().map(file => JSON.parse(fs.readFileSync(new URL(file, directory), "utf8")));
 });
 const stamp = "2026-11-15T00:00:00Z";
+const productRoles = {
+  city: ["admin", "manager", "operator", "technician", "volunteer"],
+  sos: ["admin", "manager", "operator", "responder", "volunteer"],
+};
 const installed = sources.map(({ plugin, checksum }) => ({
   ...plugin, id: plugin.slug, version: 6, publishedVersion: 6, status: "published", installed: true,
   createdAt: stamp, updatedAt: stamp, publishedAt: stamp, checksum,
@@ -41,9 +45,9 @@ for (const source of sources) {
       const request = route.request(), url = new URL(request.url()), path = url.pathname;
       let json = { items: [], total: 0 };
       if (path.endsWith("/management/context")) json = { user: { id: "fixture-admin", email: "fixture@example.com" }, isOrganizationAdmin: true, roles: ["admin"], permissions: ["summary:read", "datasets:read"], tenant: "fixture-org" };
-      else if (path.endsWith("/workspaces/access")) json = { products: ["city", "sos"], productRoles: { city: ["admin", "manager", "technician", "volunteer"], sos: ["admin", "manager", "operator", "responder", "volunteer"] }, modules: ["tasks", "projects", "workspace", "inbox", "forms", "reports", "ocr", "assistant"], isOrganizationAdmin: true };
+      else if (path.endsWith("/workspaces/access")) json = { products: ["city", "sos"], productRoles, modules: ["tasks", "projects", "workspace", "inbox", "forms", "reports", "ocr", "assistant"], isOrganizationAdmin: true };
       else if (path.endsWith("/workspaces/catalog")) json = {
-        products: ["dx", "city", "sos"].map(product => ({ product, roles: product === "city" ? ["admin", "manager", "technician", "volunteer"] : ["admin", "manager", "operator", "responder", "volunteer"], resources: [...new Set(installed.filter(p => p.product === product).flatMap(p => p.widgets.map(w => w.resource).filter(Boolean)))].map(key => ({ key })), widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "chart", "markdown", "code", "divider", "form", "action"] })),
+        products: ["dx", "city", "sos"].map(product => ({ product, roles: productRoles[product] ?? ["admin"], resources: [...new Set(installed.filter(p => p.product === product).flatMap(p => p.widgets.map(w => w.resource).filter(Boolean)))].map(key => ({ key })), widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "chart", "markdown", "code", "divider", "form", "action"] })),
         widgetTypes: ["text", "heading", "navigation", "tabs", "metric", "table", "map", "list", "kanban", "timeline", "chart", "markdown", "code", "divider", "form", "action"], mutation: { formExecution: true, formRequiresWorkflowArtifact: true }, limits: {},
       };
       else if (path.endsWith("/workspaces/installed")) json = { items: installed, total: installed.length };
@@ -78,10 +82,11 @@ for (const source of sources) {
     });
     await page.route("**/health", route => route.fulfill({ json: { status: "ok" } }));
     await page.goto(`/admin/workspaces?product=${plugin.product}&plugin=${plugin.id}`);
-    await expect(page.getByRole("heading", { name: plugin.name, level: 2, exact: true })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Choose page", exact: true })).toHaveValue(plugin.id);
     await page.getByRole("textbox", { name: /Widget title/ }).fill(plugin.widgets[0].title + " audit");
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
     await expect.poll(() => writes.length).toBe(1);
+    await page.setViewportSize({ width: 375, height: 812 });
     const sections = [...new Set(plugin.widgets.map(w => w.section).filter(Boolean))];
     for (const section of sections.length ? sections : [undefined]) {
       await page.goto(`/workspace?product=${plugin.product}&page=${plugin.slug}${section ? `&section=${section}` : ""}`);
@@ -89,6 +94,7 @@ for (const source of sources) {
       const dataWidgets = plugin.widgets.filter(w => ["table", "metric", "map", "list", "kanban", "timeline", "chart"].includes(w.type) && (!w.section || w.section === section));
       await expect.poll(() => dataWidgets.every(w => reads.has(w.id))).toBe(true);
       await expect(page.getByText("Action unavailable", { exact: true })).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     }
     expect(errors).toEqual([]);
   });

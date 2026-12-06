@@ -10,7 +10,7 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   return (
     <div
       className={cn(
-        'rounded-2xl border border-dx-line bg-dx-surface shadow-sm dark:shadow-none',
+        'min-w-0 rounded-2xl border border-dx-line bg-dx-surface shadow-sm dark:shadow-none',
         className,
       )}
       {...props}
@@ -51,15 +51,15 @@ export type ButtonVariant = 'primary' | 'ghost' | 'danger' | 'ok' | 'warn';
 
 const BUTTON_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-400 dark:text-slate-950 dark:hover:bg-sky-300',
   ghost:
-    'inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-dx-line bg-dx-surface px-4 py-2 text-sm font-semibold text-dx-fg shadow-sm transition hover:bg-dx-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/40 dark:shadow-none disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-4 py-2 text-sm font-semibold text-dx-fg shadow-sm transition hover:bg-dx-subtle dark:shadow-none disabled:cursor-not-allowed disabled:opacity-50',
   danger:
-    'inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-red-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50',
   ok:
-    'inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-50',
   warn:
-    'inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950 disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950 disabled:cursor-not-allowed disabled:opacity-50',
 };
 
 export function Button({
@@ -68,7 +68,7 @@ export function Button({
   className,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
-  return <button type={type} className={cn(BUTTON_CLASSES[variant], className)} {...props} />;
+  return <button type={type} className={cn(BUTTON_CLASSES[variant], 'max-w-full pointer-coarse:min-h-11 [&>svg]:shrink-0', className)} {...props} />;
 }
 
 export function SmallButton({
@@ -138,11 +138,33 @@ export function Skeleton({ className }: { className?: string }) {
   return <div className={cn('animate-pulse rounded-lg bg-slate-200/70 dark:bg-[#1a2840]', className)} aria-hidden="true" />;
 }
 
+export function ScrollRegion({ children, label, className }: {
+  children: React.ReactNode; label: string; className?: string;
+}) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = React.useState(false);
+  React.useEffect(() => {
+    const region = ref.current;
+    if (!region) return;
+    const measure = () => setScrollable(region.scrollWidth > region.clientWidth + 1 || region.scrollHeight > region.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    if (region.firstElementChild) observer.observe(region.firstElementChild);
+    return () => observer.disconnect();
+  }, [children]);
+  // Keep positioned labels, including sr-only column titles, within the scrollport.
+  return <div ref={ref} className={cn('relative', className)} tabIndex={scrollable ? 0 : undefined}
+    role={scrollable ? 'region' : undefined} aria-label={scrollable ? label : undefined}>{children}</div>;
+}
+
 export function TableShell({ children }: { children: React.ReactNode }) {
+  const t = useAdminT();
   return (
-    <div className="overflow-x-auto">
+    <ScrollRegion label={t('Bảng dữ liệu cuộn ngang', 'Scrollable data table')} className="max-w-full overflow-x-auto">
       <table className="min-w-full divide-y divide-dx-line text-sm">{children}</table>
-    </div>
+    </ScrollRegion>
   );
 }
 

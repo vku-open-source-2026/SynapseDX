@@ -258,6 +258,7 @@ export const vi = {
       viewer: 'Người xem',
     },
     pages: {
+      hpdi: 'Đánh giá HPDI',
       datasets: 'Bộ dữ liệu và xuất bản',
       warehouse: 'Kho dữ liệu phân tích',
       records: 'Bản ghi và phép chiếu',

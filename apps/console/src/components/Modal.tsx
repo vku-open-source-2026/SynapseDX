@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Accessible modal dialog with Escape/backdrop dismissal. */
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { useAdminT } from '../lib/i18n-context';
+import { useOverlayFocus } from '../lib/useOverlayFocus';
 
 export function Modal({
   open,
@@ -29,67 +31,12 @@ export function Modal({
   dismissible?: boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const t = useAdminT();
   const titleId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-    triggerRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (dismissible) onCloseRef.current();
-        return;
-      }
-      if (event.key === 'Tab') {
-        const panel = panelRef.current;
-        if (!panel) return;
-        const focusables = panel.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        );
-        if (focusables.length === 0) {
-          event.preventDefault();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = originalOverflow;
-      document.removeEventListener('keydown', onKey);
-      triggerRef.current?.focus?.();
-    };
-  }, [open, dismissible]);
-
-  useEffect(() => {
-    if (!open) return;
-    const frame = window.requestAnimationFrame(() => {
-      const firstInput = bodyRef.current?.querySelector<HTMLElement>(
-        'input:not([disabled]), textarea:not([disabled]), select:not([disabled])',
-      );
-      const fallback = panelRef.current?.querySelector<HTMLElement>(
-        'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
-      );
-      (firstInput ?? fallback)?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [open]);
+  useOverlayFocus(open, panelRef, {
+    onDismiss: dismissible ? onClose : undefined,
+    initialFocus: 'input:not([type="hidden"]), textarea, select',
+  });
 
   if (!open) return null;
 
@@ -97,22 +44,23 @@ export function Modal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <div
         className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
-        onClick={dismissible ? () => onCloseRef.current() : undefined}
+        onClick={dismissible ? onClose : undefined}
         aria-hidden="true"
       />
       <div
         ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={describedBy}
         className={cn(
-          'relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-2xl dark:shadow-none',
+          'relative flex max-h-[calc(100dvh-2rem)] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dx-line bg-dx-surface shadow-2xl dark:shadow-none',
           studio ? 'max-w-[1400px]' : wide ? 'max-w-5xl' : 'max-w-xl',
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-dx-line px-6 py-4">
-          <div>
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-dx-line px-4 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             {eyebrow ? <p className="text-xs font-medium text-dx-muted">{eyebrow}</p> : null}
             <h2 id={titleId} className="mt-0.5 text-lg font-semibold tracking-tight text-dx-fg">
               {title}
@@ -121,19 +69,19 @@ export function Modal({
           {dismissible ? (
             <button
               type="button"
-              onClick={() => onCloseRef.current()}
-              aria-label="Close dialog"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-dx-muted transition-colors hover:bg-dx-subtle hover:text-dx-fg"
+              onClick={onClose}
+              aria-label={t('Đóng hộp thoại', 'Close dialog')}
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-dx-muted transition-colors hover:bg-dx-subtle hover:text-dx-fg sm:size-8"
             >
               <X size={18} aria-hidden="true" />
             </button>
           ) : null}
         </div>
-        <div ref={bodyRef} className="overflow-y-auto px-6 py-4">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
           {children}
         </div>
         {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-dx-line px-6 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-dx-line px-4 py-3 sm:px-6">
             {footer}
           </div>
         ) : null}

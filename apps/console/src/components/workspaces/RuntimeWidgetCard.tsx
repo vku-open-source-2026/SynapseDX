@@ -3,6 +3,7 @@
 /** Runtime widget card: loads DX widget data and executes bound forms in DX. */
 import { useContext, useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ListChecks } from "lucide-react";
 import { CodeWidget } from "./CodeWidget";
 import { SafeWidget } from "./SafeWidget";
 import { WorkspaceActions } from "./WorkspaceActions";
@@ -300,10 +301,11 @@ export function RuntimeWidgetCard({
                     type="button"
                     aria-expanded={taskDecisionOpen}
                     aria-controls={taskDecisionId}
-                    className="rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-dx-line bg-dx-surface px-3 text-sm font-semibold hover:bg-dx-subtle aria-expanded:bg-dx-accent-soft"
                     onClick={toggleTaskDecisionDesk}
                   >
-                    {m.workspace.coordinateTasks}
+                    <ListChecks size={16} aria-hidden="true" /> {m.workspace.coordinateTasks}
+                    <ChevronDown size={14} aria-hidden="true" className={taskDecisionOpen ? "rotate-180" : undefined} />
                   </button>
                 ) : null}
               </div>
@@ -385,7 +387,8 @@ export function RuntimeWidgetCard({
               setOffset(0);
               setPreviousOffsets([]);
             } : undefined}
-            onRetry={widget.type === "map" ? () => { void query.refetch(); } : undefined}
+            onRetry={needsData && widget.onLoad && actions ? () => { void query.refetch(); } : undefined}
+            retrying={query.isFetching}
             dataLoading={query.isLoading}
             dataError={
               needsData && !widget.onLoad

@@ -315,9 +315,37 @@ test('business modules expose every H/P/D/I lane with empty states', async ({ pa
 test('mobile layout keeps navigation and the catalog usable', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openAs(page, 'admin');
-  await page.getByRole('button', { name: 'Toggle navigation' }).click();
-  await page.click('[data-nav="datasets"]');
+  const menu = page.getByRole('button', { name: 'Toggle navigation' });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  const drawer = page.getByRole('dialog');
+  const close = drawer.getByRole('button', { name: 'Close navigation' });
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(drawer.getByRole('button', { name: 'Sign out' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await menu.click();
+  await drawer.getByRole('link', { name: 'Datasets', exact: true }).click();
   await expect(page.locator('#dataset-search')).toBeVisible();
+});
+
+test('wide credential tables scroll inside settings on small screens', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route('**/v1/capabilities/management/api-keys**', route => route.fulfill({ json: {
+    account: 'account-1', accounts: [{ id: 'account-1', displayName: 'Organization account' }],
+    keys: [{ id: 'key-1', name: 'Integration key', prefix: 'fixture', scopes: ['workspace:review'], revokedAt: null }],
+  } }));
+  await openAs(page, 'admin', '/admin/settings');
+  const table = page.getByRole('region', { name: 'Scrollable data table' });
+  await expect(table.getByRole('cell', { name: 'Integration key' })).toBeVisible();
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => table.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.locator('#admin-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('OCR lane uploads an image, runs the engine and lists the job', async ({ page }) => {

@@ -28,7 +28,7 @@ function studioSandboxHeaders(): Plugin {
   };
 }
 export default defineConfig({
-  plugins: [TanStackRouterVite(), react(), studioSandboxHeaders()],
+  plugins: [TanStackRouterVite({ autoCodeSplitting: true }), react(), studioSandboxHeaders()],
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
   },

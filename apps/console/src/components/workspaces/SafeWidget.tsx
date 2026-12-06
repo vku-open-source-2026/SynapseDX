@@ -74,6 +74,7 @@ export interface SafeWidgetProps {
   formBusy?: boolean;
   onSpatialSearch?: (bbox: string) => void;
   onRetry?: () => void;
+  retrying?: boolean;
 }
 
 const ICONS: Partial<Record<RuntimeWidget["type"], typeof TypeIcon>> = {
@@ -145,7 +146,7 @@ function WidgetShell({
             className="shrink-0 text-sky-600 dark:text-sky-400"
             aria-hidden="true"
           />
-          <span className="truncate">{widget.title}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{widget.title}</span>
         </h3>
         {widget.resource ? (
           <span
@@ -174,7 +175,7 @@ function WidgetFeedback({
   return (
     <p
       className={cn(
-        "rounded-lg px-3 py-2 text-xs leading-5",
+        "rounded-lg px-3 py-2 text-xs leading-5 [overflow-wrap:anywhere]",
         tone === "bad"
           ? "border border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300"
           : "border border-slate-200 bg-slate-50 text-slate-600 dark:border-[#26354d] dark:bg-[#142136] dark:text-slate-300",
@@ -734,6 +735,7 @@ export function SafeWidget({
   formBusy,
   onSpatialSearch,
   onRetry,
+  retrying = false,
 }: SafeWidgetProps) {
   const pageActions = useContext(WorkspaceActions);
   const allowedPages = useContext(WorkspaceNavigation);
@@ -807,6 +809,17 @@ export function SafeWidget({
     return (
       <WidgetFeedback message={m.workspace.legacyModuleHint} />
     );
+  if (dataError && onRetry) return (
+    <WidgetShell widget={widget}>
+      <div className="space-y-2">
+        <div role="alert"><WidgetFeedback tone="bad" message={fill(m.workspace.dataUnavailable, { error: dataError })} /></div>
+        <Button type="button" onClick={onRetry} disabled={retrying}
+          aria-label={`${m.workspace.retry}: ${widget.title}`}>
+          {retrying ? fill(m.workspace.loadingLabel, { title: widget.title }) : m.workspace.retry}
+        </Button>
+      </div>
+    </WidgetShell>
+  );
   const navigation = ["navigation", "button", "tabs"].includes(widget.type);
   const activeSection =
     new URLSearchParams(window.location.search).get("section") ||

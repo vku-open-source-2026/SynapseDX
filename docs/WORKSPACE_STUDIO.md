@@ -127,7 +127,7 @@ Danh sách nhận việc lấy từ quyền ứng dụng và danh bạ hiện c�
 
 Dùng biên bản mô phỏng cho lần review để phần kiểm tra tách khỏi công việc đang vận hành. Luồng nghiệm thu tích hợp nằm trong `apps/capabilities-service/src/task-decision-flow.test.ts`. Hai bài kiểm thử trình duyệt chính nằm trong `workspace-member.spec.mjs` và `lcdp-common.spec.mjs`. Chạy các bài kiểm thử nhập CSV cần checkout SynapseCity cạnh repo SynapseDX.
 
-Bộ kiểm thử LCDP mở rộng còn bốn ca cũ về xem trước tệp, trình sửa schema và điền hình học. Đã tái hiện cả bốn trên bản đang triển khai khi đối chiếu nhánh review.
+Bộ kiểm thử LCDP mở rộng đã qua các ca xem trước và tải tệp, trình sửa schema, cùng hai tình huống điền hình học theo bản ghi. Các bài kiểm thử mở đúng phần cấu hình và dùng thao tác quay lại đang có trong giao diện.
 
 ## Current LCDP boundary
 

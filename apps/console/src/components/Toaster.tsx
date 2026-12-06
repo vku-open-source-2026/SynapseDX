@@ -14,7 +14,7 @@ export function Toaster() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed bottom-5 right-5 z-[95] flex w-80 flex-col gap-2"
+      className="pointer-events-none fixed bottom-5 right-5 z-[95] flex w-80 max-w-[calc(100vw-2.5rem)] flex-col gap-2"
     >
       {toasts.map((item) => (
         <div
@@ -23,7 +23,7 @@ export function Toaster() {
           className="pointer-events-auto flex items-start gap-2 rounded-xl border border-dx-line bg-dx-surface px-3 py-2.5 text-sm text-dx-fg shadow-lg dark:shadow-none"
         >
           <span className="mt-0.5 shrink-0">{ICONS[item.tone]}</span>
-          <span className="min-w-0 flex-1">{item.message}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.message}</span>
           <button
             type="button"
             onClick={() => dismiss(item.id)}
