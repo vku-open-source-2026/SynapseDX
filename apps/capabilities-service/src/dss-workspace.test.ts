@@ -77,3 +77,39 @@ test('DSS uses organization and app permissions for data, task scope and period 
     await harness.close();
   }
 });
+
+test('the DSS demo supports live filters without becoming a source for official period close', async () => {
+  const harness = await startHarness();
+  try {
+    const token = 'admin-token';
+    const path = '/v1/capabilities/dss/executive?days=0';
+    const [live, demo] = await Promise.all([
+      api(harness, path, { token }),
+      api(harness, path + '&demo=true', { token }),
+    ]);
+    assert.equal(live.status, 200);
+    assert.equal(demo.status, 200);
+    assert.equal(live.body.lagging.totalReceived, 0);
+    assert.equal(demo.body.demo, true);
+    assert.equal(demo.body.permissions.canClosePeriod, false);
+    assert.equal(demo.body.previewFingerprint, undefined);
+    assert.ok(demo.body.lagging.completedCount > 0);
+    assert.ok(demo.body.leading.overdueCount > 0);
+    assert.ok(demo.body.timeSeries.length > 10);
+    assert.equal(demo.body.workloadByAssignee.length, 5);
+    assert.ok(demo.body.items.every((row: { id: string }) => row.id.startsWith('DEMO-')));
+
+    const filtered = await api(harness, path + '&demo=true&crossDim=priority&crossValue=urgent', { token });
+    assert.equal(filtered.status, 200);
+    assert.ok(filtered.body.lagging.totalReceived > 0);
+    assert.ok(filtered.body.lagging.totalReceived < demo.body.lagging.totalReceived);
+    assert.ok(filtered.body.items.every((row: { priority: string }) => row.priority === 'urgent'));
+
+    const close = await api(harness, '/v1/capabilities/dss/period-close', {
+      method: 'POST', token, body: { demo: true },
+    });
+    assert.equal(close.status, 400);
+  } finally {
+    await harness.close();
+  }
+});

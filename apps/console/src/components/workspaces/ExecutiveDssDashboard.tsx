@@ -146,6 +146,7 @@ const crossFilterLabels = {
   assignee: 'Nhân sự',
   date: 'Ngày tiếp nhận (UTC)',
 };
+const demoSourceOption = ':demo';
 
 function useExecutiveDss(queryParams: string) {
   const identity = useAuthStore(state => JSON.stringify([state.context?.tenant, state.context?.user?.id, state.session?.obtainedAt]));
@@ -179,7 +180,11 @@ export function WorkspaceDssSummary({ product }: { product?: 'city' | 'sos' }) {
   </section>;
 }
 
-export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }) {
+export function ExecutiveDssDashboard({
+  compact = false,
+  isDemo = false,
+  onDemoChange,
+}: { compact?: boolean; isDemo?: boolean; onDemoChange?: (enabled: boolean) => void }) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
@@ -214,12 +219,13 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
       q.set('crossValue', crossFilter.value);
     }
     q.set('slaHours', String(slaHours));
-    if (datasetSource) q.set('datasetId', datasetSource);
+    if (isDemo) q.set('demo', 'true');
+    else if (datasetSource) q.set('datasetId', datasetSource);
     if (statusFilter) q.set('status', statusFilter);
     if (priorityFilter) q.set('priority', priorityFilter);
     if (assigneeFilter) q.set('assignee', assigneeFilter);
     return q.toString();
-  }, [days, period, onlyOverdue, crossFilter, slaHours, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
+  }, [days, period, onlyOverdue, crossFilter, slaHours, isDemo, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
 
   const dssQuery = useExecutiveDss(queryParams);
   const data = dssQuery.data;
@@ -239,7 +245,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
   const chartWorkload = (data?.workloadByAssignee ?? []).map(w => ({ label: w.label, count: w.openCount }));
 
   const previewFingerprint = data?.previewFingerprint;
-  const canClose = data?.permissions?.canClosePeriod === true && !closeBusy && days === -1 && Boolean(period && previewFingerprint && data?.activeSource) &&
+  const canClose = !isDemo && data?.permissions?.canClosePeriod === true && !closeBusy && days === -1 && Boolean(period && previewFingerprint && data?.activeSource) &&
     !dssQuery.isFetching && !dssQuery.isError;
   const previewChanged = Boolean(closePreview && closePreview.fingerprint !== previewFingerprint);
   const openClosePreview = (correcting = false) => {
@@ -322,15 +328,21 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
               <Gauge size={12} /> [D] Executive DSS · Chương 7 DX-OS
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-              <Lock size={11} /> Single Source of Truth · Chỉ xem
+            <span className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold',
+              isDemo ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+            )}>
+              <Lock size={11} /> {isDemo ? 'Dữ liệu demo · Mô phỏng' : 'Single Source of Truth · Chỉ xem'}
             </span>
           </div>
           <h3 className={cn('mt-1.5 font-bold tracking-tight text-dx-fg', compact ? 'text-lg' : 'text-xl')}>
             Bảng điều khiển Trợ giúp Ra Quyết định (DSS) &amp; Chủ quyền Dữ liệu
           </h3>
           <p className="mt-0.5 max-w-3xl text-xs text-dx-muted">
-            Tách bạch Chỉ số Kết quả (Lagging) và Chỉ số Dẫn dắt (Leading), lọc chéo thời gian thực thay cho slide tĩnh khi giao ban, và chốt kỳ định dạng kép CSV/PDF vào P.A.R.A.
+            {isDemo
+              ? 'Kịch bản điều phối hạ tầng với hồ sơ, nhân sự và chỉ số mô phỏng để trình diễn giao ban và lọc chéo.'
+              : 'Tách bạch Chỉ số Kết quả (Lagging) và Chỉ số Dẫn dắt (Leading), lọc chéo thời gian thực thay cho slide tĩnh khi giao ban, và chốt kỳ định dạng kép CSV/PDF vào P.A.R.A.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -339,7 +351,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
             variant={briefingMode ? 'primary' : 'ghost'}
             onClick={() => setBriefingMode((v) => !v)}
           >
-            <MonitorPlay size={14} /> {briefingMode ? 'Đang Giao ban (Live)' : 'Chế độ Giao ban'}
+            <MonitorPlay size={14} /> {briefingMode ? (isDemo ? 'Đang Giao ban demo' : 'Đang Giao ban (Live)') : 'Chế độ Giao ban'}
           </Button>
           <Button type="button" variant="ghost" disabled={dssQuery.isFetching} onClick={() => void dssQuery.refetch()}>
             <RefreshCw size={14} className={dssQuery.isFetching ? 'animate-spin' : ''} /> Làm mới
@@ -347,14 +359,14 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
           <Button type="button" variant="ghost" onClick={() => window.print()}>
             <Printer size={14} /> In bảng điều hành
           </Button>
-          <Button type="button" variant="ghost" disabled={manifestBusy} onClick={() => void handleExportManifest321()}>
+          {!isDemo && <Button type="button" variant="ghost" disabled={manifestBusy} onClick={() => void handleExportManifest321()}>
             <HardDriveDownload size={14} /> Manifest 3-2-1
-          </Button>
+          </Button>}
         </div>
       </div>
 
       {/* Period Close Legal Attestation Banner */}
-      {lastAttestation ? (
+      {!isDemo && lastAttestation ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">
           <span className="flex items-center gap-2">
             <ShieldCheck size={15} className="shrink-0 text-emerald-600" />
@@ -389,16 +401,23 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
           <span className="font-semibold text-dx-muted">Nguồn:</span>
           <select
             aria-label="Nguồn dữ liệu DSS"
-            value={datasetSource}
+            value={isDemo ? demoSourceOption : datasetSource}
             onChange={(e) => {
-              setDatasetSource(e.target.value);
+              const nextDemo = e.target.value === demoSourceOption;
+              setDatasetSource(nextDemo ? '' : e.target.value);
               setPriorityFilter(''); setStatusFilter(''); setAssigneeFilter('');
               setCrossFilter(null);
+              if (isDemo !== nextDemo) {
+                setOnlyOverdue(false);
+                setClosePreview(null);
+                onDemoChange?.(nextDemo);
+              }
             }}
             className={`${selectClassName} max-w-[200px] py-1 text-xs`}
           >
-            <option value="">Tự động ({data?.activeSource?.label || 'Tasks / Datasets'})</option>
+            <option value="">Tự động ({(isDemo ? null : data?.activeSource?.label) || 'Tasks / Datasets'})</option>
             <option value="tasks">Công việc &amp; Dự án (Tasks)</option>
+            {onDemoChange && <option value={demoSourceOption}>Dữ liệu demo · Điều phối hạ tầng</option>}
             {(data?.availableDatasets ?? []).map((ds) => (
               <option key={ds.id} value={ds.id}>
                 Dataset: {ds.name}
@@ -517,7 +536,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
         </div>
       ) : null}
 
-      {data?.permissions?.canClosePeriod && days === -1 && data.activeSource && previewFingerprint && (
+      {!isDemo && data?.permissions?.canClosePeriod && days === -1 && data.activeSource && previewFingerprint && (
         <Card className="space-y-3 p-4 print:hidden">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -557,7 +576,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
         </Card>
       )}
 
-      {closePreview && <Modal
+      {!isDemo && closePreview && <Modal
         open
         title={closePreview.correcting ? 'Xác nhận đính chính bản chốt' : 'Xác nhận chốt kỳ DSS'}
         onClose={() => setClosePreview(null)}
@@ -676,7 +695,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                       : 'border-emerald-300 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30',
                   )}
                 >
-                  <p className="text-[11px] font-medium">Quá hạn SLA thực tế</p>
+                  <p className="text-[11px] font-medium">{isDemo ? 'Quá hạn SLA (demo)' : 'Quá hạn SLA thực tế'}</p>
                   <p className="mt-1 font-mono text-2xl font-bold">{data.leading.overdueCount}</p>
                   <p className="mt-0.5 text-[11px]">
                     Độ trễ mở TB: {data.leading.avgOpenLagHours == null ? '—' : `${data.leading.avgOpenLagHours}h`}
@@ -825,7 +844,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-dx-line px-3 py-2 text-[11px] text-dx-muted">
+              {!isDemo && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-dx-line px-3 py-2 text-[11px] text-dx-muted">
                 <span>
                   Chuẩn sao lưu 3-2-1: Cloud + P.A.R.A Archive + NAS Pull một chiều.
                 </span>
@@ -837,7 +856,7 @@ export function ExecutiveDssDashboard({ compact = false }: { compact?: boolean }
                 >
                   <Download size={12} /> Tải Manifest
                 </button>
-              </div>
+              </div>}
             </Card>
           </div>
 

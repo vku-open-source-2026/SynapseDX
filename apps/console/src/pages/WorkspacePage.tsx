@@ -767,7 +767,17 @@ export function WorkspacePage() {
           ) : isDssView && canOpenDss ? (
             <>
               <h1 className="text-2xl font-semibold tracking-tight">Điều hành DSS</h1>
-              <ExecutiveDssDashboard key={JSON.stringify([scope, app])} compact />
+              <ExecutiveDssDashboard
+                key={JSON.stringify([scope, app])}
+                compact
+                isDemo={search.dssSource === "demo"}
+                onDemoChange={(enabled) => {
+                  void navigate({
+                    to: "/workspace",
+                    search: { ...search, dssSource: enabled ? "demo" : undefined },
+                  });
+                }}
+              />
             </>
           ) : isOrganizationView && currentSection === "hpdi" && !search.page ? (
             <>
