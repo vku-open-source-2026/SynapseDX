@@ -296,6 +296,8 @@ export function createGateway(options: GatewayOptions = {}): express.Express {
   // Never parse the body: proxy the exact bytes (binary uploads included).
   app.use(express.raw({ type: '*/*', limit: '25mb' }));
 
+  const oidcCookiePaths = new Set(['/v1/capabilities/auth/oidc/start', '/v1/capabilities/auth/oidc/callback']);
+
   const callUpstream = async (
     req: Request,
     path: string,
@@ -306,6 +308,8 @@ export function createGateway(options: GatewayOptions = {}): express.Express {
       const value = req.header(name);
       if (value !== undefined) headers.set(name, value);
     }
+    const browserCookie = req.header('cookie');
+    if (oidcCookiePaths.has(req.path) && browserCookie) headers.set('cookie', browserCookie);
     headers.set('x-correlation-id', String(res_correlationId(req)));
     headers.set('x-request-id', String(res_correlationId(req)));
     const controller = new AbortController();
@@ -339,6 +343,10 @@ export function createGateway(options: GatewayOptions = {}): express.Express {
           res.setHeader(name, value);
         }
       });
+      if (oidcCookiePaths.has(req.path)) {
+        const cookies = response.headers.getSetCookie();
+        if (cookies.length) res.setHeader('set-cookie', cookies);
+      }
       if (req.method === 'HEAD') {
         res.end();
         return;

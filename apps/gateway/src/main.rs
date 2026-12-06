@@ -9,7 +9,7 @@
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{HeaderValue, CONTENT_TYPE};
+use axum::http::header::{HeaderValue, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -536,6 +536,10 @@ async fn proxy_handler(State(state): State<AppState>, req: Request) -> Response 
     // would terminate every stream at UPSTREAM_TIMEOUT_MS, so the SSE route is
     // exempt and relies on the client/upstream heartbeat to detect failure.
     let is_event_stream = uri.path() == "/v1/capabilities/events/stream";
+    let exchange_oidc_cookie = matches!(
+        uri.path(),
+        "/v1/capabilities/auth/oidc/start" | "/v1/capabilities/auth/oidc/callback"
+    );
 
     let mut upstream_req = state.client.request(
         reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET),
@@ -546,6 +550,11 @@ async fn proxy_handler(State(state): State<AppState>, req: Request) -> Response 
     for &h_name in FORWARDED_REQUEST_HEADERS {
         if let Some(h_val) = req.headers().get(h_name) {
             upstream_req = upstream_req.header(h_name, h_val);
+        }
+    }
+    if exchange_oidc_cookie {
+        if let Some(value) = req.headers().get(COOKIE) {
+            upstream_req = upstream_req.header(COOKIE, value);
         }
     }
     upstream_req = upstream_req
@@ -597,7 +606,9 @@ async fn proxy_handler(State(state): State<AppState>, req: Request) -> Response 
                     }
                     continue;
                 }
-                if FORWARDED_RESPONSE_HEADERS.contains(&name_lower.as_str())
+                if exchange_oidc_cookie && *name == SET_COOKIE {
+                    res_headers.append(SET_COOKIE, value.clone());
+                } else if FORWARDED_RESPONSE_HEADERS.contains(&name_lower.as_str())
                     || name_lower.starts_with("x-")
                 {
                     res_headers.insert(name.clone(), value.clone());
@@ -761,6 +772,55 @@ mod tests {
     use super::*;
     use axum::http::Request as HttpRequest;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn browser_binding_headers_only_cross_the_gateway_on_oidc_routes() {
+        let upstream = Router::new().fallback(any(|req: Request| async move {
+            let binding = req
+                .headers()
+                .get(COOKIE)
+                .and_then(|value| value.to_str().ok());
+            let mut response = binding.unwrap_or_default().to_string().into_response();
+            response.headers_mut().insert(
+                SET_COOKIE,
+                HeaderValue::from_static("__Host-synapsedx-oidc=value; Path=/; Secure; HttpOnly"),
+            );
+            response
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let gateway = create_app(AppState {
+            upstream: format!("http://{address}"),
+            timeout: Duration::from_secs(5),
+            cors_origins: vec![],
+            client: reqwest::Client::new(),
+        });
+        let cookie = "__Host-synapsedx-oidc=value";
+        for (path, forward) in [
+            ("/v1/capabilities/auth/oidc/start?client=synapsedx", true),
+            ("/v1/capabilities/auth/oidc/callback", true),
+            ("/v1/capabilities/auth/oidc/config", false),
+        ] {
+            let response = gateway
+                .clone()
+                .oneshot(
+                    HttpRequest::builder()
+                        .uri(path)
+                        .header(COOKIE, cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.headers().contains_key(SET_COOKIE), forward);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(body.as_ref(), if forward { cookie.as_bytes() } else { b"" });
+        }
+        task.abort();
+    }
 
     #[tokio::test]
     async fn native_upload_forwards_filename_app_and_binary_body() {
