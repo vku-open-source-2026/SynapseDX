@@ -48,6 +48,12 @@ test('City discussion uses the workspace shell and keeps posts and PARA links ou
     await page.getByRole('button', { name: /Tham chiếu PARA|PARA references/ }).click();
     await page.getByRole('link', { name: /Thư viện & Tài liệu Đào tạo/ }).click();
     await expect(page.getByRole('heading', { name: 'Đồng bộ hiện trạng' })).toBeVisible();
+    await page.getByRole('button', { name: 'Di chuyển', exact: true }).click();
+    const move = page.getByRole('dialog', { name: 'Di chuyển tài liệu' });
+    await move.getByRole('button', { name: /^Lưu trữ/ }).click();
+    await move.getByRole('button', { name: 'Di chuyển tài liệu', exact: true }).click();
+    await expect(page).toHaveURL(/folder=root%3Aarchive/);
+    await expect(page.getByRole('heading', { name: 'Đồng bộ hiện trạng' })).toBeVisible();
     await page.getByRole('link', { name: 'Mở thảo luận' }).click();
     await expect(page.getByText('Đã nhận kết quả.', { exact: true })).toBeVisible();
 

@@ -76,6 +76,14 @@ test('City discussion and its PARA references enforce membership and moderation 
   assert.equal(status(await api(h, para, { method: 'PUT', token: 'member-token', headers }), 200).id, first.id);
   assert.equal(status(await browse(), 200).items[0].sourceId, created.id);
   assert.equal(status(await browse('member-token', 'sos'), 200).items.length, 0);
+  const sos = city.replace('/city', '/sos');
+  const sosPost = status(await api(h, sos, {
+    method: 'POST', token: 'member-token', headers: { 'Idempotency-Key': 'thread-create-1' },
+    body: { title: 'Thông tin hậu cần', body: 'Theo dõi điều phối nguồn lực.', type: 'coordination', tags: ['logistics'] },
+  }), 201);
+  assert.notEqual(sosPost.id, created.id);
+  status(await request('/' + sosPost.id), 404);
+
 
   const review = path + '/moderation';
   const queue = '/moderation/reports';
@@ -93,7 +101,20 @@ test('City discussion and its PARA references enforce membership and moderation 
   const reviewed = status(await request(queue + '?status=resolved', { token: 'moderator-token' }), 200).items[0];
   status(await moderate('restore', reviewed, 'Nội dung đã được kiểm tra'), 200);
   assert.equal(status(await browse(), 200).items[0].id, first.id);
-  status(await api(h, para, { method: 'DELETE', token: 'member-token', headers }), 200);
+  const archive = 'arch:projects';
+  const moved = status(await api(h, common + '/para/items/thread/' + encodeURIComponent(first.id), {
+    method: 'PATCH', token: 'member-token', headers, body: { para: 'archive', paraNodeId: archive },
+  }), 200);
+  assert.equal(moved.paraNodeId, archive);
+  const afterMove = status(await browse(), 200).items;
+  assert.equal(afterMove.length, 1);
+  assert.equal(afterMove[0].id, moved.id);
+  assert.equal(afterMove[0].sourceId, created.id);
+  const inbox = status(await api(h, common + '/inbox?module=threads', { token: 'member-token', headers }), 200);
+  assert.ok(inbox.unread > 0);
+  assert.ok(inbox.items.some((item: { href?: string }) => item.href?.includes('comment=' + reply.id)));
+  const archivedReference = common + '/para/nodes/' + encodeURIComponent(archive) + '/references/thread/' + created.id;
+  status(await api(h, archivedReference, { method: 'DELETE', token: 'member-token', headers }), 200);
   assert.equal(status(await browse(), 200).items.length, 0);
   status(await request(path), 200);
 });

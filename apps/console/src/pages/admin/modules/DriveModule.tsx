@@ -447,9 +447,9 @@ export function DriveModule({
         nextFolder = action.folder.parentId;
         nextAsset = undefined;
       } else if (action.type === 'moveItem' && activeDestination) {
-        await api.patch(itemEndpoint(action.item), { para: activeDestination.para, paraNodeId: activeDestination.id });
+        const moved = await api.patch<{ id?: string }>(itemEndpoint(action.item), { para: activeDestination.para, paraNodeId: activeDestination.id });
         nextFolder = activeDestination.id;
-        nextAsset = itemKey(action.item);
+        nextAsset = itemKey({ kind: action.item.kind, id: moved.id ?? action.item.id });
       } else if (action.type === 'linkThread' && currentFolder && productScope !== 'dx') {
         const url = new URL(name.trim(), window.location.origin);
         const id = url.searchParams.get('thread');
