@@ -75,7 +75,7 @@ export async function loadPersonalParaFile(
   return document;
 }
 
-export async function sendPersonalParaFileContent(client: SynapseOneClient, config: ServiceConfig, file: PersonalParaFile, res: Response) {
+export async function readPersonalParaFileBytes(client: SynapseOneClient, config: ServiceConfig, file: PersonalParaFile): Promise<Buffer> {
   if (!file.storageKey || file.deletedAt) throw apiError(404, 'file_not_found', 'file content not found');
   let bytes: Buffer;
   try {
@@ -86,12 +86,17 @@ export async function sendPersonalParaFileContent(client: SynapseOneClient, conf
   if (bytes.length !== file.size || !file.checksumSha256 || checksumOf(bytes) !== file.checksumSha256) {
     throw apiError(502, 'dependency_unavailable', 'stored personal file could not be verified');
   }
+  return bytes;
+}
+
+export async function sendPersonalParaFileContent(client: SynapseOneClient, config: ServiceConfig, file: PersonalParaFile, res: Response) {
+  const bytes = await readPersonalParaFileBytes(client, config, file);
   res.setHeader('content-type', file.contentType);
   res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
   res.setHeader('content-length', String(bytes.length));
   res.setHeader('cache-control', 'private, no-store');
   res.setHeader('x-content-type-options', 'nosniff');
-  res.setHeader('x-checksum-sha256', file.checksumSha256);
+  if (file.checksumSha256) res.setHeader('x-checksum-sha256', file.checksumSha256);
   res.status(200).send(bytes);
 }
 

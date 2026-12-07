@@ -132,6 +132,9 @@ test('operational HPDI stores tenant-scoped evidence and computes a reproducible
     assert.equal(replay.status, 200);
     assert.equal(replay.body.id, first.body.id);
     assert.equal((await api(harness, HPDI_DSS_PATH, { token: 'read-token' })).body.assessment, null);
+    assert.equal((await api(harness, HPDI_SHARE_PATH, {
+      method: 'PUT', token: 'admin-token', body: { target: 'sos', assessmentId: first.body.id, version: 0 },
+    })).status, 409);
     const incomplete = await run('admin-token', 'sos');
     assert.equal(incomplete.status, 201);
     assert.equal(incomplete.body.scores, null);

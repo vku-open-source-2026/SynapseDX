@@ -75,8 +75,9 @@ export function registerDssDecisionRoutes(app: Express, config: ServiceConfig): 
       const result = await client.inference.chat([
         { role: 'system', content: instruction },
         { role: 'user', content: source },
-      ], { temperature: 0, max_tokens: 1800 });
-      const content = result.choices?.[0]?.message?.content;
+      ], { temperature: 0, max_tokens: 2400 }, { timeoutMs: 30_000, maxAttempts: 1 });
+      const choice = result.choices?.[0];
+      const content = choice?.finish_reason === 'length' ? null : choice?.message?.content;
       return { model: result.model, parsed: typeof content === 'string' ? parseTasks(content, source) : null };
     };
     let answer = await infer(EXTRACTION_INSTRUCTION);
@@ -84,7 +85,9 @@ export function registerDssDecisionRoutes(app: Express, config: ServiceConfig): 
       answer = await infer(EXTRACTION_INSTRUCTION +
         ' Start with {"tasks":[ and end with ]}. Double-check every quote against the input character for character. Return {"tasks":[]} if none apply.');
     }
-    if (!answer.parsed) throw apiError(502, 'upstream_unavailable', 'SynapseOne did not return a usable task list');
+    if (!answer.parsed || answer.parsed.missingGrounding) {
+      throw apiError(502, 'upstream_unavailable', 'SynapseOne did not return a grounded task list');
+    }
     const { tasks } = answer.parsed;
     await recordAudit(dataClient, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'dss.extract_tasks',

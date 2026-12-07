@@ -23,7 +23,7 @@ import {
   generateAnswer, generateConversationalAnswer, legacyEmbed, lexicalScore, tokenize,
 } from '../rag';
 import { loadFile, readFileBytes } from './files';
-import { recordLineageEdge } from './data-insights';
+import { recordLineageEdge, type AskPara } from './data-insights';
 import { SHARED_KTTV_TENANT, type KnowledgeChunkRecord, type KnowledgeDocumentRecord } from './knowledge';
 import { accessibleDataset, authenticatedReadContext, writeContext } from './shared';
 import {
@@ -183,7 +183,7 @@ export function agentExecutionAvailable(): boolean {
   return true;
 }
 
-export function registerIntelligenceRoutes(app: Express, config: ServiceConfig): void {
+export function registerIntelligenceRoutes(app: Express, config: ServiceConfig, askPara: AskPara): void {
   // ---------------- OCR ----------------
   app.post('/v1/capabilities/ocr/jobs', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
@@ -384,7 +384,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
   }));
 
   function requireExecutableTools(calls: Array<{ tool: string }>) {
-    const supported = ['rag.query', 'datasets.query', 'read_dataset', 'files.list', 'audit.verify', 'tasks.create', 'approvals.create'];
+    const supported = ['rag.query', 'para.query', 'datasets.query', 'read_dataset', 'files.list', 'audit.verify', 'tasks.create', 'approvals.create'];
     if (!calls.length) throw apiError(400, 'invalid_request', 'Select a tool to execute');
     for (const call of calls) {
       if (!supported.includes(call.tool)) throw apiError(501, 'not_implemented', `Tool '${call.tool}' has no executor`);
@@ -397,12 +397,19 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     principal: any,
     toolCalls: Array<{ tool: string; args?: Record<string, any> }>,
     input: Record<string, any>,
-  ): Promise<{ results: Array<{ tool: string; ok: boolean; data: unknown }>; summary: string }> {
+  ): Promise<{ results: Array<{ tool: string; ok: boolean; data: unknown }>; summary: string; paraAnswers: Awaited<ReturnType<AskPara>>[] }> {
     requireExecutableTools(toolCalls);
     const results: Array<{ tool: string; ok: boolean; data: unknown }> = [];
+    const paraAnswers: Awaited<ReturnType<AskPara>>[] = [];
     for (const call of toolCalls) {
       const args = call.args || {};
-      if (call.tool === 'rag.query') {
+      if (call.tool === 'para.query') {
+        const data = await askPara(client, principal, { ...input, ...args });
+        // Runs are durable. Keep routing metadata only; live answers must always
+        // be re-authorized by P.A.R.A before showing source content.
+        paraAnswers.push(data);
+        results.push({ tool: call.tool, ok: true, data: { generator: data.generator, sourceCount: data.citations.length } });
+      } else if (call.tool === 'rag.query') {
         const q = String(args.question || input.question || '').trim();
         const docs = await queryDocuments<RagDocumentRecord>(client, COLLECTIONS.ragDocuments, {
           where: isAdmin(principal) ? {} : { tenant: principal.tenantKey },
@@ -455,7 +462,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       }
     }
     const summary = `Executed ${results.length} allowlisted tool(s): ${results.map((r) => r.tool).join(', ')}.`;
-    return { results, summary };
+    return { results, summary, paraAnswers };
   }
 
   app.post('/v1/capabilities/agents/:id/runs', handler(async (req, res) => {
@@ -544,7 +551,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.agent.run_completed',
       correlationId: corrId, details: { agentId: agent.id, runId: (completed as any).id, tools: toolCalls.map((c) => c.tool) },
     });
-    res.status(201).json({ run: completed });
+    res.setHeader('cache-control', 'private, no-store');
+    res.status(201).json({ run: completed, ...(executed.paraAnswers.length && { paraAnswers: executed.paraAnswers }) });
   }));
 
   app.post('/v1/capabilities/agent-runs/:id/resume', handler(async (req, res) => {
@@ -579,7 +587,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       actor: principal.subject, tenant: principal.tenantKey, action: 'intelligence.agent.run_resumed',
       correlationId: correlationIdOf(req), details: { runId: run.id, agentId: run.agentId, approvalId: run.approvalId },
     });
-    res.json({ run: updated });
+    res.setHeader('cache-control', 'private, no-store');
+    res.json({ run: updated, ...(executed.paraAnswers.length && { paraAnswers: executed.paraAnswers }) });
   }));
 
   app.get('/v1/capabilities/agent-runs', handler(async (req, res) => {

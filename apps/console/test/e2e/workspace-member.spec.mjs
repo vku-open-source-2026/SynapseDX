@@ -36,6 +36,9 @@ async function mockMember(page, organizationModules, admin = false, options = {}
       json = { shares };
     } else if (path.endsWith('/dss/hpdi')) {
       json = { assessment: shares.org.value };
+    } else if (path.endsWith('/dss/sources')) {
+      json = { tasks: { id: 'tasks', label: 'Công việc và dự án' }, demo: { id: 'dss-demo', label: 'Dữ liệu demo · Hạ tầng' },
+        datasets: options.sourceFixture ? [{ id: 'city-maintenance', name: 'Hồ sơ bảo trì' }] : [] };
     } else if (path.endsWith('/project-tasks/decision-context')) {
       const projectId = new URL(route.request().url()).searchParams.get('projectId');
       const items = options.noProjects ? [] : projectTasks.filter(task => !projectId || task.projectId === projectId);
@@ -80,7 +83,15 @@ async function mockMember(page, organizationModules, admin = false, options = {}
       }
       json = { items: assessments, total: assessments.length, permissions: { canSave: true } };
     } else if (path.endsWith('/dss/executive')) {
-      json = { activeSource: { id: 'tasks', label: 'Công việc thử nghiệm' }, items: rows, availableDatasets: [],
+      const query = new URL(route.request().url()).searchParams;
+      const mock = options.sourceFixture && query.get('demo') === 'true';
+      const maintenance = query.get('datasetId') === 'city-maintenance';
+      const activeSource = mock ? { id: 'dss-demo', label: 'Dữ liệu demo · Hạ tầng' }
+        : maintenance ? { id: 'city-maintenance', label: 'Hồ sơ bảo trì' }
+          : { id: 'tasks', label: 'Công việc thử nghiệm' };
+      json = { activeSource, items: rows, availableDatasets: [],
+        ...(mock && { demoInputs: { hpdiScores: [37, 23, 24, 16], note: 'Biên bản mô phỏng.',
+          resources: [{ id: 'demo-team', name: 'Đội diễn tập', skills: ['điện'], capacity: 2, available: true }] } }),
         permissions: { canClosePeriod: false }, generatedAt: new Date().toISOString(), days: 30, slaHours: 48,
         lagging: { totalReceived: 8, completionRatePct: 50, avgCycleHours: null, slaMetPct: null, trustScorePct: null },
         leading: { pendingApprovals: 1, backlogCount: 1, overdueCount: 1, backlogRatePct: 10, runningProcesses: 0, avgOpenLagHours: 50 },
@@ -312,4 +323,51 @@ test('organization DSS directs dispatchers to an installed Common task board whe
   const link = desk.getByRole('link', { name: 'Công việc SynapseCity' });
   await expect(link).toHaveAttribute('href', /product=city.*page=city-common-workspace.*section=tasks/);
   await expect(desk.getByRole('link', { name: 'Công việc SynapseCity SOS' })).toHaveCount(0);
+});
+
+
+test('DSS switches directly from demo to an authorized dataset and preserves the source on reload', async ({ page }) => {
+  await mockMember(page, ['reports'], false, { sourceFixture: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workspace?section=dss&dssSource=demo');
+  const source = page.getByLabel('Nguồn dữ liệu DSS');
+  await expect(source).toHaveValue(':demo');
+  await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
+  await page.getByText('Phân bổ nguồn lực bằng GRASP', { exact: true }).click();
+  await expect(page.getByLabel('Tên hoặc mã nguồn lực')).toHaveValue('Đội diễn tập');
+  await source.selectOption('city-maintenance');
+  await expect(page).toHaveURL(/dssDataset=city-maintenance/);
+  await expect(page.getByText('Quản trị viên chưa chia sẻ đánh giá HPDI cho phạm vi này.')).toBeVisible();
+  await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toHaveCount(0);
+  await page.reload();
+  await expect(source).toHaveValue('city-maintenance');
+  await expect(page.getByText('Đang xem Hồ sơ bảo trì')).toBeVisible();
+  expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('PARA Agent answers for the active folder and opens a cited document', async ({ page }) => {
+  await mockMember(page, ['drive']);
+  const folder = { id: 'demo-folder', para: 'resources', source: 'custom', name: 'Tài liệu mô phỏng', count: 1 };
+  const doc = { id: 'notice', kind: 'file', para: 'resources', paraNodeId: folder.id, title: 'Nhat-ky.md',
+    contentType: 'text/markdown', downloadable: true, size: 30 };
+  await page.route('**/v1/capabilities/para/tree?*', route => route.fulfill({ json: {
+    nodes: [folder], items: [doc], total: 1, byKind: { file: 1 },
+    counts: { all: 1, projects: 0, areas: 0, resources: 1, archive: 0 },
+    permissions: { manageFolders: false, upload: false },
+  } }));
+  await page.route('**/v1/capabilities/para/assistant', route => {
+    expect(route.request().postDataJSON()).toEqual({ folderId: 'demo-folder', question: 'Tuyến nào cần xác minh?' });
+    return route.fulfill({ json: {
+      answer: 'Xác minh tuyến khu Bắc. [1]', generator: 'llm', model: 'fixture',
+      citations: [{ kind: 'file', id: 'notice', folderId: 'demo-folder', title: 'Nhat-ky.md', index: 1 }],
+    } });
+  });
+  await page.goto('/workspace?section=drive&folder=demo-folder');
+  await page.getByText('Hỏi Agent PARA', { exact: true }).click();
+  await page.getByLabel('Hỏi trong thư mục này và các thư mục con').fill('Tuyến nào cần xác minh?');
+  await page.getByRole('button', { name: 'Gửi câu hỏi' }).click();
+  await expect(page.getByText('Xác minh tuyến khu Bắc. [1]')).toBeVisible();
+  await page.getByRole('link', { name: '[1] Nhat-ky.md', exact: true }).click();
+  await expect(page).toHaveURL(/asset=file(?:%3A|:)notice/);
+  await expect(page.getByRole('heading', { name: 'Nhat-ky.md', exact: true })).toBeVisible();
 });

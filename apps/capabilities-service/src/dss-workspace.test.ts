@@ -53,6 +53,12 @@ test('DSS uses organization and app permissions for data, task scope and period 
     assert.deepEqual(city.body.items.map((row: any) => row.title), ['city scoped task']);
     assert.deepEqual(city.body.availableDatasets.map((row: any) => row.id), ['city-fleet']);
     assert.equal(city.body.permissions.canClosePeriod, true);
+    const sources = await api(harness, '/v1/capabilities/dss/sources', {
+      token: 'read-token', headers: { 'X-Workspace-App': 'city' },
+    });
+    assert.equal(sources.status, 200);
+    assert.deepEqual(sources.body.datasets.map((row: any) => row.id), ['city-fleet']);
+    assert.equal(sources.body.tasks.label, city.body.activeSource.label);
     const cityDataset = await get('read-token', 'city', 'city-fleet');
     assert.equal(cityDataset.status, 200);
     assert.deepEqual(cityDataset.body.items.map((row: any) => row.title), ['city-fleet row']);
@@ -98,6 +104,14 @@ test('the DSS demo supports live filters without becoming a source for official 
     assert.ok(demo.body.timeSeries.length > 10);
     assert.equal(demo.body.workloadByAssignee.length, 5);
     assert.ok(demo.body.items.every((row: { id: string }) => row.id.startsWith('DEMO-')));
+
+    assert.deepEqual(demo.body.demoInputs.hpdiScores, [37, 23, 24, 16]);
+    assert.ok(demo.body.demoInputs.resources.some((resource: any) => resource.available === false));
+    assert.ok(Object.values(demo.body.suggestions).some((suggestion: any) => suggestion.riskPct !== null && suggestion.sampleSize >= 5));
+    const sosDemo = await api(harness, path + '&demo=true', { token, headers: { 'X-Workspace-App': 'sos' } });
+    assert.match(sosDemo.body.activeSource.label, /Diễn tập/);
+    assert.match(sosDemo.body.demoInputs.note, /sơ tán/);
+    assert.deepEqual(sosDemo.body.demoInputs.hpdiScores, [48, 22, 18, 12]);
 
     const filtered = await api(harness, path + '&demo=true&crossDim=priority&crossValue=urgent', { token });
     assert.equal(filtered.status, 200);

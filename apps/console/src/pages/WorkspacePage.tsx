@@ -815,10 +815,11 @@ export function WorkspacePage() {
                 key={JSON.stringify([scope, app])}
                 compact
                 isDemo={search.dssSource === "demo" || (activeApp === "city" && search.dssSource !== "live")}
-                onDemoChange={(enabled) => {
+                datasetId={search.dssDataset ?? ""}
+                onSourceChange={({ demo, datasetId }) => {
                   void navigate({
                     to: "/workspace",
-                    search: { ...search, dssSource: enabled ? "demo" : "live" },
+                    search: { ...search, dssSource: demo ? "demo" : "live", dssDataset: datasetId },
                   });
                 }}
               />

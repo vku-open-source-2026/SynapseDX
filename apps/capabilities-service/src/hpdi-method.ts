@@ -179,7 +179,7 @@ export type HpdiIndicator = {
   axis: HpdiAxis; id: string; label: string; source: string; numerator: number; denominator: number;
 };
 export type HpdiOperationalAssessment = {
-  id: string; period: string; scope: string; from: string; createdAt: string; methodVersion: typeof HPDI_OPERATIONAL_VERSION;
+  id: string; target?: HpdiDssTarget; period: string; scope: string; from: string; createdAt: string; methodVersion: typeof HPDI_OPERATIONAL_VERSION;
   scores: HpdiScores | null; observed: Record<HpdiAxis, number | null>; indicators: HpdiIndicator[];
 };
 export type HpdiDssShare = {

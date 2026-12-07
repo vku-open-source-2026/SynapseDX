@@ -271,3 +271,49 @@ test('native Wiki and dataset reads recover after opening their catalog entries'
     assert.equal(counts.get(COLLECTIONS.records), 2);
   } finally { await h.close(); }
 });
+
+test('PARA answers from the selected tree, rechecks document ACL and returns agent citations without persisting excerpts', async () => {
+  const h = await startHarness({ SYNAPSEDX_RAG_GENERATE: 'false' });
+  try {
+    const request = (path: string, method = 'GET', body?: unknown, token = 'user-token') =>
+      api(h, '/v1/capabilities/' + path, { token, method, body });
+    const root = (await request('para/nodes', 'POST', { name: 'Demo ngập', parentId: 'root:resources' })).body.node.id;
+    const sub = (await request('para/nodes', 'POST', { name: 'Nhật ký', parentId: root })).body.node.id;
+    const excerpt = 'Tổ hậu cần kiểm tra sức chứa khu Đông trong kịch bản demo.';
+    const visible = await request('rag/documents', 'POST', {
+      title: 'Sức chứa diễn tập', text: excerpt, paraNodeId: sub,
+    });
+    const privateText = 'Sức chứa mật của tổ điều phối.';
+    await request('rag/documents', 'POST', { title: 'Sức chứa riêng', text: privateText, paraNodeId: sub, acl: ['user-1'] });
+    await request('rag/documents', 'POST', { title: 'Sức chứa ngoài thư mục', text: 'Ở khu Tây.' });
+    assert.equal(visible.status, 201);
+    const answer = await request('para/assistant', 'POST', { folderId: root, question: 'Sức chứa khu Đông?' }, 'read-token');
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body.generator, 'extractive');
+    assert.deepEqual(answer.body.citations.map((item: any) => [item.id, item.folderId]), [[visible.body.document.id, sub]]);
+    assert.ok(answer.body.answer.includes(excerpt));
+    assert.ok(!answer.body.answer.includes(privateText));
+    assert.equal((await request('para/assistant', 'POST', { folderId: root, question: 'Sức chứa?' }, 'other-token')).status, 404);
+
+    const agent = await request('agents', 'POST', { name: 'Demo Agent PARA', model: 'dx-bounded-v1', promptVersion: 'v1', tools: ['para.query'] });
+    const run = await request('agents/' + agent.body.agent.id + '/runs', 'POST', {
+      input: { question: 'diễn tập', folderId: root },
+    });
+    assert.equal(run.status, 201, JSON.stringify(run.body));
+    assert.ok(run.body.paraAnswers[0].answer.includes(excerpt));
+    assert.ok(!JSON.stringify(run.body.run).includes(excerpt));
+
+    const moved = await request('para/items/rag/' + visible.body.document.id, 'PATCH', { paraNodeId: 'root:archive' });
+    assert.equal(moved.status, 200);
+    const old = await request('para/assistant', 'POST', { folderId: root, question: 'khu Đông' }, 'read-token');
+    assert.deepEqual(old.body.citations, []);
+    const direct = await request('para/assistant', 'POST', {
+      assetId: visible.body.document.id, kind: 'rag', question: 'Tóm tắt tài liệu',
+    }, 'read-token');
+    assert.equal(direct.body.citations[0].folderId, 'root:archive');
+    h.fake.collections.get(COLLECTIONS.ragDocuments)!.get(visible.body.document.id)!.data.acl = ['user-1'];
+    assert.equal((await request('para/assistant', 'POST', {
+      assetId: visible.body.document.id, kind: 'rag', question: 'Tóm tắt tài liệu',
+    }, 'read-token')).status, 404);
+  } finally { await h.close(); }
+});

@@ -36,6 +36,64 @@ interface DssSignals {
   runningProcesses: number;
 }
 
+export type DssHandlingSuggestion = {
+  action: 'escalate' | 'assign' | 'review' | 'monitor';
+  riskPct: number | null;
+  sampleSize: number;
+  basis: 'category' | 'source' | null;
+};
+
+function handlingSuggestions(rows: DssRow[], history: DssRow[], slaHours: number) {
+  // Among completed cases still open at the current age, count how many later crossed the SLA.
+  const durations: number[] = [];
+  const byCategory = new Map<string, number[]>();
+  for (const row of history) {
+    if (!row.closedAt) continue;
+    const hours = (Date.parse(row.closedAt) - row.createdMs) / 3_600_000;
+    if (!Number.isFinite(hours) || hours < 0) continue;
+    durations.push(hours);
+    const sameCategory = byCategory.get(row.category) ?? [];
+    sameCategory.push(hours);
+    byCategory.set(row.category, sameCategory);
+  }
+
+  const sortHours = (a: number, b: number) => a - b;
+  durations.sort(sortHours);
+  for (const hours of byCategory.values()) hours.sort(sortHours);
+  const countFrom = (hours: number[], age: number, strict = false) => {
+    let start = 0;
+    let end = hours.length;
+    while (start < end) {
+      const mid = Math.floor((start + end) / 2);
+      if (hours[mid] < age || (strict && hours[mid] === age)) start = mid + 1;
+      else end = mid;
+    }
+    return hours.length - start;
+  };
+  const result = new Map<string, DssHandlingSuggestion>();
+  for (const row of rows) {
+    const age = row.currentLagHours;
+    const unassigned = !row.assignee.trim() || row.assignee === 'Chưa phân công';
+    if (row.slaBreached) {
+      result.set(row.id, { action: 'escalate', riskPct: null, sampleSize: 0, basis: null });
+      continue;
+    }
+    const peers = byCategory.get(row.category) ?? [];
+    const peerCount = Number.isFinite(age) ? countFrom(peers, age) : 0;
+    const similar = peerCount >= 5;
+    const sampleSize = similar ? peerCount : Number.isFinite(age) ? countFrom(durations, age) : 0;
+    const late = Math.min(sampleSize, countFrom(similar ? peers : durations, slaHours, true));
+    const riskPct = sampleSize >= 5 ? Math.round(100 * (1 + late) / (2 + sampleSize)) : null;
+    result.set(row.id, {
+      action: unassigned ? 'assign' : ((riskPct ?? 0) >= 60 || age >= 0.8 * slaHours) ? 'review' : 'monitor',
+      riskPct,
+      sampleSize,
+      basis: riskPct === null ? null : similar ? 'category' : 'source',
+    });
+  }
+  return result;
+}
+
 export function summarizeDss(
   allNormalized: DssRow[],
   query: Record<string, unknown>,
@@ -70,6 +128,9 @@ export function summarizeDss(
   const completedRows = rows.filter((r) => r.status === 'done');
   const openRows = rows.filter((r) => r.status !== 'done');
   const overdueRows = openRows.filter((r) => r.slaBreached);
+  const evidence = allNormalized.filter(row => row.status === 'done' && row.closedAt &&
+    Date.parse(row.closedAt) <= nowMs && (!period || row.closedAt.slice(0, 7) <= period));
+  const suggestions = handlingSuggestions(openRows, evidence, slaHours);
   const measured = completedRows.filter(r => Number.isFinite(r.currentLagHours));
   const slaMetCompleted = measured.filter((r) => r.currentLagHours <= slaHours).length;
 
@@ -148,6 +209,7 @@ export function summarizeDss(
     byCategory: groupCount(rows.map((r) => r.category)),
     workloadByAssignee,
     facets: { assignees, priorities, categories, statuses },
+    suggestions: Object.fromEntries(suggestions),
     items: rows
       .sort((a, b) => Number(b.slaBreached) - Number(a.slaBreached) || b.currentLagHours - a.currentLagHours)
       .map(({ createdMs: _ignored, ...rest }) => rest),

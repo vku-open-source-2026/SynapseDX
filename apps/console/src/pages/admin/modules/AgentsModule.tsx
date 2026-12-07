@@ -9,7 +9,11 @@ import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Play, Plus, Power, RotateCw } from 'lucide-react';
 import { api } from '../../../lib/api';
-import { formatApiError } from '../../../lib/httpClient';
+import type { ParaAnswer } from '../../../../../capabilities-service/src/para-assistant-contract';
+import { ParaAssistantResult } from '../../../components/workspaces/ParaAssistant';
+import { paraWorkspaceHref } from '../../../lib/para-search';
+import { useAuthStore } from '../../../stores/authStore';
+import { formatApiError, getWorkspaceAppScope } from '../../../lib/httpClient';
 import { relativeTime } from '../../../lib/format';
 import { useToastStore } from '../../../stores/toastStore';
 import {
@@ -20,6 +24,7 @@ import { Modal } from '../../../components/Modal';
 
 const ALLOWLIST_TOOLS = [
   { id: 'rag.query', label: 'rag.query (Tra cứu RAG)' },
+  { id: 'para.query', label: 'para.query (Hỏi trong thư mục PARA)' },
   { id: 'datasets.query', label: 'datasets.query (Đọc Dataset)' },
   { id: 'files.list', label: 'files.list (Liệt kê P.A.R.A Drive)' },
   { id: 'audit.verify', label: 'audit.verify (Kiểm hash-chain)' },
@@ -65,6 +70,27 @@ export function AgentsModule() {
   const [runTool, setRunTool] = useState('');
   const [runPrompt, setRunPrompt] = useState('');
   const [runBusy, setRunBusy] = useState(false);
+  const [runFolder, setRunFolder] = useState('');
+  const [paraResult, setParaResult] = useState<ParaAnswer[]>([]);
+  const product = getWorkspaceAppScope() || 'dx';
+  const identity = useAuthStore(state => JSON.stringify([state.context?.tenant, state.context?.user?.id, state.session?.obtainedAt]));
+  const folders = useQuery({
+    queryKey: ['para-hub', identity, product, 'agent-folders'],
+    queryFn: () => api.get<{ nodes: { id: string; name: string; parentId?: string; source: string }[] }>('/v1/capabilities/para/tree?treeOnly=true'),
+    enabled: Boolean(runFor && runTool === 'para.query'),
+    retry: false,
+  });
+  const folderNodes = folders.data?.nodes ?? [];
+  const folderPath = (node: typeof folderNodes[number]) => {
+    const path = [node.name];
+    for (let parent = node.parentId; parent && path.length < 20;) {
+      const next = folderNodes.find(folder => folder.id === parent);
+      if (!next) break;
+      path.unshift(next.name);
+      parent = next.parentId;
+    }
+    return path.join(' / ');
+  };
   const [resumeBusyId, setResumeBusyId] = useState<string | null>(null);
 
   const agents = useQuery({
@@ -106,12 +132,12 @@ export function AgentsModule() {
 
   const triggerRun = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!runFor || !runTool || !runPrompt.trim() || runBusy) return;
+    if (!runFor || !runTool || !runPrompt.trim() || runBusy || (runTool === 'para.query' && !runFolder)) return;
     setRunBusy(true);
     try {
-      const res = await api.post<{ run?: AgentRunItem; approvalId?: string }>(
+      const res = await api.post<{ run?: AgentRunItem; approvalId?: string; paraAnswers?: ParaAnswer[] }>(
         `/v1/capabilities/agents/${encodeURIComponent(runFor.id)}/runs`,
-        { input: { question: runPrompt.trim(), title: runPrompt.trim() }, toolCalls: [{ tool: runTool, args: { title: runPrompt.trim() } }] },
+        { input: { question: runPrompt.trim(), title: runPrompt.trim() }, toolCalls: [{ tool: runTool, args: runTool === 'para.query' ? { folderId: runFolder } : { title: runPrompt.trim() } }] },
       );
       void queryClient.invalidateQueries({ queryKey: ['agent-runs'] });
       if (res.run?.status === 'paused' || res.approvalId) {
@@ -121,6 +147,7 @@ export function AgentsModule() {
       }
       setRunPrompt('');
       setRunFor(null);
+      setParaResult(res.paraAnswers ?? []);
     } catch (failure) {
       push(formatApiError(failure, 'Không thể khởi chạy Agent.'), 'bad');
     } finally {
@@ -131,7 +158,8 @@ export function AgentsModule() {
   const resumeRun = async (runId: string) => {
     setResumeBusyId(runId);
     try {
-      await api.post(`/v1/capabilities/agent-runs/${encodeURIComponent(runId)}/resume`, {});
+      const result = await api.post<{ paraAnswers?: ParaAnswer[] }>(`/v1/capabilities/agent-runs/${encodeURIComponent(runId)}/resume`, {});
+      setParaResult(result.paraAnswers ?? []);
       void queryClient.invalidateQueries({ queryKey: ['agent-runs'] });
       push('Đã tiếp tục thực thi Agent sau khi HITL phê duyệt.');
     } catch (failure) {
@@ -202,6 +230,8 @@ export function AgentsModule() {
                         onClick={() => {
                           setRunPrompt('');
                           setRunTool(agent.tools?.[0] || '');
+                          setRunFolder('');
+                          setParaResult([]);
                           setRunFor(agent);
                         }}
                       >
@@ -357,6 +387,14 @@ export function AgentsModule() {
               {(runFor?.tools ?? []).map(tool => <option key={tool}>{tool}</option>)}
             </select>
           </Field>
+          {runTool === 'para.query' && <Field label="Thư mục PARA" required>
+            <select className={selectClassName} value={runFolder} onChange={event => setRunFolder(event.target.value)} required>
+              <option value="">{folders.isPending ? 'Đang tải thư mục…' : 'Chọn thư mục'}</option>
+              {folderNodes.filter(node => node.source !== 'personal').map(node =>
+                <option key={node.id} value={node.id}>{folderPath(node)}</option>)}
+            </select>
+            {folders.isError && <p role="alert" className="text-sm">{formatApiError(folders.error)}</p>}
+          </Field>}
           <Field label="Chỉ thị / Yêu cầu thực thi" required>
             <textarea
               rows={3}
@@ -370,11 +408,16 @@ export function AgentsModule() {
           </Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={runBusy} onClick={() => setRunFor(null)}>Hủy</Button>
-            <Button type="submit" variant="primary" disabled={runBusy || !runTool || !runPrompt.trim()}>
+            <Button type="submit" variant="primary" disabled={runBusy || !runTool || !runPrompt.trim() || (runTool === 'para.query' && !runFolder)}>
               {runBusy ? 'Đang chạy…' : 'Thực thi ngay'}
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={paraResult.length > 0} onClose={() => setParaResult([])} title="Kết quả tra cứu PARA">
+        <div className="space-y-3">{paraResult.map((result, index) => <ParaAssistantResult key={index} result={result}
+          href={(folder, asset) => paraWorkspaceHref(product, folder, asset)} />)}</div>
       </Modal>
 
       <ConfirmDialog

@@ -13,15 +13,15 @@ function browse(h: Harness, token: string, filter: Record<string, string> = {}, 
   return api(h, BASE + 'tree?' + new URLSearchParams(filter), { token, headers });
 }
 
-async function upload(h: Harness, token: string, filename: string) {
-  const bytes = Buffer.from('quantity\n42\n');
+async function upload(h: Harness, token: string, filename: string, text = 'quantity\n42\n', contentType = 'text/csv') {
+  const bytes = Buffer.from(text);
   const file = await api(h, BASE + 'personal/files', {
-    method: 'POST', token, body: { filename, contentType: 'text/csv', size: bytes.length },
+    method: 'POST', token, body: { filename, contentType, size: bytes.length },
   });
   assert.equal(file.status, 201, JSON.stringify(file.body));
   assert.match(file.body.id, /^pf:/);
   const content = await api(h, file.body.upload.url, {
-    method: 'PUT', token, buffer: bytes, headers: { 'content-type': 'text/csv' },
+    method: 'PUT', token, buffer: bytes, headers: { 'content-type': contentType },
   });
   assert.equal(content.status, 200, JSON.stringify(content.body));
   return { id: file.body.id as string, bytes, contentPath: file.body.upload.url as string };
@@ -194,5 +194,29 @@ test('ordinary organization members see only their own files, pins and member sh
     assert.equal((await api(h, BASE + 'shares/' + id, { token: second, method: 'DELETE' })).status, 404);
     assert.equal((await api(h, BASE + 'shares/' + id, { token: first, method: 'DELETE' })).status, 200);
     assert.equal((await browse(h, second, { nodeId: PINS })).body.total, 0);
+  } finally { await h.close(); }
+});
+
+
+test('PARA Agent can cite shared text while a revoked share and its personal original stay private', async () => {
+  const h = await startHarness({ SYNAPSEDX_RAG_GENERATE: 'false' });
+  try {
+    const file = await upload(h, 'read-token', 'demo.txt', 'Xác minh điểm tập kết khu Bắc.', 'text/plain');
+    const created = await api(h, BASE + 'shares', {
+      method: 'POST', token: 'read-token', body: { fileId: file.id, nodeId: SHARES },
+    });
+    assert.equal(created.status, 201);
+    const alias = created.body.share.id;
+    const ask = (assetId: string, token = 'user-token') => api(h, BASE + 'assistant', {
+      method: 'POST', token, body: { kind: 'file', assetId, question: 'Điểm tập kết?' },
+    });
+    const answer = await ask(alias);
+    assert.equal(answer.status, 200);
+    assert.match(answer.body.answer, /khu Bắc/);
+    assert.equal(answer.body.citations[0].id, alias);
+    assert.equal((await ask(file.id)).status, 404);
+    assert.equal((await ask(alias, 'other-token')).status, 404);
+    assert.equal((await api(h, BASE + 'shares/' + encodeURIComponent(alias), { method: 'DELETE', token: 'read-token' })).status, 200);
+    assert.equal((await ask(alias)).status, 404);
   } finally { await h.close(); }
 });

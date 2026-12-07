@@ -10,6 +10,7 @@ import {
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { downloadParaItem, ParaItemPreview, type ParaSourceItem } from '../../../components/workspaces/ParaItemPreview';
+import { ParaAssistant } from '../../../components/workspaces/ParaAssistant';
 import { FileSignaturePanel } from '../../../components/workspaces/FileSignaturePanel';
 import { api } from '../../../lib/api';
 import { formatApiError, httpClient } from '../../../lib/httpClient';
@@ -617,6 +618,9 @@ export function DriveModule({
           </>}
         </div>
         <div className="min-w-0 p-4">
+          {!assetKey && currentFolder && currentFolder.source !== 'personal' && !directory.isPlaceholderData &&
+            <div className="mb-4"><ParaAssistant key={storageScope + currentFolder.id} scope={{ folderId: currentFolder.id }}
+              href={linkHref} onOpen={go} /></div>}
           {assetKey ? (
             directory.isPlaceholderData ? <Skeleton /> : activeItem ? <>
               <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -645,6 +649,11 @@ export function DriveModule({
               </header>
               {activeItem.kind === 'file' && !activeItem.storageKind && <FileSignaturePanel fileId={activeItem.id} />}
               <ParaItemPreview key={itemKey(activeItem)} item={activeItem} product={productScope} admin={mode === 'admin'} />
+              {activeItem.storageKind !== 'personal' && (activeItem.kind === 'wiki' || activeItem.kind === 'rag' ||
+                (activeItem.kind === 'file' && activeItem.downloadable && (activeItem.size ?? 0) <= 65_536 &&
+                  (/^text\/(plain|markdown)(?:;|$)/i.test(activeItem.contentType ?? '') || /\.(txt|md)$/i.test(activeItem.title)))) &&
+                <div className="mt-3"><ParaAssistant key={storageScope + assetKey} scope={{ kind: activeItem.kind, assetId: activeItem.id }}
+                  href={linkHref} onOpen={go} /></div>}
               {activeItem.kind === 'dataset' && onOpenDataset &&
                 <Button type="button" className="mt-3" onClick={() => onOpenDataset(activeItem.id)}>Mở bảng công việc</Button>}
               {activeItem.storageKind === 'personal' && <Button type="button" variant="ghost" className="mt-2" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>Xóa tệp riêng</Button>}
