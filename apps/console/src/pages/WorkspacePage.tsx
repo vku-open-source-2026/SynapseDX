@@ -785,6 +785,11 @@ export function WorkspacePage() {
               product={activeApp}
               threadId={search.thread}
               commentId={search.comment}
+              sample={search.threadView === "sample"}
+              onSample={(show) => void navigate({
+                to: "/workspace",
+                search: { ...search, product: activeApp, page: commonSlug, section: "threads", thread: undefined, comment: undefined, threadView: show ? "sample" : undefined },
+              })}
               onOpen={(thread, comment) => void navigate({
                 to: "/workspace",
                 search: { ...search, product: activeApp, page: commonSlug, section: "threads", thread, comment },

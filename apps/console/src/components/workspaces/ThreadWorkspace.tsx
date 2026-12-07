@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bookmark, Flag, Image, Link2, LockKeyhole, MessageSquare, Pin, Plus, Search, ShieldCheck, ThumbsUp } from 'lucide-react';
+import { ArrowLeft, Bell, Bookmark, ChevronDown, Flag, FlaskConical, LayoutList, Link2, LockKeyhole, MessageSquare, MoreHorizontal, Pin, Plus, Search, ShieldCheck, SlidersHorizontal, ThumbsUp } from 'lucide-react';
 import { useAdminLang, useAdminT } from '../../lib/i18n-context';
+import { getThreadSamples } from '../../lib/threadSamples';
 import { formatApiError } from '../../lib/httpClient';
 import { useAuthStore } from '../../stores/authStore';
 import {
@@ -14,6 +15,45 @@ import { Button, Card, EmptyState, Pill, Skeleton } from '../ui';
 import { Modal } from '../Modal';
 import { InboxModule } from '../../pages/admin/modules/InboxModule';
 import { CommentComposer, ParaThreadPicker, THREAD_FIELD, THREAD_TYPE_LIST, ThreadComposer, useThreadLabels } from './ThreadComposer';
+
+const actionClass = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg focus-visible:outline-2 focus-visible:outline-dx-accent disabled:opacity-60';
+
+function DiscussionOptions({ label, children }: { label: string; children: ReactNode }) {
+  return <details className="relative" onClick={event => {
+    if (event.target instanceof Element && event.target.closest('button')) event.currentTarget.open = false;
+  }}>
+    <summary className={`${actionClass} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
+      <MoreHorizontal size={17} aria-hidden="true" />{label}
+    </summary>
+    <div className="relative z-10 mt-1 flex max-w-[80vw] flex-col items-stretch rounded-xl border border-dx-line bg-dx-surface p-1 shadow-lg sm:absolute sm:right-0 sm:min-w-44">
+      {children}
+    </div>
+  </details>;
+}
+
+function DiscussionAvatar({ name, small = false }: { name?: string; small?: boolean }) {
+  const initials = name?.trim().split(/\s+/).filter(Boolean).slice(-2).map(word => word.at(0)).join('').toUpperCase() || '?';
+  const colors = [
+    'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200',
+    'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200',
+    'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
+  ];
+  return <span aria-hidden="true" className={`grid shrink-0 place-items-center rounded-full font-semibold ${small ? 'size-7 text-[10px]' : 'size-10 text-xs'} ${colors[(name?.length ?? 0) % colors.length]}`}>{initials}</span>;
+}
+
+function AuthorLine({ name, date }: { name?: string; date: string }) {
+  return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+    <strong className="break-words text-dx-fg">{name}</strong>
+    <span aria-hidden="true" className="text-dx-muted">·</span>
+    <DateLabel value={date} />
+  </div>;
+}
+
+function DiscussionImage({ path, alt, className, sample }: { path: string; alt: string; className: string; sample?: boolean }) {
+  return sample
+    ? <img src={path} alt={alt} className={className} loading="lazy" decoding="async" />
+    : <ProtectedImage path={path} alt={alt} className={className} />;
+}
 
 function DateLabel({ value }: { value: string }) {
   const locale = useAdminLang();
@@ -46,7 +86,7 @@ function ProtectedImage({ path, alt, className }: { path: string; alt: string; c
   return <img src={url} alt={alt} className={className} />;
 }
 
-function Gallery({ images, title, compact = false }: { images: ThreadImage[]; title: string; compact?: boolean }) {
+function Gallery({ images, title, compact = false, sample }: { images: ThreadImage[]; title: string; compact?: boolean; sample?: boolean }) {
   const t = useAdminT();
   const [selected, setSelected] = useState<number>();
   if (!images.length) return null;
@@ -56,12 +96,12 @@ function Gallery({ images, title, compact = false }: { images: ThreadImage[]; ti
       {images.slice(0, compact ? 2 : undefined).map((item, index) => (
         <button type="button" key={item.id} onClick={() => setSelected(index)} aria-label={t('Mở ảnh', 'Open image') + ' ' + (index + 1)}
           className="overflow-hidden rounded-xl border border-dx-line bg-dx-subtle">
-          <ProtectedImage path={item.thumbnail} alt={title + ' · ' + (index + 1)} className={`w-full object-cover ${compact ? 'aspect-video max-h-40' : 'aspect-video max-h-64'}`} />
+          <DiscussionImage sample={sample} path={item.thumbnail} alt={title + ' · ' + (index + 1)} className={`w-full object-cover ${compact ? 'aspect-video max-h-40' : 'aspect-video max-h-64'}`} />
         </button>
       ))}
     </div>
     <Modal title={title} open={!!image} onClose={() => setSelected(undefined)} wide>
-      {image && <ProtectedImage path={image.path} alt={title} className="mx-auto max-h-[65dvh] max-w-full rounded-lg object-contain" />}
+      {image && <DiscussionImage sample={sample} path={image.path} alt={title} className="mx-auto max-h-[65dvh] max-w-full rounded-lg object-contain" />}
       {images.length > 1 && selected !== undefined && (
         <div className="mt-3 flex items-center justify-center gap-2">
           <Button disabled={!selected} onClick={() => setSelected(selected - 1)}>{t('Ảnh trước', 'Previous image')}</Button>
@@ -234,8 +274,9 @@ function ReviewQueue({ scope, product, access }: { scope: string; product: Threa
   </section>;
 }
 
-function DiscussionDetail({ scope, product, threadId, commentId, access, onOpen }: {
+function DiscussionDetail({ scope, product, threadId, commentId, access, onOpen, sample }: {
   scope: string; product: ThreadApp; threadId: string; commentId?: string; access: ThreadAccess;
+  sample?: { post?: Discussion; comments: DiscussionComment[] };
   onOpen: (thread?: string, comment?: string) => void;
 }) {
   const t = useAdminT();
@@ -249,29 +290,32 @@ function DiscussionDetail({ scope, product, threadId, commentId, access, onOpen 
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const commentArea = useRef<HTMLDivElement>(null);
   const prefix = ['threads', scope, product];
-  const detail = useQuery({ queryKey: [...prefix, 'detail', threadId], queryFn: () => threadsApi.get(product, threadId), retry: false });
+  const detail = useQuery({ queryKey: [...prefix, 'detail', threadId], queryFn: () => threadsApi.get(product, threadId), enabled: !sample, retry: false });
   const comments = useInfiniteQuery({
     queryKey: [...prefix, 'comments', threadId], initialPageParam: '',
     queryFn: ({ pageParam }) => threadsApi.comments(product, threadId, pageParam),
     getNextPageParam: page => page.nextCursor || undefined,
-    enabled: detail.isSuccess,
+    enabled: !sample && detail.isSuccess,
   });
   const focused = useQuery({
     queryKey: [...prefix, 'jump', threadId, commentId], queryFn: () => threadsApi.comment(product, threadId, commentId!),
-    enabled: Boolean(commentId && detail.isSuccess), retry: false,
+    enabled: !sample && Boolean(commentId && detail.isSuccess), retry: false,
   });
   const rows = useMemo(() => {
+    if (sample) return sample.comments;
     const values = [...comments.data?.pages.flatMap(page => page.items) || []];
     for (const row of [focused.data?.parent, focused.data?.item]) {
       if (row && !values.some(item => item.id === row.id)) values.push(row);
     }
     return values.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [comments.data, focused.data]);
+  }, [comments.data, focused.data, sample]);
   useEffect(() => {
     if (!commentId || !rows.some(row => row.id === commentId)) return;
-    const target = document.getElementById('thread-comment-' + commentId);
-    target?.scrollIntoView({ block: 'center' });
+    const frame = requestAnimationFrame(() => document.getElementById('thread-comment-' + commentId)?.scrollIntoView({ block: 'center' }));
+    return () => cancelAnimationFrame(frame);
   }, [commentId, rows]);
 
   const refresh = () => { void client.invalidateQueries({ queryKey: prefix }); };
@@ -289,86 +333,113 @@ function DiscussionDetail({ scope, product, threadId, commentId, access, onOpen 
   async function copy(comment?: string) {
     setError('');
     try {
-      await navigator.clipboard.writeText(new URL(discussionLink(product, threadId, comment), window.location.origin).href);
+      await navigator.clipboard.writeText(new URL(discussionLink(product, threadId, comment, !!sample), window.location.origin).href);
       setStatus(t('Đã sao chép liên kết', 'Link copied'));
     } catch (error) { setError(formatApiError(error)); }
   }
   if (detail.isLoading) return <Skeleton className="h-44" />;
-  const thread = detail.data;
-  if (!thread || detail.isError) return <EmptyState title={t('Không thể mở thảo luận này', 'Discussion unavailable')}
+  const thread = sample ? sample.post : detail.data;
+  if (!thread || (!sample && detail.isError)) return <EmptyState title={t('Không thể mở thảo luận này', 'Discussion unavailable')}
     action={<Button onClick={() => onOpen()}>{t('Về danh sách thảo luận', 'Back to discussions')}</Button>} />;
   const canComment = access.canWrite && !thread.locked;
-  const parents = new Set(rows.filter(row => !row.parentId).map(row => row.id));
-  const grouped = rows.filter(row => !row.parentId || !parents.has(row.parentId)).flatMap(row =>
-    [row, ...rows.filter(child => child.parentId === row.id)]);
+  const children = new Map<string, DiscussionComment[]>();
+  for (const row of rows) {
+    if (row.parentId) children.set(row.parentId, [...children.get(row.parentId) ?? [], row]);
+  }
+  const ids = new Set(rows.map(row => row.id));
+  const activeParent = rows.find(row => row.id === commentId)?.parentId;
+  const isCollapsed = (id: string) => collapsed.includes(id) && id !== activeParent;
+  const grouped = rows.filter(row => !row.parentId || !ids.has(row.parentId))
+    .flatMap(row => [row, ...(isCollapsed(row.id) ? [] : children.get(row.id) || [])]);
 
   return <div className="space-y-4">
-    <Button onClick={() => onOpen()}><ArrowLeft size={16} />{t('Thảo luận', 'Discussions')}</Button>
+    <Button className="min-h-11" variant="ghost" onClick={() => onOpen()}><ArrowLeft size={16} />{t('Thảo luận', 'Discussions')}</Button>
     {!!status && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">{status}</p>}
     {!!error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-    <Card className="space-y-4 p-4 sm:p-6">
-      <ThreadBadges item={thread} tags={access.tags} />
-      <h2 className="text-2xl font-semibold [overflow-wrap:anywhere]">{thread.title}</h2>
-      <p className="flex flex-wrap items-center gap-2 text-sm"><strong>{thread.authorName}</strong><DateLabel value={thread.createdAt} /></p>
-      <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{thread.body}</p>
+    <article className="space-y-4 rounded-xl border border-dx-line bg-dx-surface p-4 sm:p-6">
+      <div className="flex items-center gap-3"><DiscussionAvatar name={thread.authorName} />
+        <AuthorLine name={thread.authorName} date={thread.createdAt} /></div>
+      <div className="space-y-2">
+        <ThreadBadges item={thread} tags={access.tags} />
+        <h2 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">{thread.title}</h2>
+      </div>
+      <p className="whitespace-pre-wrap text-base leading-relaxed [overflow-wrap:anywhere]">{thread.body}</p>
       {thread.source && <a className="block text-sm font-semibold text-dx-accent hover:underline"
         href={`/workspace?${new URLSearchParams({ product, section: 'multitask', dataset: thread.source.datasetId, record: thread.source.recordId })}`}>
         {t('Mở hồ sơ liên quan', 'Open related record')} · {thread.source.label || thread.source.recordId}
       </a>}
-      <Gallery images={thread.imagePaths} title={thread.title} />
-      <div className="flex flex-wrap gap-2 border-t border-dx-line pt-3">
-        <Button aria-pressed={thread.markedHelpful} disabled={!access.canWrite || busy} onClick={() =>
+      <Gallery sample={!!sample} images={thread.imagePaths} title={thread.title} />
+      <div className="flex flex-wrap items-center gap-1 border-t border-dx-line pt-2">
+        <button type="button" className={actionClass} onClick={() => {
+          commentArea.current?.scrollIntoView({ block: 'start' });
+          (canComment ? commentArea.current?.querySelector('textarea') : commentArea.current)?.focus({ preventScroll: true });
+        }}><MessageSquare size={16} />{thread.comments} {t('bình luận', 'comments')}</button>
+        <Button className="min-h-11" variant="ghost" aria-pressed={thread.markedHelpful} disabled={!access.canWrite || busy} onClick={() =>
           void action(() => threadsApi.helpful(product, thread.id, !thread.markedHelpful))}>
           <ThumbsUp size={16} />{t('Hữu ích', 'Helpful')} {thread.helpful}
         </Button>
-        <Button onClick={() => void copy()}><Link2 size={16} />{t('Sao chép liên kết', 'Copy link')}</Button>
-        <Button onClick={() => setDialog('para')}><Bookmark size={16} />{t('Tham chiếu PARA', 'PARA references')}</Button>
-        {access.canWrite && <Button onClick={() => setDialog('report')}><Flag size={16} />{t('Báo cáo', 'Report')}</Button>}
-        {access.canWrite && thread.canEdit && <Button onClick={() => setDialog('edit')}>{t('Sửa bài', 'Edit post')}</Button>}
-        {access.canWrite && thread.canEdit && <Button onClick={() => setDialog('delete')}>{t('Xóa bài', 'Delete post')}</Button>}
-        {access.canWrite && thread.canEdit && thread.type === 'question' && <Button disabled={busy} onClick={() =>
-          void action(() => threadsApi.edit(product, thread.id, { version: thread.version, resolved: !thread.resolved }))}>
-          {thread.resolved ? t('Mở lại câu hỏi', 'Reopen question') : t('Đánh dấu đã giải quyết', 'Mark resolved')}
-        </Button>}
-        {access.canModerate && !access.readOnly && <Button onClick={() => setReview({ id: thread.id, version: thread.version, title: thread.title,
-          actions: ['hide', thread.locked ? 'unlock' : 'lock', thread.pinned ? 'unpin' : 'pin'] })}>
-          <ShieldCheck size={16} />{t('Kiểm duyệt', 'Moderate')}
-        </Button>}
+        <Button className="min-h-11" variant="ghost" onClick={() => void copy()}><Link2 size={16} />{t('Sao chép liên kết', 'Copy link')}</Button>
+        {!sample && <Button className="min-h-11" variant="ghost" onClick={() => setDialog('para')}><Bookmark size={16} />{t('Tham chiếu PARA', 'PARA references')}</Button>}
+        {access.canWrite && <DiscussionOptions label={t('Tùy chọn', 'Options')}>
+          <Button variant="ghost" onClick={() => setDialog('report')}><Flag size={16} />{t('Báo cáo', 'Report')}</Button>
+          {thread.canEdit && <Button variant="ghost" onClick={() => setDialog('edit')}>{t('Sửa bài', 'Edit post')}</Button>}
+          {thread.canEdit && <Button variant="ghost" onClick={() => setDialog('delete')}>{t('Xóa bài', 'Delete post')}</Button>}
+          {thread.canEdit && thread.type === 'question' && <Button variant="ghost" disabled={busy} onClick={() =>
+            void action(() => threadsApi.edit(product, thread.id, { version: thread.version, resolved: !thread.resolved }))}>
+            {thread.resolved ? t('Mở lại câu hỏi', 'Reopen question') : t('Đánh dấu đã giải quyết', 'Mark resolved')}
+          </Button>}
+          {access.canModerate && !access.readOnly && <Button variant="ghost" onClick={() => setReview({ id: thread.id, version: thread.version, title: thread.title,
+            actions: ['hide', thread.locked ? 'unlock' : 'lock', thread.pinned ? 'unpin' : 'pin'] })}>
+            <ShieldCheck size={16} />{t('Kiểm duyệt', 'Moderate')}
+          </Button>}
+        </DiscussionOptions>}
       </div>
-    </Card>
-    <Card className="space-y-3 p-4 sm:p-6">
-      <h3 className="font-semibold">{t('Bình luận', 'Comments')} · {thread.comments}</h3>
+    </article>
+    <div ref={commentArea} tabIndex={-1} className="scroll-mt-24 space-y-3 rounded-xl border border-dx-line bg-dx-surface p-4 focus-visible:outline-2 focus-visible:outline-dx-accent sm:p-6">
+      <h3 className="text-lg font-semibold">{t('Bình luận', 'Comments')} <span className="ml-1 text-sm font-normal text-dx-muted">{thread.comments}</span></h3>
       {canComment && <CommentComposer product={product} onSubmit={async (body, mediaIds, key) => {
         await threadsApi.reply(product, threadId, { body, mediaIds }, key); refresh();
       }} />}
-      {thread.locked && <p className="text-sm text-dx-muted">{t('Thread đã khóa bình luận.', 'Comments are locked.')}</p>}
+      {thread.locked && <p className="text-sm text-dx-muted">{t('Bài đã khóa bình luận.', 'Comments are locked.')}</p>}
       {comments.isLoading && <Skeleton className="h-16" />}
       {comments.isError && <p role="alert" className="text-sm text-red-600">{formatApiError(comments.error)}</p>}
       {focused.isError && <p role="status" className="text-sm text-dx-muted">{t('Bình luận trong liên kết hiện không khả dụng.', 'The linked comment is unavailable.')}</p>}
+      {!thread.comments && !comments.isLoading && !comments.isError && <p className="text-sm text-dx-muted">{t('Chưa có bình luận.', 'No comments yet.')}</p>}
       {grouped.map(row => <article key={row.id} id={'thread-comment-' + row.id}
-        className={`scroll-mt-24 rounded-xl border p-3 ${row.parentId ? 'ml-3 sm:ml-6' : ''} ${row.id === commentId ? 'border-dx-accent' : 'border-dx-line'}`}>
+        className={`min-w-0 scroll-mt-24 px-2 py-2 sm:px-3 ${row.parentId ? 'ml-3 border-l-2 border-dx-line sm:ml-9' : 'border-t border-dx-line'} ${row.id === commentId ? 'rounded-lg bg-dx-accent-soft' : ''}`}>
         {row.status === 'deleted' ? <p className="text-sm text-dx-muted">{t('Bình luận đã được xóa.', 'Comment deleted.')}</p> : (
           <>
-            <div className="flex flex-wrap items-center gap-2 text-sm"><strong>{row.authorName}</strong><DateLabel value={row.createdAt} />
+            <div className="flex flex-wrap items-center gap-2"><DiscussionAvatar name={row.authorName} small />
+              <AuthorLine name={row.authorName} date={row.createdAt} />
               {thread.resolvedCommentId === row.id && <Pill tone="ok">{t('Câu trả lời đã chọn', 'Accepted answer')}</Pill>}</div>
-            <p className="my-2 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{row.body}</p>
-            <Gallery images={row.imagePaths} title={t('Ảnh bình luận', 'Comment images')} compact />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              <Button className="px-2 py-1" onClick={() => void copy(row.id)}><Link2 size={14} />{t('Liên kết', 'Link')}</Button>
-              {canComment && !row.parentId && <Button className="px-2 py-1" onClick={() => setReplyTo(row)}>{t('Trả lời', 'Reply')}</Button>}
-              {access.canWrite && <Button className="px-2 py-1" onClick={() => { setReportedComment(row.id); setDialog('report'); }}>{t('Báo cáo', 'Report')}</Button>}
-              {canComment && row.canEdit && <Button className="px-2 py-1" onClick={() => setEditing(row)}>{t('Sửa', 'Edit')}</Button>}
-              {access.canWrite && row.canEdit && <Button className="px-2 py-1" onClick={() => setDeleting(row)}>{t('Xóa', 'Delete')}</Button>}
+            {row.parentId && !ids.has(row.parentId) && <p className="mt-1 text-xs text-dx-muted">{t('Phản hồi trong cuộc thảo luận', 'Reply in this discussion')}</p>}
+            <p className="my-2 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{row.body}</p>
+            <Gallery sample={!!sample} images={row.imagePaths} title={t('Ảnh bình luận', 'Comment images')} compact />
+            <div className="-ml-2 flex flex-wrap gap-1">
+              {canComment && !row.parentId && <button type="button" className={actionClass} onClick={() => setReplyTo(row)}>
+                <MessageSquare size={14} aria-hidden="true" />{t('Trả lời', 'Reply')}
+              </button>}
               {access.canWrite && thread.canEdit && thread.type === 'question' && thread.resolvedCommentId !== row.id && (
-                <Button className="px-2 py-1" disabled={busy} onClick={() => void action(() => threadsApi.edit(product, thread.id,
-                  { version: thread.version, resolved: true, commentId: row.id }))}>{t('Chọn câu trả lời', 'Accept answer')}</Button>
+                <button type="button" className={actionClass} disabled={busy} onClick={() => void action(() => threadsApi.edit(product, thread.id,
+                  { version: thread.version, resolved: true, commentId: row.id }))}>{t('Chọn câu trả lời', 'Accept answer')}</button>
               )}
-              {access.canModerate && !access.readOnly && <Button className="px-2 py-1" onClick={() =>
-                setReview({ id: thread.id, commentId: row.id, title: row.authorName || '', version: row.version, actions: ['hide'] })}>
-                <ShieldCheck size={14} />{t('Kiểm duyệt', 'Moderate')}</Button>}
+              <DiscussionOptions label={t('Tùy chọn bình luận', 'Comment options')}>
+                <Button variant="ghost" onClick={() => void copy(row.id)}><Link2 size={14} />{t('Sao chép liên kết', 'Copy link')}</Button>
+                {access.canWrite && <Button variant="ghost" onClick={() => { setReportedComment(row.id); setDialog('report'); }}>{t('Báo cáo', 'Report')}</Button>}
+                {canComment && row.canEdit && <Button variant="ghost" onClick={() => setEditing(row)}>{t('Sửa', 'Edit')}</Button>}
+                {access.canWrite && row.canEdit && <Button variant="ghost" onClick={() => setDeleting(row)}>{t('Xóa', 'Delete')}</Button>}
+                {access.canModerate && !access.readOnly && <Button variant="ghost" onClick={() =>
+                  setReview({ id: thread.id, commentId: row.id, title: row.authorName || '', version: row.version, actions: ['hide'] })}>
+                  <ShieldCheck size={14} />{t('Kiểm duyệt', 'Moderate')}</Button>}
+              </DiscussionOptions>
             </div>
           </>
         )}
+        {children.has(row.id) && row.id !== activeParent && <button type="button" className={actionClass} aria-expanded={!isCollapsed(row.id)}
+          onClick={() => setCollapsed(ids => ids.includes(row.id) ? ids.filter(id => id !== row.id) : [...ids, row.id])}>
+          <ChevronDown size={15} className={isCollapsed(row.id) ? '-rotate-90' : ''} aria-hidden="true" />
+          {isCollapsed(row.id) ? t(`Hiện ${children.get(row.id)!.length} phản hồi`, `Show ${children.get(row.id)!.length} replies`) : t('Thu gọn phản hồi', 'Collapse replies')}
+        </button>}
         {replyTo?.id === row.id && <div className="mt-3"><CommentComposer product={product} onCancel={() => setReplyTo(undefined)}
           description={t('Trả lời', 'Reply to') + ' ' + row.authorName} onSubmit={async (body, mediaIds, key) => {
             await threadsApi.reply(product, thread.id, { body, mediaIds, parentId: row.id }, key); done();
@@ -380,7 +451,7 @@ function DiscussionDetail({ scope, product, threadId, commentId, access, onOpen 
           }} /></div>}
       </article>)}
       {comments.hasNextPage && <Button disabled={comments.isFetchingNextPage} onClick={() => void comments.fetchNextPage()}>{t('Tải thêm bình luận', 'Load more comments')}</Button>}
-    </Card>
+    </div>
     {dialog === 'edit' && <Modal open title={t('Sửa bài', 'Edit post')} onClose={() => setDialog(undefined)}>
       <ThreadComposer product={product} access={access} initial={thread} onCancel={() => setDialog(undefined)}
         onSubmit={async draft => { await threadsApi.edit(product, thread.id, { ...draft, version: thread.version }); done(); }} />
@@ -407,8 +478,9 @@ function DiscussionDetail({ scope, product, threadId, commentId, access, onOpen 
   </div>;
 }
 
-export function ThreadWorkspace({ product, threadId, commentId, onOpen }: {
-  product: ThreadApp; threadId?: string; commentId?: string; onOpen: (thread?: string, comment?: string) => void;
+export function ThreadWorkspace({ product, threadId, commentId, sample = false, onSample, onOpen }: {
+  product: ThreadApp; threadId?: string; commentId?: string; sample?: boolean;
+  onSample: (show: boolean) => void; onOpen: (thread?: string, comment?: string) => void;
 }) {
   const t = useAdminT(), lang = useAdminLang(), labels = useThreadLabels();
   const scope = useAuthStore(state => state.session?.obtainedAt) || '';
@@ -417,87 +489,227 @@ export function ThreadWorkspace({ product, threadId, commentId, onOpen }: {
   const [applied, setApplied] = useState('');
   const [type, setType] = useState('');
   const [tag, setTag] = useState('');
-  const [sort, setSort] = useState('new');
+  const [sort, setSort] = useState<'new' | 'activity'>('new');
+  const [compact, setCompact] = useState(false);
+  const [visibleFilters, setVisibleFilters] = useState(false);
   const [compose, setCompose] = useState(false);
   const [tab, setTab] = useState<'feed' | 'moderation' | 'inbox'>('feed');
-  const moderation = tab === 'moderation';
+  const [sampleHelpful, setSampleHelpful] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
+  const [pendingHelpful, setPendingHelpful] = useState<string>();
+  const feedPosition = useRef(0);
+  useEffect(() => {
+    if (threadId) window.scrollTo(0, 0);
+    else if (feedPosition.current) {
+      const frame = requestAnimationFrame(() => window.scrollTo(0, feedPosition.current));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [threadId]);
+  const fixtures = useMemo(() => getThreadSamples(product), [product]);
+  const activeTab = sample ? 'feed' : tab;
   const access = useQuery({ queryKey: ['threads', scope, product, 'access'], queryFn: () => threadsApi.access(product), retry: false });
   const list = useInfiniteQuery({
     queryKey: ['threads', scope, product, 'feed', sort, type, tag, applied], initialPageParam: '',
     queryFn: ({ pageParam }) => threadsApi.list(product, { sort, type: type || undefined, tag: tag || undefined, q: applied || undefined }, pageParam),
-    getNextPageParam: page => page.nextCursor || undefined, enabled: access.isSuccess && !threadId && tab === 'feed',
+    getNextPageParam: page => page.nextCursor || undefined, enabled: access.isSuccess && !threadId && activeTab === 'feed' && !sample,
   });
-  const items = [...new Map(list.data?.pages.flatMap(page => page.items).map(item => [item.id, item])).values()];
+  const items = sample ? fixtures.posts
+    .filter(item => (!type || item.type === type) && (!tag || item.tags.includes(tag)) &&
+      item.title.toLocaleLowerCase().includes(applied.toLocaleLowerCase()))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
+      (sort === 'new' ? b.createdAt.localeCompare(a.createdAt) : b.activityAt.localeCompare(a.activityAt)))
+    : [...new Map(list.data?.pages.flatMap(page => page.items).map(item => [item.id, item])).values()];
+  const filterCount = Number(Boolean(tag)) + Number(Boolean(type));
+  const productName = product === 'city' ? 'SynapseCity' : 'SynapseCity SOS';
+
+  function openSample(show: boolean) {
+    setTab('feed');
+    feedPosition.current = 0;
+    setQ(''); setApplied(''); setTag(''); setType(''); setFeedback(undefined);
+    onSample(show);
+  }
+
+  async function copyLink(id: string) {
+    try {
+      await navigator.clipboard.writeText(new URL(discussionLink(product, id, undefined, sample), window.location.origin).href);
+      setFeedback({ message: t('Đã sao chép liên kết', 'Link copied') });
+    } catch (error) { setFeedback({ message: formatApiError(error), error: true }); }
+  }
+
+  async function toggleHelpful(item: Discussion) {
+    if (sample) {
+      setSampleHelpful(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id]);
+      return;
+    }
+    setPendingHelpful(item.id);
+    setFeedback(undefined);
+    try {
+      await threadsApi.helpful(product, item.id, !item.markedHelpful);
+      await client.invalidateQueries({ queryKey: ['threads', scope, product] });
+    } catch (error) { setFeedback({ message: formatApiError(error), error: true }); }
+    finally { setPendingHelpful(undefined); }
+  }
+
   if (access.isLoading) return <Skeleton className="h-48" />;
   if (!access.data) return <EmptyState icon={<LockKeyhole />} title={t('Thảo luận không khả dụng', 'Discussion unavailable')}
     message={t('Vui lòng liên hệ quản trị viên tổ chức.', 'Please contact your organization admin.')} />;
-  if (threadId) return <DiscussionDetail key={threadId} scope={scope} product={product} threadId={threadId} commentId={commentId}
-    access={access.data} onOpen={onOpen} />;
   const permissions = access.data;
-  return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="text-xl font-semibold">{moderation ? t('Kiểm duyệt thảo luận', 'Discussion moderation') : t('Thảo luận', 'Discussions')}</h2>
-        <p className="text-sm text-dx-muted">{product === 'city' ? 'SynapseCity' : 'SynapseCity SOS'}</p></div>
-      <div className="flex flex-wrap gap-2">
-        {tab !== 'feed' && <Button onClick={() => setTab('feed')}>{t('Về bảng tin', 'Back to feed')}</Button>}
-        {tab !== 'inbox' && <Button onClick={() => setTab('inbox')}>{t('Thông báo', 'Notifications')}</Button>}
-        {access.data.canModerate && !moderation && <Button onClick={() => setTab('moderation')}>
-          <ShieldCheck size={16} />{t('Kiểm duyệt', 'Moderation')}
-        </Button>}
-        {access.data.canWrite && tab === 'feed' && <Button variant="primary" onClick={() => setCompose(true)}><Plus size={16} />{t('Viết bài', 'New post')}</Button>}
+  const countText = (count: number) => t(`${count} bình luận`, `${count} ${count === 1 ? 'comment' : 'comments'}`);
+  const sampleNotice = sample && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dx-line bg-dx-accent-soft px-3 py-1.5 text-sm sm:px-4">
+    <span className="inline-flex items-center gap-2 font-medium"><FlaskConical size={16} aria-hidden="true" />
+      <span>{t('Dữ liệu mẫu', 'Sample data')}<span className="sr-only sm:not-sr-only">{t(' · chỉ xem', ' · read-only')}</span></span>
+    </span>
+    <button className={actionClass} type="button" aria-label={t('Về dữ liệu thật', 'Return to live data')} onClick={() => openSample(false)}>
+      {t('Dữ liệu thật', 'Live data')}
+    </button>
+  </div>;
+  const samplePost = sample && fixtures.posts.find(item => item.id === threadId);
+
+  if (threadId) return <div className="mx-auto max-w-4xl space-y-4">
+    {sampleNotice}
+    <DiscussionDetail key={`${sample}:${threadId}`} scope={scope} product={product} threadId={threadId} commentId={commentId}
+      access={sample ? { ...permissions, canWrite: false, canModerate: false, readOnly: true } : permissions}
+      sample={sample ? { post: samplePost || undefined, comments: fixtures.comments[threadId] ?? [] } : undefined} onOpen={onOpen} />
+  </div>;
+
+  return <section className="mx-auto max-w-6xl space-y-4" aria-label={t('Thảo luận', 'Discussions')}>
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p className="text-sm font-medium text-dx-muted">{productName}</p>
+        <h2 className="text-2xl font-semibold tracking-tight text-dx-fg sm:text-3xl">{t('Thảo luận', 'Discussions')}</h2>
       </div>
-    </div>
-    {moderation && access.data.canModerate ? <ReviewQueue scope={scope} product={product} access={access.data} /> : tab === 'inbox' ? <InboxModule product={product} module="threads" /> : <>
-      {access.data.readOnly && <p role="status" className="rounded-xl bg-dx-subtle p-3 text-sm">{t('Workspace đang ở chế độ chỉ đọc.', 'Workspace is read-only.')}</p>}
-      <Card className="space-y-3 p-3 sm:p-4">
-        <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setApplied(q.trim()); }}>
-          <label className="min-w-40 flex-1 text-sm">{t('Tìm theo tiêu đề', 'Search by title')}
-            <input className={THREAD_FIELD} type="search" maxLength={120} value={q} onChange={event => setQ(event.target.value)} />
-          </label>
-          <Button type="submit"><Search size={16} />{t('Tìm', 'Search')}</Button>
-          <label className="max-w-full text-sm">{t('Loại bài', 'Post type')}
-            <select className={THREAD_FIELD} value={type} onChange={event => setType(event.target.value)}>
-              <option value="">{t('Tất cả loại', 'All types')}</option>
-              {THREAD_TYPE_LIST.map(value => <option value={value} key={value}>{labels[value]}</option>)}
-            </select>
-          </label>
-          <label className="max-w-full text-sm">{t('Chủ đề', 'Topic')}
-            <select className={THREAD_FIELD} value={tag} onChange={event => setTag(event.target.value)}>
-              <option value="">{t('Tất cả chủ đề', 'All topics')}</option>
-              {access.data.tags.map(value => <option value={value.id} key={value.id}>{value[lang]}</option>)}
-            </select>
-          </label>
-        </form>
-        <div className="flex flex-wrap gap-2">
-          <Button aria-pressed={sort === 'new'} variant={sort === 'new' ? 'primary' : 'ghost'} onClick={() => setSort('new')}>{t('Mới đăng', 'Newest')}</Button>
-          <Button aria-pressed={sort === 'activity'} variant={sort === 'activity' ? 'primary' : 'ghost'} onClick={() => setSort('activity')}>{t('Có cập nhật', 'Recently active')}</Button>
-          <Button onClick={() => void list.refetch()} disabled={list.isFetching}>{t('Làm mới bài đăng', 'Refresh posts')}</Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {!sample && <Button className="min-h-11" variant="ghost" onClick={() => openSample(true)}><FlaskConical size={16} />{t('Xem dữ liệu mẫu', 'View sample data')}</Button>}
+        {permissions.canWrite && !sample && activeTab === 'feed' && <Button className="min-h-11" variant="primary" onClick={() => setCompose(true)}><Plus size={16} />{t('Viết bài', 'New post')}</Button>}
+      </div>
+    </header>
+    {sampleNotice}
+    {!sample && <nav aria-label={t('Điều hướng thảo luận', 'Discussion navigation')} className="flex flex-wrap gap-x-4 border-b border-dx-line">
+      {([
+        { id: 'feed', label: t('Bảng tin', 'Feed'), icon: LayoutList },
+        { id: 'inbox', label: t('Thông báo', 'Notifications'), icon: Bell },
+        ...(permissions.canModerate ? [{ id: 'moderation', label: t('Kiểm duyệt', 'Moderation'), icon: ShieldCheck }] : []),
+      ] as const).map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={activeTab === id ? 'page' : undefined}
+        onClick={() => setTab(id as typeof tab)}
+        className={`inline-flex min-h-11 items-center gap-2 border-b-2 px-1 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-dx-accent ${activeTab === id ? 'border-dx-accent text-dx-accent' : 'border-transparent text-dx-muted hover:text-dx-fg'}`}>
+        <Icon size={16} aria-hidden="true" />{label}
+      </button>)}
+    </nav>}
+    {activeTab === 'moderation' && permissions.canModerate ? <ReviewQueue scope={scope} product={product} access={permissions} />
+      : activeTab === 'inbox' ? <InboxModule product={product} module="threads" /> :
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_15rem]">
+        <div className="min-w-0 space-y-3">
+          {permissions.readOnly && !sample && <p role="status" className="rounded-xl bg-dx-subtle p-3 text-sm">{t('Workspace đang ở chế độ chỉ đọc.', 'Workspace is read-only.')}</p>}
+          <div className="space-y-2 rounded-xl border border-dx-line bg-dx-surface p-3">
+            <form className="flex min-w-0 items-center gap-2" role="search" onSubmit={event => { event.preventDefault(); setApplied(q.trim()); }}>
+              <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg bg-dx-subtle px-3 text-dx-muted focus-within:outline-2 focus-within:outline-dx-accent">
+                <Search size={17} className="shrink-0" aria-hidden="true" />
+                <span className="sr-only">{t('Tìm theo tiêu đề', 'Search by title')}</span>
+                <input className="w-full min-w-0 bg-transparent py-2 text-sm text-dx-fg outline-none" type="search"
+                  placeholder={t('Tìm theo tiêu đề', 'Search by title')} maxLength={120} value={q}
+                  onChange={event => { setQ(event.target.value); if (!event.target.value) setApplied(''); }} />
+              </label>
+              <Button type="submit" className="min-h-11">{t('Tìm', 'Search')}</Button>
+            </form>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg bg-dx-subtle p-0.5" aria-label={t('Sắp xếp bài', 'Sort posts')}>
+                {(['new', 'activity'] as const).map(option => <button type="button" key={option} aria-pressed={sort === option}
+                  className={`min-h-10 rounded-md px-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-dx-accent ${sort === option ? 'bg-dx-surface text-dx-fg shadow-sm' : 'text-dx-muted'}`}
+                  onClick={() => setSort(option)}>{option === 'new' ? t('Mới đăng', 'Newest') : t('Có cập nhật', 'Recently active')}</button>)}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <button type="button" className={`${actionClass} min-w-11 justify-center`} aria-expanded={visibleFilters} onClick={() => setVisibleFilters(value => !value)}>
+                  <SlidersHorizontal size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">{t('Lọc', 'Filters')}</span>{filterCount > 0 ? `(${filterCount})` : ''}
+                </button>
+                <button type="button" className={`${actionClass} min-w-11 justify-center`} aria-pressed={compact} onClick={() => setCompact(value => !value)}>
+                  <LayoutList size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">{t('Thu gọn', 'Compact')}</span>
+                </button>
+              </div>
+            </div>
+            {visibleFilters && <div className="grid grid-cols-2 gap-2 border-t border-dx-line pt-2">
+              <label className="min-w-0 text-sm">{t('Loại bài', 'Post type')}
+                <select className={THREAD_FIELD} value={type} onChange={event => setType(event.target.value)}>
+                  <option value="">{t('Tất cả loại', 'All types')}</option>
+                  {THREAD_TYPE_LIST.map(value => <option value={value} key={value}>{labels[value]}</option>)}
+                </select>
+              </label>
+              <label className="min-w-0 text-sm">{t('Chủ đề', 'Topic')}
+                <select className={THREAD_FIELD} value={tag} onChange={event => setTag(event.target.value)}>
+                  <option value="">{t('Tất cả chủ đề', 'All topics')}</option>
+                  {permissions.tags.map(value => <option value={value.id} key={value.id}>{value[lang]}</option>)}
+                </select>
+              </label>
+            </div>}
+          </div>
+
+          {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-sm text-red-600' : 'text-sm text-dx-muted'}>{feedback.message}</p>}
+          {!sample && list.isLoading && <Skeleton className="h-40" />}
+          {!sample && list.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600">
+            {formatApiError(list.error)} <Button onClick={() => void list.refetch()}>{t('Thử lại', 'Retry')}</Button>
+          </div>}
+          {(sample || list.isSuccess) && !items.length && <EmptyState icon={<MessageSquare />}
+            title={applied || filterCount ? t('Không tìm thấy bài phù hợp', 'No matching discussions') : t('Chưa có bài thảo luận', 'No discussions yet')}
+            action={applied || filterCount ? <Button onClick={() => { setQ(''); setApplied(''); setTag(''); setType(''); }}>{t('Xóa bộ lọc', 'Clear filters')}</Button> : undefined} />}
+          {!!items.length && <div className="divide-y divide-dx-line overflow-hidden rounded-xl border border-dx-line bg-dx-surface">
+            {items.map(item => {
+              const href = discussionLink(product, item.id, undefined, sample);
+              const marked = sample ? sampleHelpful.includes(item.id) : item.markedHelpful;
+              const photo = item.imagePaths[0];
+              function open(event: MouseEvent<HTMLAnchorElement>) {
+                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                feedPosition.current = window.scrollY;
+                onOpen(item.id);
+              }
+              return <article key={item.id} className={`min-w-0 px-3 py-3 sm:px-5 ${item.pinned ? 'bg-dx-accent-soft/45' : ''}`}>
+                <div className="flex items-start gap-2.5 sm:gap-3">
+                  <DiscussionAvatar name={item.authorName} small={compact} />
+                  <div className="min-w-0 flex-1">
+                    <AuthorLine name={item.authorName} date={sort === 'activity' ? item.activityAt : item.createdAt} />
+                    <div className="mt-1.5 flex gap-2 sm:gap-3">
+                      <div className="min-w-0 flex-1">
+                        <h3 className={`font-semibold leading-snug text-dx-fg [overflow-wrap:anywhere] ${compact ? 'text-[15px]' : 'text-base sm:text-lg'}`}>
+                          <a className="rounded-sm hover:text-dx-accent focus-visible:outline-2 focus-visible:outline-dx-accent" href={href} onClick={open}>{item.title}</a>
+                        </h3>
+                        {!compact && <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-sm leading-relaxed text-dx-muted [overflow-wrap:anywhere]">{item.body}</p>}
+                        <div className="mt-2"><ThreadBadges item={item} tags={permissions.tags} /></div>
+                      </div>
+                      {photo && <a href={href} onClick={open} aria-label={t('Mở bài có ảnh', 'Open post with photos')}
+                        className={`relative block shrink-0 overflow-hidden rounded-lg bg-dx-subtle focus-visible:outline-2 focus-visible:outline-dx-accent ${compact ? 'size-12 sm:size-14' : 'size-16 sm:size-24'}`}>
+                        <DiscussionImage sample={sample} path={photo.thumbnail} alt="" className="h-full w-full object-cover" />
+                        {item.imagePaths.length > 1 && <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1 text-xs text-white">+{item.imagePaths.length - 1}</span>}
+                      </a>}
+                    </div>
+                    <div className="-ml-2 mt-1 flex flex-wrap items-center gap-x-1 sm:gap-x-3">
+                      <a href={href} onClick={open} className={actionClass}><MessageSquare size={16} aria-hidden="true" />{countText(item.comments)}</a>
+                      <button type="button" className={actionClass} aria-pressed={marked} disabled={(!sample && !permissions.canWrite) || !!pendingHelpful}
+                        onClick={() => void toggleHelpful(item)}><ThumbsUp size={16} aria-hidden="true" className={marked ? 'text-dx-accent' : ''} />
+                        {item.helpful + Number(sample && marked)} {t('hữu ích', 'helpful')}
+                      </button>
+                      <button type="button" className={actionClass} onClick={() => void copyLink(item.id)} title={t('Sao chép liên kết', 'Copy link')}>
+                        <Link2 size={16} aria-hidden="true" /><span className="sr-only">{t('Sao chép liên kết', 'Copy link')}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>;
+            })}
+          </div>}
+          {!sample && list.hasNextPage && <Button className="min-h-11" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{t('Tải thêm', 'Load more')}</Button>}
         </div>
-      </Card>
-      {list.isLoading && <Skeleton className="h-32" />}
-      {list.isError && <p role="alert" className="text-sm text-red-600">{formatApiError(list.error)}</p>}
-      {list.isSuccess && !items.length && <EmptyState icon={<MessageSquare />} title={t('Chưa có bài thảo luận', 'No discussions yet')} />}
-      {items.map(item => <Card key={item.id} className="space-y-2 p-4 sm:p-5">
-        <ThreadBadges item={item} tags={access.data.tags} />
-        <a className="block text-lg font-semibold text-dx-fg hover:text-dx-accent [overflow-wrap:anywhere]"
-          href={discussionLink(product, item.id)} onClick={event => {
-            if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-              event.preventDefault(); onOpen(item.id);
-            }
-          }}>{item.title}</a>
-        <p className="flex flex-wrap items-center gap-2 text-xs"><strong>{item.authorName}</strong>
-          <DateLabel value={sort === 'activity' ? item.activityAt : item.createdAt} /></p>
-        <p className="line-clamp-3 whitespace-pre-wrap text-sm text-dx-muted [overflow-wrap:anywhere]">{item.body}</p>
-        <Gallery images={item.imagePaths} title={item.title} compact />
-        <p className="flex flex-wrap items-center gap-4 text-xs text-dx-muted">
-          <span className="inline-flex items-center gap-1"><MessageSquare size={14} />{item.comments} {t('bình luận', 'comments')}</span>
-          <span className="inline-flex items-center gap-1"><ThumbsUp size={14} />{item.helpful} {t('hữu ích', 'helpful')}</span>
-          {!!item.imagePaths.length && <span className="inline-flex items-center gap-1"><Image size={14} />{item.imagePaths.length}</span>}
-        </p>
-      </Card>)}
-      {list.hasNextPage && <Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{t('Tải thêm', 'Load more')}</Button>}
-    </>}
-    {compose && <Modal open title={t('Viết bài thảo luận', 'New discussion')} onClose={() => setCompose(false)}>
+        <aside className="hidden min-w-0 space-y-3 xl:block" aria-label={t('Chủ đề thảo luận', 'Discussion topics')}>
+          <div className="rounded-xl border border-dx-line bg-dx-surface p-3">
+            <h3 className="mb-2 px-2 text-sm font-semibold text-dx-fg">{t('Chủ đề', 'Topics')}</h3>
+            <ul>
+              {[{ id: '', label: t('Tất cả chủ đề', 'All topics') }, ...permissions.tags.map(item => ({ id: item.id, label: item[lang] }))].map(item => <li key={item.id}>
+                <button type="button" className={`w-full text-left ${actionClass} ${tag === item.id ? 'bg-dx-accent-soft text-dx-accent' : ''}`}
+                  aria-pressed={tag === item.id} onClick={() => setTag(item.id)}>{item.label}</button>
+              </li>)}
+            </ul>
+          </div>
+        </aside>
+      </div>}
+    {compose && !sample && <Modal open title={t('Viết bài thảo luận', 'New discussion')} onClose={() => setCompose(false)}>
       <ThreadComposer product={product} access={permissions} onCancel={() => setCompose(false)} onSubmit={async (draft, key) => {
         const created = await threadsApi.create(product, draft, key);
         void client.invalidateQueries({ queryKey: ['threads', scope, product, 'feed'] });
@@ -505,5 +717,5 @@ export function ThreadWorkspace({ product, threadId, commentId, onOpen }: {
         onOpen(created.id);
       }} />
     </Modal>}
-  </div>;
+  </section>;
 }

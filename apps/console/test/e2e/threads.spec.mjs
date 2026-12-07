@@ -66,3 +66,75 @@ test('City discussion uses the workspace shell and keeps posts and PARA links ou
     await h.close();
   }
 });
+
+test('sample discussions show photos and collapsible replies on desktop and mobile without live data calls', async ({ page }) => {
+  const discussionRequests = [];
+  let product = 'city';
+  await page.addInitScript(() => localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({
+    accessToken: 'sample-viewer', refreshToken: '', obtainedAt: new Date().toISOString(),
+  })));
+  await page.route('**/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/management/context')) return route.fulfill({ json: {
+      user: { id: 'sample-user', email: 'workspace@example.invalid' }, tenant: 'qa', roles: ['member'],
+    } });
+    if (path.endsWith('/workspaces/access')) return route.fulfill({ json: {
+      products: ['city', 'sos'], productRoles: { city: ['viewer'], sos: ['viewer'] },
+      modules: [], organizationModules: [], threadProducts: ['city', 'sos'], isOrganizationAdmin: false,
+    } });
+    if (path.startsWith('/v1/capabilities/threads/')) {
+      if (!path.endsWith('/access')) discussionRequests.push([route.request().method(), path]);
+      else return route.fulfill({ json: { canWrite: true, canModerate: true, readOnly: false, tags: product === 'city' ?
+        [{ id: 'reports', vi: 'Phản ánh', en: 'Service requests' }, { id: 'infrastructure', vi: 'Hạ tầng', en: 'Infrastructure' }] :
+        [{ id: 'logistics', vi: 'Hậu cần', en: 'Logistics' }, { id: 'sitrep', vi: 'SITREP', en: 'SITREP' }] } });
+    }
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto('/workspace?product=city&page=city-common-workspace&section=threads&threadView=sample');
+  await expect(page.getByText(/Dữ liệu mẫu|Sample data/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Viết bài|New post/ })).toHaveCount(0);
+  const pinned = page.getByRole('article').filter({ hasText: 'Lịch kiểm tra tủ điện và đèn chiếu sáng tuần này' });
+  await expect(pinned.getByText(/Đã ghim|Pinned/)).toBeVisible();
+  await expect(pinned.locator('img')).toHaveJSProperty('complete', true);
+  expect(await pinned.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+  if (process.env.SYNAPSE_THREAD_VISUALS) await page.screenshot({ path: process.env.SYNAPSE_THREAD_VISUALS + '/city-feed.png' });
+  await page.getByRole('button', { name: /Có cập nhật|Recently active/ }).click();
+  await expect(page.getByRole('article').nth(1).getByRole('heading')).toHaveText('Gộp hai phản ánh trùng vị trí sau khi đã phân công?');
+  await page.getByRole('button', { name: /Mới đăng|Newest/ }).click();
+  await page.getByRole('button', { name: /^(Thu gọn|Compact)$/ }).click();
+  await expect(pinned.getByText(/Đội Hạ tầng kiểm tra/)).toHaveCount(0);
+  const count = pinned.getByRole('button', { name: /18 (hữu ích|helpful)/ });
+  await count.click();
+  await expect(pinned.getByRole('button', { name: /19 (hữu ích|helpful)/ })).toHaveAttribute('aria-pressed', 'true');
+  await pinned.getByRole('link', { name: /3 (bình luận|comments)/ }).click();
+  await page.getByRole('button', { name: /Mở ảnh 1|Open image 1/ }).click();
+  const photoDialog = page.getByRole('dialog', { name: 'Lịch kiểm tra tủ điện và đèn chiếu sáng tuần này' });
+  await expect(photoDialog.locator('img')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(photoDialog).toHaveCount(0);
+  const reply = page.getByText(/Cảm ơn Duy\. Nhờ bạn cập nhật/);
+  await expect(reply).toBeVisible();
+  await page.getByRole('button', { name: /Thu gọn phản hồi|Collapse replies/ }).click();
+  await expect(reply).toHaveCount(0);
+  await page.getByRole('button', { name: /Hiện 1 phản hồi|Show 1 replies/ }).click();
+  await expect(reply).toBeVisible();
+
+  product = 'sos';
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workspace?product=sos&page=sos-common-workspace&section=threads&threadView=sample');
+  await expect(page.getByRole('link', { name: 'Kiểm đếm thiết bị liên lạc cho buổi diễn tập' })).toBeVisible();
+  await expect(page.getByText('Lịch kiểm tra tủ điện và đèn chiếu sáng tuần này')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.SYNAPSE_THREAD_VISUALS) await page.screenshot({ path: process.env.SYNAPSE_THREAD_VISUALS + '/sos-mobile.png' });
+  await page.getByRole('button', { name: /^(Lọc|Filters)$/ }).click();
+  await page.getByRole('combobox', { name: /Loại bài|Post type/ }).selectOption('question');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Cách cập nhật SITREP nếu hiện trường mất kết nối?' }).click();
+  await expect(page.getByText(/Câu trả lời đã chọn|Accepted answer/)).toBeVisible();
+  expect(discussionRequests).toEqual([]);
+  await page.getByRole('button', { name: /Về dữ liệu thật|Return to live data/ }).click();
+  await expect(page).not.toHaveURL(/threadView=sample/);
+  await expect.poll(() => discussionRequests.length).toBeGreaterThan(0);
+});

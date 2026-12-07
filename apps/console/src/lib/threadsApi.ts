@@ -34,10 +34,11 @@ const base = (product: ThreadApp) => `/v1/capabilities/threads/${product}`;
 const itemPath = (product: ThreadApp, id: string) => `${base(product)}/${encodeURIComponent(id)}`;
 const commentPath = (product: ThreadApp, id: string, comment: string) => `${itemPath(product, id)}/comments/${encodeURIComponent(comment)}`;
 
-export function discussionLink(product: ThreadApp, id?: string, comment?: string) {
+export function discussionLink(product: ThreadApp, id?: string, comment?: string, sample = false) {
   const search = new URLSearchParams({ product, page: `${product}-common-workspace`, section: 'threads' });
   if (id) search.set('thread', id);
   if (comment) search.set('comment', comment);
+  if (sample) search.set('threadView', 'sample');
   return `/workspace?${search}`;
 }
 

@@ -17,6 +17,16 @@ Người dùng mở SynapseCity hoặc SynapseCity SOS trong SynapseDX rồi ch�
 
 City bắt đầu với các nhãn **Phản ánh**, **Hạ tầng** và **Môi trường**. SOS bắt đầu với **Hiện trường**, **Hậu cần**, **Điều phối** và **SITREP**. Người kiểm duyệt có thể đổi tên hoặc ngừng nhận bài mới cho nhãn. Các bài cũ vẫn giữ nhãn đã gắn.
 
+## Bố cục bảng tin và bộ dữ liệu mẫu
+
+Bảng tin dùng một danh sách liền, mỗi bài có tác giả, thời gian, nhãn, trạng thái và ảnh thu nhỏ. Thao tác bình luận, đánh dấu hữu ích và sao chép liên kết đặt ngay dưới bài. Nút **Thu gọn** giảm chiều cao bảng tin khi cần lướt nhiều bài. Trên màn hình rộng có danh sách chủ đề bên cạnh, còn màn hình nhỏ dùng nút **Lọc**.
+
+Trang chi tiết đặt phản hồi dưới bình luận gốc và cho phép thu gọn nhánh. Liên kết tới phản hồi mở nhánh chứa phản hồi đó. Thao tác ít dùng nằm trong **Tùy chọn**, còn bình luận và tham chiếu PARA xuất hiện trực tiếp trên bài.
+
+**Xem dữ liệu mẫu** mở năm bài giả lập cho mỗi ứng dụng, có ảnh minh họa, bài ghim, bài đã khóa và câu hỏi đã chọn câu trả lời. Chế độ này kiểm tra quyền mở Thảo luận nhưng đọc nội dung mẫu tại trình duyệt. Các lượt đánh dấu hữu ích chỉ dùng trong phiên xem mẫu.
+
+Quyết định giao diện tham khảo cách Reddit tách sắp xếp và chế độ xem thu gọn, cùng cách X đặt nút phản hồi và nhóm các cuộc hội thoại. [Sắp xếp trên Reddit](https://support.reddithelp.com/hc/en-us/articles/19695706914196-What-filters-and-sorts-are-available) · [Chế độ thu gọn trên Reddit](https://support.reddithelp.com/hc/en-us/articles/38922264026260-Changelog-July-1-2025) · [Hội thoại trên X](https://help.x.com/en/using-x/x-conversations)
+
 ## Phân quyền và kiểm duyệt
 
 | Quyền trên ứng dụng | Hành động |
