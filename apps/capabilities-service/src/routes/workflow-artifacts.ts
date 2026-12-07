@@ -1859,7 +1859,7 @@ export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConf
   app.get(base, handler(async (req, res) => {
     const { principal, client } = await artifactReadContext(req, config);
     const pagination = parsePagination(req, config.maxPageSize);
-    const where = isAdmin(principal) ? undefined : { tenant: principal.tenantKey };
+    const where = isAdmin(principal) && req.query.scope !== 'organization' ? undefined : { tenant: principal.tenantKey };
     const result = await queryDocuments<WorkflowArtifactRecord>(client, ARTIFACT_COLLECTION, {
       ...(where ? { where } : {}),
       orderBy: { field: 'updatedAt', direction: 'desc' },

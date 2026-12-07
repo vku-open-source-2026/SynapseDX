@@ -7,6 +7,8 @@ import {
   Archive, BookOpen, ChevronDown, ChevronRight, Database, Download, File as FileIcon, FileText, Folder,
   FolderInput, FolderOpen, FolderPlus, Link as LinkIcon, Lock, MessageSquare, Pin, Search, Share2, Upload,
 } from 'lucide-react';
+import { PARA_WORKFLOW_LIBRARY } from '../../../../../capabilities-service/src/para-layout';
+import { ParaWorkflowLibrary } from '../../../components/workspaces/ParaWorkflowLibrary';
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { downloadParaItem, ParaItemPreview, type ParaSourceItem } from '../../../components/workspaces/ParaItemPreview';
@@ -86,7 +88,7 @@ const KIND_META = {
 
 const roots: Record<ParaBucket, { label: string; description: string }> = {
   projects: { label: 'Dự án', description: 'Hồ sơ và dữ liệu của các dự án đang thực hiện.' },
-  areas: { label: 'Vận hành', description: 'Dữ liệu nghiệp vụ và báo cáo theo dõi thường xuyên.' },
+  areas: { label: 'Vận hành', description: 'Workflow, dữ liệu nghiệp vụ và báo cáo theo dõi thường xuyên.' },
   resources: { label: 'Tài nguyên', description: 'Wiki, hướng dẫn, biểu mẫu và tài liệu dùng chung.' },
   archive: { label: 'Lưu trữ', description: 'Hồ sơ đã kết thúc và bản chụp đã niêm phong.' },
 };
@@ -155,7 +157,8 @@ function FolderTree({ nodes, active, onSelect, canSelect, renderLink }: {
           (selected ? 'bg-dx-accent-soft font-semibold text-dx-fg' : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg') +
           (canSelect(node) ? '' : ' opacity-65');
         const title = <><Icon size={15} aria-hidden="true" className="shrink-0" /><span className="min-w-0 flex-1 break-words">{label}</span>
-          <span className="shrink-0 text-xs tabular-nums text-dx-muted" aria-label={`${node.count} mục`}>{node.count}</span></>;
+          {node.id !== PARA_WORKFLOW_LIBRARY &&
+            <span className="shrink-0 text-xs tabular-nums text-dx-muted" aria-label={`${node.count} mục`}>{node.count}</span>}</>;
         return <li key={node.id}>
           <div className="flex items-center gap-0.5">
             {hasChildren ? <button type="button" onClick={() => setExpanded(previous => ({ ...previous, [node.id]: !open }))}
@@ -269,6 +272,7 @@ export function DriveModule({
   });
   const nodes = directory.data?.nodes ?? [];
   const currentFolder = nodes.find(node => node.id === folderId);
+  const isWorkflowLibrary = !assetKey && currentFolder?.id === PARA_WORKFLOW_LIBRARY;
   const activeItem = directory.data?.items?.find(item => itemKey(item) === assetKey);
   const personalNodes = nodes.filter(node => node.source === 'personal');
   const commonNodes = nodes.filter(node => node.source !== 'personal');
@@ -530,7 +534,7 @@ export function DriveModule({
           <Button type="button" onClick={() => chooseAction({ type: 'linkThread' })}><LinkIcon size={16} /> Dán liên kết thảo luận</Button>}
         {folderId === MINE && canUploadPersonal ?
           <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'uploadPersonal' })}><Upload size={16} /> Tải tệp riêng lên</Button> :
-          canUpload && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> Tải tệp lên</Button>}
+          canUpload && !isWorkflowLibrary && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> Tải tệp lên</Button>}
       </div>
     </header>
     {directory.isPending ? <Skeleton /> : directory.isError ? <div role="alert" className="rounded-xl border border-dx-line p-4">
@@ -586,9 +590,9 @@ export function DriveModule({
                   : currentFolder.description && <p className="text-sm text-dx-muted">{currentFolder.description}</p>}
               </div>
               <div className="flex flex-wrap items-center gap-1">
-                <Button type="button" variant="ghost" disabled={Boolean(folderDownload)} onClick={() => void exportFolder(currentFolder)}>
+                {!isWorkflowLibrary && <Button type="button" variant="ghost" disabled={Boolean(folderDownload)} onClick={() => void exportFolder(currentFolder)}>
                   <Download size={15} /> {folderDownload ? (folderDownload.total ? `Đang tải ${folderDownload.done}/${folderDownload.total}…` : 'Đang chuẩn bị…') : 'Tải thư mục (.zip)'}
-                </Button>
+                </Button>}
                 {currentFolder.source !== 'personal' &&
                   <Button type="button" variant="ghost" onClick={() => void copyLink(currentFolder.id)}><LinkIcon size={14} /> Sao chép liên kết</Button>}
                 {currentFolder.canRename && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'rename', folder: currentFolder })}>Đổi tên</Button>}
@@ -597,7 +601,7 @@ export function DriveModule({
                 {currentFolder.canDelete && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'deleteFolder', folder: currentFolder })}>Xóa</Button>}
               </div>
             </div>}
-            <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+            {!isWorkflowLibrary && <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
               event.preventDefault();
               setSearch(searchText.trim());
               setOffset(0);
@@ -614,14 +618,16 @@ export function DriveModule({
                 </select>
               </div>
               {search && <Button variant="ghost" type="button" onClick={() => { setSearch(''); setSearchText(''); }}>Xóa tìm kiếm</Button>}
-            </form>
+            </form>}
           </>}
         </div>
         <div className="min-w-0 p-4">
-          {!assetKey && currentFolder && currentFolder.source !== 'personal' && !directory.isPlaceholderData &&
+          {!assetKey && !isWorkflowLibrary && currentFolder && currentFolder.source !== 'personal' && !directory.isPlaceholderData &&
             <div className="mb-4"><ParaAssistant key={storageScope + currentFolder.id} scope={{ folderId: currentFolder.id }}
               href={linkHref} onOpen={go} /></div>}
-          {assetKey ? (
+          {isWorkflowLibrary && !directory.isPlaceholderData ? (
+            <ParaWorkflowLibrary product={productScope} identity={storageScope} />
+          ) : assetKey ? (
             directory.isPlaceholderData ? <Skeleton /> : activeItem ? <>
               <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -689,7 +695,7 @@ export function DriveModule({
                     <span className="block break-words text-sm font-semibold text-dx-fg">{folderName(node)}</span>
                     {node.id === 'root:' + node.para && <span className="mt-1 block text-xs text-dx-muted">{roots[node.para].description}</span>}
                   </span>
-                  <span className="shrink-0 text-xs tabular-nums text-dx-muted">{node.count} mục</span>
+                  {node.id !== PARA_WORKFLOW_LIBRARY && <span className="shrink-0 text-xs tabular-nums text-dx-muted">{node.count} mục</span>}
                 </a>
               </li>)}
             </ul>}

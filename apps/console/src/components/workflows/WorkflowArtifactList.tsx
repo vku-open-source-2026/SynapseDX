@@ -31,6 +31,7 @@ export function WorkflowArtifactList({
   disabled,
   selectedId,
   onSelect,
+  emptyMessage,
 }: {
   items: WorkflowArtifactSummary[];
   total: number;
@@ -38,6 +39,7 @@ export function WorkflowArtifactList({
   disabled?: boolean;
   selectedId?: string;
   onSelect: (id: string) => void;
+  emptyMessage?: string;
 }) {
   const t = useAdminT();
   const [query, setQuery] = useState('');
@@ -66,7 +68,7 @@ export function WorkflowArtifactList({
         <EmptyState
           icon={<Workflow size={28} aria-hidden="true" />}
           title={t('Chưa có quy trình nào được lưu', 'No saved workflow artifacts')}
-          message={t('Hãy nhập gói JSON hoặc chụp bản sao một quy trình ở phía trên.', 'Import an exported workflow bundle or snapshot a workflow above.')}
+          message={emptyMessage ?? t('Hãy nhập gói JSON hoặc chụp bản sao một quy trình ở phía trên.', 'Import an exported workflow bundle or snapshot a workflow above.')}
         />
       </div>
     );

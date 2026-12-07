@@ -441,6 +441,11 @@ test('workflow artifacts enforce tenant isolation and owner-only mutation', asyn
     const adminList = await call(harness, '/v1/capabilities/workflow-artifacts', { apiKey: 'service-key' });
     assert.equal(adminList.status, 200);
     assert.equal(adminList.body.total, 1);
+    const organizationList = await call(harness, '/v1/capabilities/workflow-artifacts?scope=organization', { apiKey: 'service-key' });
+    assert.equal(organizationList.status, 200);
+    assert.equal(organizationList.body.total, 0);
+    const ownerLibrary = await call(harness, '/v1/capabilities/workflow-artifacts?scope=organization', { token: 'peer-token' });
+    assert.deepEqual(ownerLibrary.body.items.map((item: { id: string }) => item.id), [id]);
     const adminPut = await call(harness, `/v1/capabilities/workflow-artifacts/${id}`, {
       method: 'PUT',
       apiKey: 'service-key',

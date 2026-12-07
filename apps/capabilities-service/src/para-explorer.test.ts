@@ -317,3 +317,18 @@ test('PARA answers from the selected tree, rechecks document ACL and returns age
     }, 'read-token')).status, 404);
   } finally { await h.close(); }
 });
+
+test('the workflow library is a system folder directly under PARA Operations', async () => {
+  const h = await startHarness();
+  try {
+    const tree = await api(h, '/v1/capabilities/para/tree?nodeId=root%3Aareas&scope=direct', { token: 'admin-token' });
+    assert.equal(tree.status, 200);
+    assert.equal(tree.body.nodes.find((node: any) => node.id === 'root:areas')?.name, 'Vận hành');
+    const library = tree.body.nodes.find((node: any) => node.id === 'area:workflows');
+    assert.equal(library?.name, 'Thư viện workflow');
+    assert.equal(library?.parentId, 'root:areas');
+    assert.equal(library?.para, 'areas');
+    assert.equal(library?.canDeposit, false);
+    assert.equal((await api(h, '/v1/capabilities/para/tree?nodeId=area%3Aworkflows', { token: 'admin-token' })).status, 200);
+  } finally { await h.close(); }
+});

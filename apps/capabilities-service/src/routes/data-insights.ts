@@ -15,6 +15,7 @@ import { Express } from 'express';
 import type { SynapseOneClient } from '@synapseone/sdk';
 import type { CallerPrincipal } from '../auth';
 import type { ParaAnswer, ParaCitation } from '../para-assistant-contract';
+import { PARA_WORKFLOW_LIBRARY } from '../para-layout';
 import { generateAnswer, lexicalScore, tokenize } from '../rag';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
@@ -937,7 +938,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   }
 
   const paraRoots: Record<ParaBucket, string> = {
-    projects: 'Dự án', areas: 'Lĩnh vực', resources: 'Tài nguyên', archive: 'Lưu trữ',
+    projects: 'Dự án', areas: 'Vận hành', resources: 'Tài nguyên', archive: 'Lưu trữ',
   };
   const personalFolder = 'personal:mine';
   const pinnedFolder = 'personal:pins';
@@ -1406,7 +1407,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       if (!hasCommonAccess && node.source !== 'personal' && node.id !== 'root:resources' && node.id !== memberSharesFolder) return;
       const custom = customById.get(node.id);
       const canManage = canWrite && !!custom && (isTenantAdmin(principal) || custom.createdBy === principal.subject);
-      const canDeposit = canWrite && node.source !== 'personal' && !/^(wiki|path):/.test(node.id);
+      const canDeposit = canWrite && node.id !== PARA_WORKFLOW_LIBRARY && node.source !== 'personal' && !/^(wiki|path):/.test(node.id);
       treeNodes.push({ ...node, parentId: node.parentId ?? (node.id.startsWith('root:') || node.source === 'personal' ? undefined : `root:${node.para}`),
         count: 0, directCount: 0, canManage, canRename: canManage, canDelete: canManage, canDeposit,
         canReceiveShare: Boolean(identity) && (canDeposit || node.id === memberSharesFolder) });
@@ -1435,6 +1436,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
 
     // [A] Areas branches (Core + optional City/SOS app spaces + Org Units)
+    addNode({ id: PARA_WORKFLOW_LIBRARY, para: 'areas', name: 'Thư viện workflow', source: 'system' });
     addNode({ id: 'area:app:core', para: 'areas', name: 'Dữ liệu vận hành Lõi (DX Core)', source: 'app' });
     if (allItems.some(item => item.paraNodeId === 'area:app:city') || customNodes.some(node => node.parentId === 'area:app:city')) {
       addNode({ id: 'area:app:city', para: 'areas', name: 'SynapseCity', source: 'app' });
