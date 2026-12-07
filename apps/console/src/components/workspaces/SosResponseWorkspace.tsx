@@ -238,7 +238,10 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
     },
   });
   if (read.isPending) return <Skeleton className="h-36" />;
-  if (read.isError) return <p role="alert">{formatApiError(read.error, 'Không mở được sự kiện SOS.')}</p>;
+  if (read.isError) return <div className="space-y-2">
+    <p role="alert">{formatApiError(read.error, 'Không mở được sự kiện SOS.')}</p>
+    <Button onClick={() => void read.refetch()} disabled={read.isFetching}>Thử tải lại sự kiện</Button>
+  </div>;
   const state = read.data;
   const act: Act = (work, command, body = {}) => action.mutate({ work, command, body });
   const closed = end.has(state.event.status || '');
@@ -295,7 +298,10 @@ export function SosResponseWorkspace({ eventId, scope, onChange }: { eventId?: s
       </label>
       {events.hasNextPage && <Button disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>Tải thêm sự kiện</Button>}
     </div>
-    {events.isError && <p role="alert">{formatApiError(events.error, 'Không tải được danh sách sự kiện.')}</p>}
+    {events.isError && <div className="space-y-2">
+      <p role="alert">{formatApiError(events.error, 'Không tải được danh sách sự kiện.')}</p>
+      <Button onClick={() => void events.refetch()} disabled={events.isFetching}>Thử tải lại danh sách</Button>
+    </div>}
     {eventId ? <ResponseCase key={eventId} id={eventId} scope={scope} />
       : events.isPending ? <Skeleton className="h-28" /> : <EmptyState title="Chọn một sự kiện" message="Soạn kế hoạch hoặc xem báo cáo thiệt hại của sự kiện." />}
   </div>;

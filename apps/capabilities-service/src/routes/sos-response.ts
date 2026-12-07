@@ -8,7 +8,7 @@ import type { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import { validateRecordId } from '../ids';
-import { buildEvent, COLLECTIONS, correlationIdOf, emitEvent, ensureCollection, getDocumentOrNull, isConflict, queryDocuments,
+import { buildEvent, COLLECTIONS, correlationIdOf, emitEvent, ensureCollection, getDocumentOrNull, isConflict, queryDocumentsWithRetry,
   recordAudit, serviceClient, type CapabilityRecord, type DatasetRecord, type StoredDocument } from '../platform';
 import { SOS_PARA_REPORTS } from '../para-layout';
 import { isRecordPublished } from '../publication';
@@ -68,7 +68,7 @@ async function eventRecord(ctx: Context, id: string, write = false) {
 
 async function rows(ctx: Context, key: Key, filters: Record<string, unknown> = {}, limit = 100, offset = 0) {
   const source = await dataset(ctx, key);
-  const result = await queryDocuments<CapabilityRecord>(ctx.client, COLLECTIONS.records, {
+  const result = await queryDocumentsWithRetry<CapabilityRecord>(ctx.client, COLLECTIONS.records, {
     where: { datasetId: source.id, ...filters }, orderBy: { field: 'updatedAt', direction: 'desc' }, limit, offset,
   });
   return result;
