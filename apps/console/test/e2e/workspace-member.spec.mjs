@@ -38,7 +38,12 @@ async function mockMember(page, organizationModules, admin = false, options = {}
       json = { assessment: shares.org.value };
     } else if (path.endsWith('/dss/sources')) {
       json = { tasks: { id: 'tasks', label: 'Công việc và dự án' }, demo: { id: 'dss-demo', label: 'Dữ liệu demo · Hạ tầng' },
-        datasets: options.sourceFixture ? [{ id: 'city-maintenance', name: 'Hồ sơ bảo trì' }] : [] };
+        datasets: options.sourceFixture ? [
+          { id: 'sos-emergency-events', name: 'SynapseCitySOS emergency events' },
+          { id: 'city-assets', name: 'SynapseCity infrastructure assets' },
+          { id: 'city-incidents', name: 'SynapseCity infrastructure incidents' },
+          { id: 'city-ingest-jobs', name: 'SynapseCity ingest jobs' },
+        ] : [] };
     } else if (path.endsWith('/project-tasks/decision-context')) {
       const projectId = new URL(route.request().url()).searchParams.get('projectId');
       const items = options.noProjects ? [] : projectTasks.filter(task => !projectId || task.projectId === projectId);
@@ -85,9 +90,11 @@ async function mockMember(page, organizationModules, admin = false, options = {}
     } else if (path.endsWith('/dss/executive')) {
       const query = new URL(route.request().url()).searchParams;
       const mock = options.sourceFixture && query.get('demo') === 'true';
-      const maintenance = query.get('datasetId') === 'city-maintenance';
+      const incident = query.get('datasetId') === 'city-incidents';
+      const emergency = query.get('datasetId') === 'sos-emergency-events';
       const activeSource = mock ? { id: 'dss-demo', label: 'Dữ liệu demo · Hạ tầng' }
-        : maintenance ? { id: 'city-maintenance', label: 'Hồ sơ bảo trì' }
+        : incident ? { id: 'city-incidents', label: 'Sự cố hạ tầng · City' }
+          : emergency ? { id: 'sos-emergency-events', label: 'Sự kiện khẩn cấp · SOS' }
           : { id: 'tasks', label: 'Công việc thử nghiệm' };
       json = { activeSource, items: rows, availableDatasets: [],
         ...(mock && { demoInputs: { hpdiScores: [37, 23, 24, 16], note: 'Biên bản mô phỏng.',
@@ -327,7 +334,7 @@ test('organization DSS directs dispatchers to an installed Common task board whe
 
 
 test('DSS switches directly from demo to an authorized dataset and preserves the source on reload', async ({ page }) => {
-  await mockMember(page, ['reports'], false, { sourceFixture: true });
+  await mockMember(page, ['reports', 'drive'], false, { sourceFixture: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/workspace?section=dss&dssSource=demo');
   const source = page.getByLabel('Nguồn dữ liệu DSS');
@@ -335,13 +342,28 @@ test('DSS switches directly from demo to an authorized dataset and preserves the
   await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
   await page.getByText('Phân bổ nguồn lực bằng GRASP', { exact: true }).click();
   await expect(page.getByLabel('Tên hoặc mã nguồn lực')).toHaveValue('Đội diễn tập');
-  await source.selectOption('city-maintenance');
-  await expect(page).toHaveURL(/dssDataset=city-maintenance/);
+  const optionValues = ['tasks', 'city-incidents', 'sos-emergency-events', ':demo'];
+  expect(await source.locator('option').evaluateAll(options => options.map(option => option.value))).toEqual(optionValues);
+  await source.selectOption('city-incidents');
+  await expect(page).toHaveURL(/dssDataset=city-incidents/);
   await expect(page.getByText('Quản trị viên chưa chia sẻ đánh giá HPDI cho phạm vi này.')).toBeVisible();
   await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toHaveCount(0);
   await page.reload();
-  await expect(source).toHaveValue('city-maintenance');
-  await expect(page.getByText('Đang xem Hồ sơ bảo trì')).toBeVisible();
+  await expect(source).toHaveValue('city-incidents');
+  await expect(page.getByText('Đang xem Sự cố hạ tầng · City')).toBeVisible();
+  await source.selectOption('sos-emergency-events');
+  await expect(page.getByText('Đang xem Sự kiện khẩn cấp · SOS')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const navigation = page.getByRole('navigation', { name: 'App navigation' });
+  await navigation.getByRole('link', { name: 'Trang chủ', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Điều hành DSS', exact: true }).click();
+  await expect(source).toHaveValue('sos-emergency-events');
+  await expect(page.getByText('Đang xem Sự kiện khẩn cấp · SOS')).toBeVisible();
+  expect(await source.locator('option').evaluateAll(options => options.map(option => option.value))).toEqual(optionValues);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workspace?section=dss&dssSource=live&dssDataset=city-assets');
+  await expect(source).toHaveValue('tasks');
+  await expect(page.getByText('Nguồn đã lưu không còn trong danh sách. Đang xem Công việc và dự án.')).toBeVisible();
   expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -407,4 +429,28 @@ test('the PARA Operations folder opens the live organization workflow library', 
   expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
   await entry.click();
   await expect(page).toHaveURL(/\/admin\/workflows\?artifact=workflow-fixture/);
+});
+
+
+test('Monitor HPDI refreshes the organization assessment while the DSS source changes', async ({ page }) => {
+  await mockMember(page, ['reports'], false, { sourceFixture: true });
+  await page.clock.install();
+  let count = 0;
+  await page.route('**/v1/capabilities/dss/hpdi', route => route.fulfill({ json: {
+    assessment: { assessmentId: 'assessment-1', period: '2026-12', scope: 'Tổ chức',
+      methodVersion: 'synapsedx-operational-v1', sharedAt: '2026-12-06T12:00:00Z',
+      scores: ++count === 1 ? [40, 24, 24, 12] : [38, 24, 24, 14] },
+  } }));
+  await page.goto('/workspace?section=dss');
+  await expect(page.getByRole('heading', { name: 'Monitor HPDI' })).toBeVisible();
+  await expect(page.getByRole('img', { name: /H 40%, P 24%, D 24%, I 12%/ })).toBeVisible();
+  await page.getByLabel('Nguồn dữ liệu DSS').selectOption('city-incidents');
+  await page.clock.fastForward(61_000);
+  await expect(page.getByRole('img', { name: /H 38%, P 24%, D 24%, I 14%/ })).toBeVisible();
+  await expect(page.getByText(/Kiểm tra thành công lúc/)).toBeVisible();
+  await page.getByRole('button', { name: 'Cập nhật HPDI' }).click();
+  await expect.poll(() => count).toBeGreaterThanOrEqual(3);
+  await page.getByLabel('Nguồn dữ liệu DSS').selectOption(':demo');
+  await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cập nhật HPDI' })).toHaveCount(0);
 });

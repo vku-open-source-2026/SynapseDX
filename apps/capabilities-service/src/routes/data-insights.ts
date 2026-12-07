@@ -34,7 +34,8 @@ import {
   type PersonalParaFile,
 } from './para-personal';
 import { ensureOcsBucket, loadFile, readFileBytes } from './files';
-import { DSS_TASK_SOURCE, DSS_DEMO_SOVEREIGNTY, demoDssScenario, demoDssRows } from './dss-demo';
+import { DSS_DEMO_SOVEREIGNTY, demoDssScenario, demoDssRows } from './dss-demo';
+import { DSS_DATASET_SOURCES, DSS_TASK_SOURCE } from '../dss-source-catalog';
 import { dssRange, summarizeDss } from './dss-metrics';
 import { canAccessWorkspace, canEditWorkspace, loadPage, type PageRecord } from './collaboration';
 import { visibleRagSources, type RagDocumentRecord } from './intelligence';
@@ -2445,7 +2446,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     res.json({
       tasks: DSS_TASK_SOURCE,
       demo: demoDssScenario(context.principal.workspaceApp).source,
-      datasets: datasets.map(dataset => ({ id: String(dataset.id), name: String(dataset.name || dataset.id) })),
+      datasets: DSS_DATASET_SOURCES.filter(source =>
+        datasets.some(dataset => dataset.id === source.id || dataset.slug === source.id)),
     });
   }));
 
@@ -2602,7 +2604,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         });
 
       allNormalized = datasetRecords;
-      activeSource = { id: String(targetDataset.id), label: String(targetDataset.name || targetDataset.id) };
+      const sourceName = DSS_DATASET_SOURCES.find(source => source.id === targetDataset.id || source.id === targetDataset.slug)?.name;
+      activeSource = { id: String(targetDataset.id), label: sourceName ?? String(targetDataset.name || targetDataset.id) };
     }
 
     const availableDatasets = visibleDatasets

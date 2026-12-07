@@ -5,7 +5,10 @@ WORKDIR /workspace/apps/console
 COPY apps/console/package*.json ./
 RUN npm ci --ignore-scripts
 COPY apps/console ./
-COPY apps/capabilities-service/src/hpdi-method.ts /workspace/apps/capabilities-service/src/hpdi-method.ts
+COPY apps/capabilities-service/src/hpdi-method.ts \
+     apps/capabilities-service/src/dss-source-catalog.ts \
+     apps/capabilities-service/src/para-assistant-contract.ts \
+     apps/capabilities-service/src/para-layout.ts /workspace/apps/capabilities-service/src/
 RUN npm run build
 
 FROM nginx:1.27-alpine

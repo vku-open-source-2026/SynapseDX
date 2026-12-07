@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 
-import type { HpdiScores } from '../hpdi-method';
+import { DSS_DEMO_HPDI } from '../dss-source-catalog';
 import type { DssRow } from './dss-metrics';
-
-export const DSS_TASK_SOURCE = { id: 'tasks', label: 'Công việc và dự án' };
 
 const DSS_DEMO_SOURCE = {
   id: 'dss-demo',
@@ -39,7 +37,7 @@ const sosTeams = [
 export function demoDssScenario(product?: string) {
   const sos = product === 'sos';
   const teams = sos ? sosTeams : cityTeams;
-  const hpdiScores: HpdiScores = sos ? [48, 22, 18, 12] : [37, 23, 24, 16];
+  const hpdiScores = DSS_DEMO_HPDI[sos ? 'sos' : 'city'];
   return {
     source: sos ? { id: DSS_DEMO_SOURCE.id, label: 'Dữ liệu demo · Diễn tập ứng phó ngập' } : DSS_DEMO_SOURCE,
     teams,

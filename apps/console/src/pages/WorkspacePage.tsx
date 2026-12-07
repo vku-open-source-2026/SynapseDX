@@ -814,8 +814,8 @@ export function WorkspacePage() {
               <ExecutiveDssDashboard
                 key={JSON.stringify([scope, app])}
                 compact
-                isDemo={search.dssSource === "demo" || (activeApp === "city" && search.dssSource !== "live")}
-                datasetId={search.dssDataset ?? ""}
+                isDemo={search.dssSource === undefined ? undefined : search.dssSource === "demo"}
+                datasetId={search.dssDataset}
                 onSourceChange={({ demo, datasetId }) => {
                   void navigate({
                     to: "/workspace",
