@@ -8,7 +8,7 @@ import type { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
 import { validateRecordId } from '../ids';
-import { buildEvent, COLLECTIONS, correlationIdOf, emitEvent, getDocumentOrNull, isConflict, queryDocuments,
+import { buildEvent, COLLECTIONS, correlationIdOf, emitEvent, ensureCollection, getDocumentOrNull, isConflict, queryDocuments,
   recordAudit, serviceClient, type CapabilityRecord, type DatasetRecord, type StoredDocument } from '../platform';
 import { SOS_PARA_REPORTS } from '../para-layout';
 import { isRecordPublished } from '../publication';
@@ -94,6 +94,7 @@ async function loadCase(ctx: Context, eventId: string) {
 
 async function saveCase(client: SynapseOneClient, current: StoredDocument<Case>, patch: Partial<Case>): Promise<StoredDocument<Case>> {
   const next = { ...current.data, ...patch };
+  if (!current.version) await ensureCollection(client, COLLECTIONS.sosResponseCases);
   try {
     const stored = current.version
       ? await client.base.updateDocument(COLLECTIONS.sosResponseCases, current.id, { data: next, ifVersion: current.version })

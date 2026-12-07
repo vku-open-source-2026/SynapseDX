@@ -46,6 +46,7 @@ test('SOS approves an AI proposal, opens a username inbox, records source-backed
 
     process.env.FAKE_TIER1_CHAT_REPLY = JSON.stringify({ title: 'EOP diễn tập', summary: 'Khoanh vùng và xác minh hiện trường.',
       tasks: [{ title: 'Xác minh tuyến', description: 'Kiểm tra các báo cáo đã ghi nhận.', priority: 'high', capability: 'personnel' }] });
+    h.fake.collections.delete(COLLECTIONS.sosResponseCases);
     const generated = await call(response + '/plan/generate', 'POST', { version: 0, brief: 'Diễn tập' });
     assert.equal(generated.status, 200, JSON.stringify(generated.body));
     assert.equal(generated.body.plan.tasks[0].resourceId, 'team-training');
