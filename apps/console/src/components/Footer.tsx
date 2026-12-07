@@ -5,11 +5,12 @@ import { getHealth } from '../lib/api';
 import { useI18n, useAdminT } from '../lib/i18n-context';
 
 /** Console footer: product, licence and the last real health-check stamp. */
-export function Footer() {
+export function Footer({ guest = false }: { guest?: boolean }) {
   const { m, lang } = useI18n();
   const t = useAdminT();
   const { dataUpdatedAt, isError, isLoading } = useQuery({
     queryKey: ['health'],
+    enabled: !guest,
     queryFn: getHealth,
     refetchInterval: 60_000,
     retry: false,
@@ -20,7 +21,7 @@ export function Footer() {
     <footer className="border-t border-dx-line bg-dx-surface px-5 py-3 text-xs text-dx-muted">
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2">
         <span>SynapseDX · {m.shell.footer}</span>
-        <span>
+        {guest ? <span>{m.guest.sample}</span> : <span>
           {isLoading ? (
             m.shell.health.checking
           ) : isError ? (
@@ -39,7 +40,7 @@ export function Footer() {
           <a className="underline underline-offset-2 hover:text-dx-fg" href="/health" target="_blank" rel="noreferrer">
             /health
           </a>
-        </span>
+        </span>}
       </div>
     </footer>
   );

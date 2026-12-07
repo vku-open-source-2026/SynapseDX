@@ -1,25 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { useAuthStore } from "../stores/authStore";
-import { Sidebar } from "./Sidebar";
-import { Topbar } from "./Topbar";
-import { Footer } from "./Footer";
-import { Toaster } from "./Toaster";
+import { AdminShell } from "./AdminShell";
 import { Skeleton, Button, Card } from "./ui";
 import { LockKeyhole } from "lucide-react";
 import { canOpenView, viewForAdminPath } from "../lib/rbac";
 import { hasManagementAccess } from "../lib/landing";
-import { useI18n, useAdminT } from "../lib/i18n-context";
+import { useI18n } from "../lib/i18n-context";
 
 /** Protected console shell: session gate + admin layout + outbox health. */
 export function AdminLayout() {
   const location = useLocation();
   const { m } = useI18n();
-  const t = useAdminT();
   const { session, context, status, fetchContext } = useAuthStore();
-  const [mobileNav, setMobileNav] = useState(false);
 
   const fetchedForToken = useRef<string | null>(null);
   useEffect(() => {
@@ -93,49 +88,27 @@ export function AdminLayout() {
   const locked = view && !canOpenView(context, view);
 
   return (
-    <div className="flex h-full overflow-hidden bg-dx-bg text-dx-fg">
-      {!mobileNav && <a
-        href="#admin-main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-dx-surface focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-dx-fg focus:shadow-lg focus:ring-2 focus:ring-dx-accent"
-      >
-        {t("Chuyển tới nội dung chính", "Skip to main content")}
-      </a>}
-      <Sidebar isMobileOpen={mobileNav} setIsMobileOpen={setMobileNav} />
-      <div inert={mobileNav || undefined} className="flex min-w-0 flex-1 flex-col">
-        <Topbar context={ready ? context : null} />
-        <main id="admin-main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto focus:outline-none">
-          {ready ? (
-            <div
-              className={
-                isStudio
-                  ? "w-full px-3 py-4 xl:px-4"
-                  : "mx-auto w-full max-w-[1400px] px-5 py-6"
-              }
-            >
-              {locked ? (
-                <Card className="p-6">
-                  <h1 className="flex items-center gap-2 text-lg font-semibold">
-                    <LockKeyhole size={17} aria-hidden="true" />{m.guest.serviceLocked}
-                  </h1>
-                  <p className="mt-2 text-sm text-dx-muted">{m.guest.accessDenied}</p>
-                </Card>
-              ) : <Outlet />}
-            </div>
-          ) : (
-            <div className="mx-auto w-full max-w-[1400px] space-y-4 px-5 py-6">
-              <Skeleton className="h-36 w-full" />
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                {Array.from({ length: 4 }).map((_, index) => (
-                  <Skeleton key={index} className="h-24 w-full" />
-                ))}
-              </div>
-              <Skeleton className="h-64 w-full" />
-            </div>
-          )}
-        </main>
-        <Footer />
-      </div>
-      <Toaster />
-    </div>
+    <AdminShell context={ready ? context : null} studio={ready && isStudio}>
+      {ready ? (
+        locked ? (
+          <Card className="p-6">
+            <h1 className="flex items-center gap-2 text-lg font-semibold">
+              <LockKeyhole size={17} aria-hidden="true" />{m.guest.serviceLocked}
+            </h1>
+            <p className="mt-2 text-sm text-dx-muted">{m.guest.accessDenied}</p>
+          </Card>
+        ) : <Outlet />
+      ) : (
+        <div className="space-y-4">
+          <Skeleton className="h-36 w-full" />
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <Skeleton key={index} className="h-24 w-full" />
+            ))}
+          </div>
+          <Skeleton className="h-64 w-full" />
+        </div>
+      )}
+    </AdminShell>
   );
 }

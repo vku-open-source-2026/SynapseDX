@@ -72,19 +72,21 @@ function initialsOf(email?: string): string {
 const SECONDARY_LINK =
   "flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium text-slate-400 transition-colors hover:bg-slate-800/70 hover:text-white";
 
-export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
-  isMobileOpen: boolean; setIsMobileOpen: (open: boolean) => void;
+export function Sidebar({ isMobileOpen, setIsMobileOpen, previewFeature }: {
+  isMobileOpen: boolean; setIsMobileOpen: (open: boolean) => void; previewFeature?: string;
 }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { m } = useI18n();
+  const preview = previewFeature !== undefined;
+  const sidebarPreference = preview ? "synapsedx.guest.sidebar-collapsed" : "synapsedx.admin.sidebar-collapsed";
   const mobilePanel = useRef<HTMLDivElement>(null);
   const mobileTrigger = useRef<HTMLButtonElement>(null);
   const mobileClose = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return (
-        localStorage.getItem("synapsedx.admin.sidebar-collapsed") === "true"
+        localStorage.getItem(sidebarPreference) === "true"
       );
     } catch {
       return false;
@@ -93,13 +95,13 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
   useEffect(() => {
     try {
       localStorage.setItem(
-        "synapsedx.admin.sidebar-collapsed",
+        sidebarPreference,
         String(collapsed),
       );
     } catch {
       /* Navigation still works when browser storage is unavailable. */
     }
-  }, [collapsed]);
+  }, [collapsed, sidebarPreference]);
 
   useOverlayFocus(isMobileOpen, mobilePanel, {
     onDismiss: () => setIsMobileOpen(false), initialFocus: () => mobileClose.current,
@@ -112,8 +114,8 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
     collapsed && "lg:justify-center lg:px-0",
   );
   const { context, session, logout } = useAuthStore();
-  const sections = groupedNavigationFor(context, Boolean(context));
-  const showIntelligenceShortcuts = canOpenView(context, "modules");
+  const sections = groupedNavigationFor(preview ? null : context, preview || Boolean(context));
+  const showIntelligenceShortcuts = preview || canOpenView(context, "modules");
   const intelligenceItems = [
     {
       href: "/admin/modules#assistant",
@@ -135,6 +137,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
     },
   ];
   const currentHash = location.hash.replace(/^#/, "");
+  const activeCapability = preview ? previewFeature : location.pathname === "/admin/modules" ? currentHash : undefined;
   const isIntelligenceHashActive =
     location.pathname === "/admin/modules" &&
     (intelligenceItems.some((item) => item.hash === currentHash) ||
@@ -220,7 +223,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
             collapsed && "lg:px-[18px]",
           )}
         >
-          <Link to="/admin" onClick={() => setIsMobileOpen(false)}>
+          <Link to={preview ? "/guest" : "/admin"} preload={preview ? false : undefined} onClick={() => setIsMobileOpen(false)}>
             <BrandMark onDark wordmarkClassName={labelClass} />
           </Link>
         </div>
@@ -260,15 +263,14 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
               {section.kind === "intelligence"
                 ? intelligenceItems.map((shortcut) => {
                     const Icon = shortcut.icon;
-                    const active =
-                      location.pathname === "/admin/modules" &&
-                      currentHash === shortcut.hash;
+                    const active = activeCapability === shortcut.hash;
                     return (
                       <Link
                         key={shortcut.href}
-                        to="/admin/modules"
-                        search={{ module: undefined }}
-                        hash={shortcut.hash}
+                        to={preview ? "/guest" : "/admin/modules"}
+                        search={preview ? { feature: shortcut.hash } : { module: undefined }}
+                        hash={preview ? undefined : shortcut.hash}
+                        preload={preview ? false : undefined}
                         onClick={() => setIsMobileOpen(false)}
                         title={shortcut.label}
                         aria-label={shortcut.label}
@@ -291,15 +293,15 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
                 : section.items.map((item) => {
                     const Icon = ICONS[item.icon];
                     const to = item.href ?? adminViewPath(item.view);
-                    const active =
-                      item.view === "overview"
-                        ? location.pathname === "/admin" ||
-                          location.pathname === "/admin/"
+                    const active = preview
+                      ? item.view === previewFeature
+                      : item.view === "overview"
+                        ? location.pathname === "/admin" || location.pathname === "/admin/"
                         : item.view === "modules"
                           ? location.pathname.startsWith(to) && !isIntelligenceHashActive
                           : location.pathname.startsWith(to);
                     const label = m.shell.nav[item.view] ?? item.label;
-                    if (!canOpenView(context, item.view)) {
+                    if (!preview && !canOpenView(context, item.view)) {
                       return (
                         <LockedService key={item.view} nav={item.view} label={label} compact={collapsed}
                           className="px-3 py-1.5 text-[13px] font-medium text-slate-400">
@@ -311,7 +313,9 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
                     return (
                       <Link
                         key={item.view}
-                        to={to}
+                        to={preview ? "/guest" : to}
+                        search={preview ? { feature: item.view === "overview" ? undefined : item.view } : undefined}
+                        preload={preview ? false : undefined}
                         onClick={() => setIsMobileOpen(false)}
                         title={label}
                         aria-label={label}
@@ -337,23 +341,22 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
                 showIntelligenceShortcuts && (
                   <>
                     <Link
-                      to="/admin/modules"
-                      search={{ module: undefined }}
-                      hash="reports"
+                      to={preview ? "/guest" : "/admin/modules"}
+                      search={preview ? { feature: "reports" } : { module: undefined }}
+                      hash={preview ? undefined : "reports"}
+                      preload={preview ? false : undefined}
                       onClick={() => setIsMobileOpen(false)}
                       title="Executive DSS (Chương 7)"
                       aria-label="Executive DSS (Chương 7)"
                       aria-current={
-                        location.pathname === "/admin/modules" &&
-                        currentHash === "reports"
+                        activeCapability === "reports"
                           ? "page"
                           : undefined
                       }
                       className={cn(
                         "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
                         collapsed && "lg:justify-center lg:px-0",
-                        location.pathname === "/admin/modules" &&
-                          currentHash === "reports"
+                        activeCapability === "reports"
                           ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
                           : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
                       )}
@@ -364,23 +367,22 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
                       </span>
                     </Link>
                     <Link
-                      to="/admin/modules"
-                      search={{ module: undefined }}
-                      hash="drive"
+                      to={preview ? "/guest" : "/admin/modules"}
+                      search={preview ? { feature: "drive" } : { module: undefined }}
+                      hash={preview ? undefined : "drive"}
+                      preload={preview ? false : undefined}
                       onClick={() => setIsMobileOpen(false)}
                       title="P.A.R.A Data Hub"
                       aria-label="P.A.R.A Data Hub"
                       aria-current={
-                        location.pathname === "/admin/modules" &&
-                        currentHash === "drive"
+                        activeCapability === "drive"
                           ? "page"
                           : undefined
                       }
                       className={cn(
                         "flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors",
                         collapsed && "lg:justify-center lg:px-0",
-                        location.pathname === "/admin/modules" &&
-                          currentHash === "drive"
+                        activeCapability === "drive"
                           ? "bg-gradient-to-r from-cyan-500/90 to-blue-600 text-white shadow-md shadow-blue-950/40"
                           : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
                       )}
@@ -396,8 +398,10 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
           ))}
           <div className="mt-3 border-t border-slate-800 pt-3 dark:border-[#1a2638]">
             <Link
-              to="/workspace"
-              search={{ product: undefined, page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
+              to={preview ? "/guest" : "/workspace"}
+              search={preview ? { feature: "member" } : { product: undefined, page: undefined, section: undefined, module: undefined, record: undefined, resource: undefined, widget: undefined }}
+              preload={preview ? false : undefined}
+              onClick={() => setIsMobileOpen(false)}
               className={secondaryClass}
               aria-label={m.shell.workspaceLink}
               title={m.shell.workspaceLink}
@@ -407,6 +411,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
             </Link>
             <Link
               to="/"
+              preload={preview ? false : undefined}
               className={secondaryClass}
               aria-label={m.shell.publicCatalog}
               title={m.shell.publicCatalog}
@@ -416,6 +421,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
             </Link>
             <Link
               to="/docs"
+              preload={preview ? false : undefined}
               className={secondaryClass}
               aria-label={m.shell.apiRef}
               title={m.shell.apiRef}
@@ -426,39 +432,41 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
           </div>
         </nav>
 
-        <div className="border-t border-slate-800 p-3 dark:border-[#1a2638]">
-          <div
-            className={cn(
-              "flex items-center gap-2.5 rounded-xl bg-slate-800/60 p-3 dark:bg-[#121d30]",
-              collapsed && "lg:flex-col lg:gap-2 lg:p-1",
-            )}
-          >
+        {!preview && (
+          <div className="border-t border-slate-800 p-3 dark:border-[#1a2638]">
             <div
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-cyan-500 to-blue-600 text-xs font-bold text-white"
-              title={context?.user?.email}
+              className={cn(
+                "flex items-center gap-2.5 rounded-xl bg-slate-800/60 p-3 dark:bg-[#121d30]",
+                collapsed && "lg:flex-col lg:gap-2 lg:p-1",
+              )}
             >
-              {initialsOf(context?.user?.email)}
+              <div
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-cyan-500 to-blue-600 text-xs font-bold text-white"
+                title={context?.user?.email}
+              >
+                {initialsOf(context?.user?.email)}
+              </div>
+              <div className={cn("min-w-0 flex-1", collapsed && "lg:hidden")}>
+                <p className="truncate text-xs font-semibold text-white">
+                  {context?.user?.email ||
+                    (session ? m.shell.signedIn : m.shell.session)}
+                </p>
+                <p className="truncate text-[11px] font-medium text-slate-400">
+                  {roleText}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void logoutNow()}
+                aria-label={m.shell.signOut}
+                title={m.shell.signOut}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-700 hover:text-white"
+              >
+                <LogOut size={16} aria-hidden="true" />
+              </button>
             </div>
-            <div className={cn("min-w-0 flex-1", collapsed && "lg:hidden")}>
-              <p className="truncate text-xs font-semibold text-white">
-                {context?.user?.email ||
-                  (session ? m.shell.signedIn : m.shell.session)}
-              </p>
-              <p className="truncate text-[11px] font-medium text-slate-400">
-                {roleText}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void logoutNow()}
-              aria-label={m.shell.signOut}
-              title={m.shell.signOut}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-700 hover:text-white"
-            >
-              <LogOut size={16} aria-hidden="true" />
-            </button>
           </div>
-        </div>
+        )}
       </div>
 
       {isMobileOpen ? (

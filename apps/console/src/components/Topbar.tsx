@@ -74,12 +74,12 @@ function HealthPill() {
   );
 }
 
-export function Topbar({ context }: { context: ManagementContext | null }) {
+export function Topbar({ context, previewTitle }: { context: ManagementContext | null; previewTitle?: string }) {
   const { pathname } = useLocation();
   const { m } = useI18n();
   const match = PAGE_PREFIX.find((item) => pathname.startsWith(item.prefix)) ?? PAGE_PREFIX[PAGE_PREFIX.length - 1];
-  const Title = ['hpdi', 'modules', 'workspaces'].includes(match.key) ? 'p' : 'h1';
-  const email = context?.user?.email || m.shell.publicVisitor;
+  const Title = previewTitle || ['hpdi', 'modules', 'workspaces'].includes(match.key) ? 'p' : 'h1';
+  const email = previewTitle ? m.guest.mode : context?.user?.email || m.shell.publicVisitor;
   const role = primaryRole(context);
   const roleText = role ? (m.shell.roles as Record<string, string>)[role] ?? role : m.shell.publicRole;
 
@@ -87,15 +87,21 @@ export function Topbar({ context }: { context: ManagementContext | null }) {
     <header className="sticky top-0 z-40 border-b border-dx-line bg-dx-surface/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-3 px-5 pl-14 lg:pl-5">
         <Title id="page-title" className="min-w-0 truncate text-base font-semibold tracking-tight text-dx-fg md:text-lg">
-          {m.shell.pages[match.key]}
+          {previewTitle ?? m.shell.pages[match.key]}
         </Title>
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <HealthPill />
-          <span className="role-badge hidden items-center whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 sm:inline-flex dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
+          {!previewTitle && <HealthPill />}
+          {!previewTitle && <span className="role-badge hidden items-center whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 sm:inline-flex dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
             {roleText}
-          </span>
+          </span>}
           <span className="hidden max-w-[200px] truncate text-xs text-dx-muted xl:block">{email}</span>
           <SiteToggles />
+          {previewTitle && (
+            <Link to="/login" search={{ redirect: undefined }} preload={false}
+              className="whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-semibold text-dx-accent hover:bg-dx-subtle">
+              {m.nav.signIn}
+            </Link>
+          )}
         </div>
       </div>
     </header>
