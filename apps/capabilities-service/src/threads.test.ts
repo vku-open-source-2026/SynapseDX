@@ -117,6 +117,21 @@ test('City discussion and its PARA references enforce membership and moderation 
   status(await api(h, archivedReference, { method: 'DELETE', token: 'member-token', headers }), 200);
   assert.equal(status(await browse(), 200).items.length, 0);
   status(await request(path), 200);
+
+  const announcements = [];
+  for (let index = 0; index < 4; index++) {
+    const announcement = status(await post('', {
+      title: 'Thông báo ' + index, type: 'announcement', body: 'Lịch trực nội bộ.',
+    }, 'moderation-pin-' + index, 'moderator-token'), 201);
+    announcements.push(announcement);
+    status(await request('/' + announcement.id + '/moderation', {
+      method: 'PATCH', token: 'moderator-token',
+      body: { action: 'pin', version: announcement.version },
+    }), index < 3 ? 200 : 409);
+  }
+  const pinned = status(await request('?type=announcement'), 200).items;
+  assert.deepEqual(pinned.slice(0, 3).map((item: { id: string }) => item.id), announcements.slice(0, 3).reverse().map(item => item.id));
+  assert.equal(pinned[3].id, announcements[3].id);
 });
 
 test('pilot allowlist and read-only mode protect write entry points', async t => {

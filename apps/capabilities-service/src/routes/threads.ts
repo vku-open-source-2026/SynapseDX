@@ -27,7 +27,14 @@ import {
 
 const BASE = '/v1/capabilities/threads/:product';
 const MAX_IMAGE = 5 * 1024 * 1024;
-const IMAGE_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function expectedImageType(bytes: Buffer, contentType?: string) {
+  if (contentType === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+  if (contentType === 'image/png' && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'png';
+  if (contentType === 'image/webp' && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+  return undefined;
+}
 const encodeWebp = promisify(execFile);
 const mediaBucket = 'synapsedx-private-threads';
 const REPORT_REASONS = ['spam', 'abuse', 'privacy', 'off-topic', 'other'] as const;
@@ -254,6 +261,26 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
     if (count > cap) throw apiError(429, 'rate_limited', 'too many discussion actions');
   }
 
+  async function pinThread(ctx: Context, item: StoredDocument<ThreadRecord>, at: string) {
+    if (item.data.status !== 'visible') throw apiError(400, 'invalid_request', 'restore this discussion before pinning');
+    const lock = 'dx:threads:pins:' + eventIdFor([ctx.tenant]);
+    try {
+      await ctx.client.faststore.set(lock, { at }, { ifNotExists: true, ttlSeconds: 120 });
+    } catch (error) {
+      if (isConflict(error)) throw apiError(409, 'version_conflict', 'pinning is already in progress, try again');
+      throw error;
+    }
+    try {
+      const pins = await queryDocuments(ctx.client, COLLECTIONS.threads, {
+        where: { tenant: ctx.tenant, pinned: true, status: 'visible' }, limit: 3,
+      });
+      if (!item.data.pinned && pins.total >= 3) throw apiError(409, 'invalid_request', 'unpin a discussion first');
+      await update(ctx.client, COLLECTIONS.threads, item, { pinned: true, pinnedAt: at, updatedAt: at });
+    } finally {
+      await ctx.client.faststore.delete(lock).catch(() => console.warn('[threads] failed to release pin lock'));
+    }
+  }
+
   async function publishAudit(ctx: Context, req: Request, action: string, id: string, reason?: string) {
     await recordAudit(ctx.client, config, {
       tenant: ctx.tenant, actor: ctx.actor, action, correlationId: correlationIdOf(req),
@@ -446,12 +473,12 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
     if (!Buffer.isBuffer(req.body) || req.body.length === 0 || req.body.length > sizeLimit) {
       throw apiError(413, 'file_too_large', 'image exceeds the allowed byte limit');
     }
+    const format = expectedImageType(req.body, req.header('content-type')?.split(';')[0]);
+    if (!format) throw apiError(415, 'file_type_not_allowed', 'choose a static JPEG, PNG or WebP image');
     let meta;
     try { meta = imageSize(req.body); }
-    catch { throw apiError(415, 'file_type_not_allowed', 'choose a static JPEG, PNG or WebP image'); }
-    const format = meta.type as keyof typeof IMAGE_TYPES;
-    if (!IMAGE_TYPES[format] || !meta.width || !meta.height || meta.width * meta.height > 20_000_000 ||
-        IMAGE_TYPES[format] !== req.header('content-type')?.split(';')[0]) {
+    catch { throw apiError(415, 'file_type_not_allowed', 'image could not be decoded'); }
+    if (meta.type !== format || !meta.width || !meta.height || meta.width * meta.height > 20_000_000) {
       throw apiError(415, 'file_type_not_allowed', 'choose a JPEG, PNG or WebP image under 20 megapixels');
     }
     const dimensions = { width: meta.width, height: meta.height };
@@ -733,22 +760,13 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
         case 'lock': changes.locked = true; break;
         case 'unlock': changes.locked = false; break;
         case 'unpin': changes.pinned = false; break;
-        case 'pin': {
-          const pins = await queryDocuments(ctx.client, COLLECTIONS.threads, {
-            where: { tenant: ctx.tenant, pinned: true, status: 'visible' }, limit: 3,
-          });
-          if (!stored.data.pinned && pins.total >= 3) throw apiError(409, 'invalid_request', 'unpin a discussion first');
-          if (stored.data.status !== 'visible') throw apiError(400, 'invalid_request', 'restore this discussion before pinning');
-          changes.pinned = true;
-          changes.pinnedAt = now;
-          break;
-        }
+        case 'pin': await pinThread(ctx, stored, now); break;
         case 'dismiss': if (report) break;
         // fall through when no report is identified
         default: throw apiError(400, 'invalid_request', 'invalid discussion moderation action');
       }
       if (action !== 'dismiss') {
-        await update(ctx.client, COLLECTIONS.threads, stored, changes);
+        if (action !== 'pin') await update(ctx.client, COLLECTIONS.threads, stored, changes);
         await notify(ctx, stored.data, stored.data.author, 'review', eventIdFor([stored.id, now]));
       }
     }
