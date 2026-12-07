@@ -9,10 +9,11 @@ import { formatApiError, httpClient } from '../../lib/httpClient';
 import { useAuthStore } from '../../stores/authStore';
 import { useToastStore } from '../../stores/toastStore';
 import { SmallButton as Button } from '../ui';
+import { SosDamageBreakdown } from './SosResponseWorkspace';
 import { MarkdownView } from './CollectionViews';
 
 export interface ParaSourceItem {
-  kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed';
+  kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed' | 'aar';
   id: string;
   title: string;
   workspaceId?: string;
@@ -543,6 +544,26 @@ function FormPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) 
   </div>;
 }
 
+function SosArchivedReport({ id, scope }: { id: string; scope: string }) {
+  const source = useQuery({
+    queryKey: ['para-preview', 'sos-damage-report', scope, id],
+    queryFn: () => api.get<{ data: { summary: string; recommendations: string[];
+      damage: Parameters<typeof SosDamageBreakdown>[0]['damage']; demo?: boolean; approved_at?: string; model?: string;
+    } }>(API + '/datasets/sos-after-action-reports/records/' + encodeURIComponent(id)),
+    retry: false,
+  });
+  if (!source.data) return <PreviewState pending={source.isPending} error={source.error} retry={() => void source.refetch()} />;
+  const report = source.data.data;
+  return <article className="space-y-4">
+    <p className="text-sm text-dx-muted">{report.demo ? 'Diễn tập · ' : ''}Đã duyệt {dateOfSource(report.approved_at)}{report.model ? ' · ' + report.model : ''}</p>
+    <p className="whitespace-pre-wrap break-words text-sm">{report.summary}</p>
+    <SosDamageBreakdown damage={report.damage} />
+    {report.recommendations.length > 0 && <div><h4 className="font-semibold">Khuyến nghị</h4>
+      <ul className="list-disc space-y-1 pl-5 text-sm">{report.recommendations.map((line, i) => <li key={i}>{line}</li>)}</ul>
+    </div>}
+  </article>;
+}
+
 export function ParaItemPreview({ item, product, admin }: { item: ParaSourceItem; product?: string; admin?: boolean }) {
   const session = useAuthStore(state => state.session?.obtainedAt);
   const scope = JSON.stringify([session, product]);
@@ -554,6 +575,7 @@ export function ParaItemPreview({ item, product, admin }: { item: ParaSourceItem
       : item.kind === 'wiki' ? <WikiPreview item={item} scope={scope} product={product} admin={admin} />
       : item.kind === 'dataset' ? <DatasetPreview item={item} scope={scope} />
       : item.kind === 'feed' ? <CrawlerFeedPreview id={item.id} scope={scope} />
+      : item.kind === 'aar' ? <SosArchivedReport id={item.id} scope={scope} />
       : item.kind === 'dashboard' ? <DashboardPreview item={item} scope={scope} />
       : item.kind === 'report' ? <ReportPreview item={item} scope={scope} />
       : item.kind === 'warehouse' ? <WarehousePreview item={item} scope={scope} />

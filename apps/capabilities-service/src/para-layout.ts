@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 export const PARA_WORKFLOW_LIBRARY = 'area:workflows';
 
+export const SOS_PARA_REPORTS = 'arch:sos-reports';
+
 export const SOS_PARA_FEEDS = 'area:sos:hazard-feeds';
 
 export const SOS_CRAWLER_REFERENCES = [

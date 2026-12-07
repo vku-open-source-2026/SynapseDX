@@ -558,6 +558,7 @@ export function ChatWorkspace({
   const [activeRoomId, setActiveRoomId] = useState<string>(initialRoomId || '');
   const [activeTab, setActiveTab] = useState<TeamsTab>('chat');
   const [membersPanelOpen, setMembersPanelOpen] = useState(false);
+  const [inboxUsername, setInboxUsername] = useState('');
   const [mobileShowRoom, setMobileShowRoom] = useState(Boolean(initialRoomId));
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [streamConnected, setStreamConnected] = useState(false);
@@ -755,6 +756,8 @@ export function ChatWorkspace({
     onSuccess: ({ room }) => {
       setDmModalOpen(false);
       setGroupModalOpen(false);
+      setMembersPanelOpen(false);
+      setInboxUsername('');
       setNewGroupName('');
       setNewGroupDesc('');
       setSelectedSubs([]);
@@ -1871,7 +1874,7 @@ export function ChatWorkspace({
 
       {/* OPTIONAL RIGHT SLIDE-OVER PANEL: Room Members (collapsed by default) */}
       {activeRoom && membersPanelOpen ? (
-        <aside className="flex w-[300px] shrink-0 flex-col border-l border-dx-line bg-dx-surface">
+        <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[300px] shrink-0 flex-col border-l border-dx-line bg-dx-surface xl:static xl:z-auto xl:w-[300px]">
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-dx-line px-4">
             <span className="text-xs font-bold text-dx-fg">
               Thành viên ({activeRoom.memberSubjects.length})
@@ -1901,6 +1904,21 @@ export function ChatWorkspace({
             </div>
           ) : null}
 
+          {activeRoom.kind !== 'dm' && (
+            <form className="space-y-2 border-b border-dx-line p-3" onSubmit={(event) => {
+              event.preventDefault();
+              if (inboxUsername.trim() && !createRoomMut.isPending) createRoomMut.mutate({
+                kind: 'dm', username: inboxUsername.trim(), sourceRoomId: activeRoom.id,
+              });
+            }}>
+              <label className="block text-xs font-medium" htmlFor="group-inbox-username">Inbox theo username</label>
+              <input id="group-inbox-username" value={inboxUsername} onChange={event => setInboxUsername(event.target.value)}
+                placeholder="@username" maxLength={250} autoComplete="off"
+                className="w-full rounded-md border border-dx-line bg-dx-surface p-2 text-sm" />
+              <button type="submit" disabled={!inboxUsername.trim() || createRoomMut.isPending}
+                className="min-h-9 rounded-md bg-dx-accent-soft px-3 text-xs font-semibold text-dx-fg disabled:opacity-50">Mở tin nhắn riêng</button>
+            </form>
+          )}
           <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
             {activeRoom.memberSubjects.map((sub) => {
               const prof =
@@ -1919,8 +1937,8 @@ export function ChatWorkspace({
                       <p className="truncate font-semibold text-dx-fg">
                         {name} {sub === selfSubject ? '(Bạn)' : ''}
                       </p>
-                      {prof?.email ? (
-                        <p className="truncate text-[10px] text-dx-muted">{prof.email}</p>
+                      {prof?.username || prof?.email ? (
+                        <p className="truncate text-[10px] text-dx-muted">{prof.username ? '@' + prof.username : prof.email}</p>
                       ) : null}
                     </div>
                   </div>

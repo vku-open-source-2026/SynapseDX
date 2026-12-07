@@ -26,7 +26,7 @@ import {
   requireVersionMatch, setVersionHeaders, writeContext,
 } from './shared';
 
-async function enforceDatasetContractOnWrite(
+export async function enforceDatasetContractOnWrite(
   client: import('@synapseone/sdk').SynapseOneClient,
   datasetId: string,
   data: Record<string, unknown>,
@@ -162,7 +162,7 @@ async function projectNewRecord(
   return (await rebuildProjection(client, dataset, undefined, { correlationId, idempotencyKey })).data;
 }
 
-async function projectAfterChange(
+export async function projectAfterChange(
   client: import('@synapseone/sdk').SynapseOneClient,
   dataset: DatasetRecord,
   record: CapabilityRecord,

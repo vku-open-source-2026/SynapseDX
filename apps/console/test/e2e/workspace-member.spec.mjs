@@ -472,3 +472,43 @@ test('Monitor HPDI refreshes the organization assessment while the DSS source ch
   await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cập nhật HPDI' })).toHaveCount(0);
 });
+
+test('SOS response admin edits a generated allocation before sending it for approval', async ({ page }) => {
+  await mockMember(page, ['drive'], true);
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
+    products: ['sos'], productRoles: { sos: ['admin'] }, modules: [], organizationModules: ['drive'], isOrganizationAdmin: true,
+  } }));
+  const event = { id: 'demo-case', title: 'Diễn tập ngập lụt', status: 'active', training: true };
+  let version = 0;
+  let plan;
+  await page.route('**/v1/capabilities/workspaces/sos-response?*', route => route.fulfill({ json: { events: [event], nextOffset: null } }));
+  await page.route('**/v1/capabilities/workspaces/sos-response/demo-case', route => route.fulfill({ json: {
+    version, event, actor: 'member-1', plan, resources: [{ id: 'crew', kind: 'personnel', name: 'Tổ diễn tập' }],
+    people: [{ subject: 'peer', displayName: 'Chỉ huy', username: 'chi-huy' }],
+  } }));
+  await page.route('**/sos-response/demo-case/plan/generate', route => {
+    expect(route.request().postDataJSON().version).toBe(0);
+    version = 1;
+    plan = { phase: 'draft', author: 'member-1', model: 'fixture-ai', title: 'Kế hoạch diễn tập', summary: 'Xác minh thông tin.',
+      participantIds: [], tasks: [{ id: 'action-1', title: 'Phân công trực', description: 'Kiểm tra báo cáo', capability: 'personnel',
+        priority: 'high', resourceId: 'crew' }] };
+    return route.fulfill({ json: { version, plan } });
+  });
+  await page.route('**/sos-response/demo-case/plan/submit', route => {
+    const input = route.request().postDataJSON();
+    expect(input.version).toBe(1);
+    expect(input.plan).toMatchObject({ title: 'Kế hoạch đã rà', participantIds: ['peer'], tasks: [{ resourceId: 'crew' }] });
+    version = 2;
+    plan = { ...plan, ...input.plan, phase: 'review' };
+    return route.fulfill({ json: { version, plan } });
+  });
+  await page.goto('/workspace?product=sos&section=response-ai&record=demo-case');
+  await expect(page.getByRole('heading', { name: 'Quy trình ứng phó SOS' })).toBeVisible();
+  await page.getByRole('button', { name: 'Soạn kế hoạch và gợi ý phân bổ bằng AI' }).click();
+  await expect(page.getByLabel('Nguồn lực đề xuất')).toHaveValue('crew');
+  await page.getByLabel('Tên kế hoạch').fill('Kế hoạch đã rà');
+  await page.getByRole('checkbox', { name: 'Chỉ huy · @chi-huy', exact: true }).check();
+  await page.getByRole('button', { name: 'Gửi duyệt kế hoạch' }).click();
+  await expect(page.getByText('Đang chờ một quản trị viên khác duyệt.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Mở nhóm chat SOS' })).toHaveCount(0);
+});

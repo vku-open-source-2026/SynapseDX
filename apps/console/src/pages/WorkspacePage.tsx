@@ -26,6 +26,7 @@ import { ChatWorkspace } from "../components/workspaces/ChatWorkspace";
 import { DxPortalView } from "../components/workspaces/DxPortalView";
 import { ExecutiveDssDashboard, WorkspaceDssSummary } from "../components/workspaces/ExecutiveDssDashboard";
 import { OperationalPage } from "../components/workspaces/OperationalPage";
+import { SosResponseWorkspace, sosResponseHref } from "../components/workspaces/SosResponseWorkspace";
 import { DriveModule } from "./admin/modules/DriveModule";
 import { fetchChatRooms } from "../lib/chatApi";
 import {
@@ -181,6 +182,7 @@ export function WorkspacePage() {
   const threadsLabel = t("Thảo luận", "Discussions");
   const isChatView = currentSection === "chat";
   const isDriveView = currentSection === "drive";
+  const isSosResponse = app === "sos" && currentSection === "response-ai";
   const isMultitaskView = currentSection === "multitask";
   const modules = MODULE_CATALOG.filter(
     (module) =>
@@ -576,6 +578,11 @@ export function WorkspacePage() {
                 product={activeApp!}
                 userKey={iconUserKey}
               />
+              {activeApp === "sos" && canOpenAdministration && (
+                <WorkspaceSidebarItem active={isSosResponse} href={sosResponseHref()} icon="clipboard-check"
+                  itemKey="section:response-ai" label="Quy trình ứng phó SOS" onEditIcon={setIconEditor}
+                  onSelect={() => go("sos", undefined, "response-ai")} product="sos" userKey={iconUserKey} />
+              )}
               {canOpenDss && <WorkspaceSidebarItem
                 active={isDssView}
                 href={dssHref}
@@ -799,6 +806,10 @@ export function WorkspacePage() {
             />
           ) : isChatView ? (
             <ChatWorkspace product={app} initialRoomId={search.room} />
+          ) : isSosResponse ? (
+            canOpenAdministration ? <SosResponseWorkspace eventId={search.record} scope={scope}
+              onChange={record => void navigate({ to: "/workspace", search: { ...search, record } })} />
+              : <EmptyState title="Cần quyền quản trị SOS" message="Quy trình lập và duyệt hồ sơ ứng phó thuộc quyền quản trị viên tổ chức." />
           ) : isDriveView ? (
             <DriveModule
               product={app}
@@ -880,6 +891,7 @@ export function WorkspacePage() {
                 <OperationalPage
                   key={page.id}
                   plugin={page}
+                  canManageSosResponse={canOpenAdministration}
                   cacheScope={scope}
                   modules={modules.map((module) => module.id)}
                   section={search.section || search.module}

@@ -19,6 +19,7 @@ export type SharedResourceKind =
 export interface ChatMemberInfo {
   subject: string;
   email?: string;
+  username?: string;
   displayName?: string;
   roles?: string[];
 }
@@ -124,7 +125,9 @@ export function createChatRoom(payload: {
   kind: 'dm' | 'group' | 'topic' | 'campaign';
   name?: string;
   description?: string;
-  memberSubjects: string[];
+  memberSubjects?: string[];
+  username?: string;
+  sourceRoomId?: string;
   sharedResources?: ChatAttachment[];
 }) {
   return api.post<{ room: ChatRoom; created: boolean }>('/v1/capabilities/chat/rooms', payload);

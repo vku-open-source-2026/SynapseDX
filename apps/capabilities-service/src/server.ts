@@ -34,6 +34,7 @@ import { registerSecurityRoutes } from './routes/security';
 import { registerNotificationRoutes } from './routes/notifications';
 import { registerOptimizationRoutes } from './routes/optimization';
 import { registerCollaborationRoutes } from './routes/collaboration';
+import { registerSosResponseRoutes } from './routes/sos-response';
 import { registerChatRoutes } from './routes/chat';
 import { registerThreadRoutes, startThreadMediaCleanup } from './routes/threads';
 import { registerPeopleProcessRoutes } from './routes/people-process';
@@ -90,6 +91,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerSecurityRoutes(app, config);
   registerCollaborationRoutes(app, config);
   registerChatRoutes(app, config);
+  registerSosResponseRoutes(app, config);
   registerThreadRoutes(app, config);
   registerPeopleProcessRoutes(app, config);
   const askPara = registerDataInsightRoutes(app, config);

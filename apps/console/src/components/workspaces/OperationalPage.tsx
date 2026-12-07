@@ -1,6 +1,7 @@
 import { WorkspaceActions, WorkspaceActionProvider } from "./WorkspaceActions";
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { sosResponseHref } from "./SosResponseWorkspace";
 import {
   useContext,
   useCallback,
@@ -379,10 +380,12 @@ export function OperationalPage({
   modules,
   section,
   onSelectSection,
+  canManageSosResponse = false,
 }: {
   plugin: InstalledPlugin;
   cacheScope: string;
   modules: string[];
+  canManageSosResponse?: boolean;
   section?: string;
   onSelectSection?: (section: string) => void;
 }) {
@@ -689,6 +692,11 @@ export function OperationalPage({
     return score(b) - score(a);
   });
   const openAction = (widget: RuntimeWidget) => {
+    if (canManageSosResponse && plugin.product === "sos" && ["event-close", "eop-ai-draft"].includes(widget.id)) {
+      const eventId = selected?.resource === "events" ? selected.row.id : selected?.row.emergency_event_id;
+      void navigate({ href: sosResponseHref(typeof eventId === "string" ? eventId : undefined) });
+      return;
+    }
     // Preserve ?record=/resource/widget in the URL: opening the action-form
     // modal keeps `selected` and never navigates, so Back from the form
     // returns to the record detail instead of the list.
@@ -726,7 +734,12 @@ export function OperationalPage({
   });
   const sdkVersions: WorkflowSdkVersions | null =
     sdkReadiness.data?.workflowExecution ?? null;
-  const render = (widget: RuntimeWidget) => (
+  const render = (widget: RuntimeWidget) => canManageSosResponse && plugin.product === "sos" &&
+    ["event-close", "eop-ai-draft"].includes(widget.id) ? (
+      <a key={widget.id} href={sosResponseHref()} className="inline-flex min-h-10 items-center font-medium text-dx-accent underline">
+        {widget.id === "event-close" ? "Kết thúc và lập báo cáo thiệt hại" : "Soạn kế hoạch, nhiệm vụ và phân bổ bằng AI"}
+      </a>
+    ) : (
     <RuntimeWidgetCard
       key={widget.id}
       installedId={plugin.id}
@@ -750,6 +763,12 @@ export function OperationalPage({
           product={plugin.product}
           openForm={openAction}
         >
+          {canManageSosResponse && plugin.product === "sos" &&
+            ["sos-event-command", "sos-eop-console", "sos-after-action"].includes(plugin.slug) && (
+            <a href={sosResponseHref()} className="mb-3 inline-flex min-h-10 items-center text-sm font-semibold text-dx-accent underline">
+              Mở quy trình ứng phó SOS
+            </a>
+          )}
           {plugin.product === "sos" && plugin.slug !== "sos-common-workspace" ? (
             <SosCampaignBanner
               currentSlug={plugin.slug}
@@ -1064,10 +1083,11 @@ export function OperationalPage({
                           return [
                             {
                               id: "bridge-eop",
-                              label: "Tạo EOP",
-                              title: "Mở EOP console và điền sẵn Sự kiện khẩn cấp này",
-                              onClick: () =>
-                                jump("sos-eop-console", "eop-create", {
+                              label: canManageSosResponse ? "Soạn EOP bằng AI" : "Tạo EOP",
+                              title: "Lập kế hoạch ứng phó cho sự kiện này",
+                              onClick: () => canManageSosResponse
+                                ? void navigate({ href: sosResponseHref(eventId) })
+                                : jump("sos-eop-console", "eop-create", {
                                   emergency_event_id: eventId,
                                   title: `[EOP] ${eventTitle}`,
                                 }),

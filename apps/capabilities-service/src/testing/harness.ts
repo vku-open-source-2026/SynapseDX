@@ -62,6 +62,7 @@ export async function startHarness(
       'writer-delegated-token': { sub: 'user-1', account: 'acct-a', org: 'org-a', scopes: ['*'], kind: 'delegated' },
       // A narrowly-scoped machine credential with the explicit DX admin role.
       'dx-admin-token': { sub: 'dx-admin-1', org: 'org-a', scopes: ['synapsedx:admin'] },
+      ...fakeOptions.tokens,
     },
     apiKeys: {
       // Operator-minted, account-level machine credentials (user_id absent).

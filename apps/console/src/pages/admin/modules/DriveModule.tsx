@@ -23,7 +23,7 @@ import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
 
 export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
-export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed';
+export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed' | 'aar';
 
 export interface ParaTreeNode {
   id: string;
@@ -77,6 +77,7 @@ const KIND_META = {
   file: { label: 'Tệp', icon: FileIcon },
   dataset: { label: 'Bảng dữ liệu', icon: Database },
   feed: { label: 'Dataset crawler · Tham chiếu trực tiếp', icon: Database },
+  aar: { label: 'Báo cáo thiệt hại đã duyệt', icon: Archive },
   wiki: { label: 'Wiki', icon: BookOpen },
   form: { label: 'Biểu mẫu', icon: FileText },
   report: { label: 'Báo cáo', icon: FileText },

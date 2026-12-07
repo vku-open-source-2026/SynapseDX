@@ -12,10 +12,11 @@ import {
 } from '../threads';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { Express } from 'express';
+import type { CapabilityRecord } from '../platform';
 import type { SynapseOneClient } from '@synapseone/sdk';
 import type { CallerPrincipal } from '../auth';
 import type { ParaAnswer, ParaCitation } from '../para-assistant-contract';
-import { PARA_WORKFLOW_LIBRARY, SOS_CRAWLER_REFERENCES, SOS_PARA_FEEDS } from '../para-layout';
+import { PARA_WORKFLOW_LIBRARY, SOS_CRAWLER_REFERENCES, SOS_PARA_FEEDS, SOS_PARA_REPORTS } from '../para-layout';
 import { generateAnswer, lexicalScore, tokenize } from '../rag';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
@@ -978,7 +979,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
   }
 
-  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread', 'feed'] as const;
+  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread', 'feed', 'aar'] as const;
   type ParaKind = typeof paraKinds[number];
   type ParaQuery = {
     paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string; kind?: ParaKind;
@@ -1192,6 +1193,30 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
           ...source, kind: 'feed', para: 'areas', paraNodeId: SOS_PARA_FEEDS, dataClass: 'structured',
           canMove: false, immutable: false, downloadable: false,
         });
+      }
+    }
+
+    if (principal.workspaceApp === 'sos' && (!params.kind || params.kind === 'aar') && !params.treeOnly) {
+      const dataset = datasetsRes.items.find(({ data }) => data.id === 'sos-after-action-reports')?.data;
+      const caller = { authenticated: true, principal } as const;
+      if (dataset && visibleDatasetIds.has(dataset.id)) {
+        const result = await readAll<CapabilityRecord>(client, COLLECTIONS.records, {
+          where: readableRecordsWhere(dataset, caller, {
+            'data.para_reference': 'sos-damage-report', 'data.status': 'archived', deletedAt: { exists: false },
+            ...(params.assetId && { id: params.assetId }),
+          }),
+        }, queryParaCollection);
+        const cases = await readAll<{ report?: { reportId?: string } }>(client, COLLECTIONS.sosResponseCases, {
+          where: { tenant, 'report.phase': 'complete', ...(params.assetId && { 'report.reportId': params.assetId }) },
+        }, queryParaCollection);
+        const archived = new Set(cases.items.map(({ data }) => data.report?.reportId));
+        for (const { data } of result.items) {
+          if (!archived.has(data.id)) continue;
+          allItems.push({ kind: 'aar', id: data.id, datasetId: dataset.id, title: String(data.data.title || data.id),
+            para: 'archive', paraNodeId: SOS_PARA_REPORTS, dataClass: 'structured', canMove: false,
+            immutable: false, downloadable: false, updatedAt: data.updatedAt,
+            subtitle: data.data.demo === true ? 'Báo cáo thiệt hại mẫu' : 'Báo cáo thiệt hại đã duyệt' });
+        }
       }
     }
 
@@ -1485,6 +1510,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     addNode({ id: 'arch:snapshots', para: 'archive', name: 'Snapshots Pháp lý Bất biến [WORM]', source: 'system' });
     addNode({ id: 'arch:worm', para: 'archive', name: 'Hồ sơ Niêm phong WORM', source: 'system' });
     addNode({ id: 'arch:revoked', para: 'archive', name: 'Datasets Đã thu hồi', source: 'system' });
+    if (principal.workspaceApp === 'sos') addNode({ id: SOS_PARA_REPORTS, para: 'archive', name: 'Báo cáo thiệt hại SOS', source: 'system' });
     addNode({ id: 'arch:projects', para: 'archive', name: 'Dự án Đã kết thúc & Lưu trữ', source: 'system' });
 
     // Mount each readable Wiki under its own folder when a page has no explicit
@@ -1690,6 +1716,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       snapshot: filtered.filter((i) => i.kind === 'snapshot').length,
       thread: filtered.filter((i) => i.kind === 'thread').length,
       feed: filtered.filter((i) => i.kind === 'feed').length,
+      aar: filtered.filter((i) => i.kind === 'aar').length,
     };
 
     return {
