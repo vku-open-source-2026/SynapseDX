@@ -27,6 +27,8 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
+      - name: Install WebP encoder for discussion tests
+        run: sudo apt-get install -y --no-install-recommends webp
       - name: Build
         run: npm run build
       - name: Validate git-managed workflows
@@ -110,8 +112,10 @@ jobs:
         run: npm ci
       - name: Install Playwright chromium
         run: npx playwright install --with-deps chromium
-      - name: Build console
-        run: npm run build --workspace=@synapsedx/console
+      - name: Build console and discussion test harness
+        run: |
+          npm run build --workspace=@synapsedx/console
+          npm run build:service
       # The release gate also runs the full sibling-source/Studio suite locally
       # and against the public domain. CI keeps the deterministic console smoke
       # subset so a browser-runner flake cannot mask the backend/build gate; the

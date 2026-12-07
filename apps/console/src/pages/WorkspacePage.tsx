@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { ThreadWorkspace } from "../components/workspaces/ThreadWorkspace";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearch, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -172,6 +173,10 @@ export function WorkspacePage() {
       );
   const isCommon = page?.id === common?.id;
   const currentSection = search.section || search.module;
+  const isThreadView = currentSection === "threads";
+  const threadsEnabled = !!activeApp && !!access.data?.threadProducts?.includes(activeApp);
+  const commonSlug = common?.slug || app + "-common-workspace";
+  const threadsLabel = t("Thảo luận", "Discussions");
   const isChatView = currentSection === "chat";
   const isDriveView = currentSection === "drive";
   const isMultitaskView = currentSection === "multitask";
@@ -212,7 +217,7 @@ export function WorkspacePage() {
   const theme = activeApp ? APPS[activeApp] : ORGANIZATION_THEME;
   const sectionLabel = isOrganizationView
     ? organizationTool?.label || selectedModule?.label || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
-    : isDssView ? "Điều hành DSS" : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
+    : isThreadView ? threadsLabel : isDssView ? "Điều hành DSS" : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [activeApp, search.page, currentSection]);
@@ -583,7 +588,7 @@ export function WorkspacePage() {
               {common ? (
                 <>
                   <WorkspaceSidebarItem
-                    active={isCommon && !selectedModule && !isChatView && !isDriveView}
+                    active={isCommon && !selectedModule && !isThreadView && !isChatView && !isDriveView}
                     href={`/workspace?product=${encodeURIComponent(activeApp!)}&page=${encodeURIComponent(common.slug)}`}
                     icon={defaultWorkspaceIcon(`page:${common.slug}`, activeApp!)}
                     itemKey={`page:${common.slug}`}
@@ -593,6 +598,20 @@ export function WorkspacePage() {
                     product={activeApp!}
                     userKey={iconUserKey}
                   />
+                  {threadsEnabled && (
+                    <WorkspaceSidebarItem
+                      active={isThreadView}
+                      href={`/workspace?product=${encodeURIComponent(activeApp!)}&page=${encodeURIComponent(common.slug)}&section=threads`}
+                      icon="message-square"
+                      indent
+                      itemKey="section:threads"
+                      label={threadsLabel}
+                      onEditIcon={setIconEditor}
+                      onSelect={() => go(activeApp, common.slug, "threads")}
+                      product={activeApp!}
+                      userKey={iconUserKey}
+                    />
+                  )}
                   {modules.map((module) => (
                     <WorkspaceSidebarItem
                       key={module.id}
@@ -608,6 +627,15 @@ export function WorkspacePage() {
                       userKey={iconUserKey}
                     />
                   ))}
+                </>
+              ) : threadsEnabled ? (
+                <>
+                  <WorkspaceSidebarItem active={false} href={'/workspace?product=' + app + '&page=' + commonSlug + '&section=threads'}
+                    icon={defaultWorkspaceIcon('page:' + commonSlug, app)} itemKey={'page:' + commonSlug}
+                    label="Common workspace" onEditIcon={setIconEditor} onSelect={() => go(activeApp, commonSlug, "threads")} product={activeApp!} userKey={iconUserKey} />
+                  <WorkspaceSidebarItem active={isThreadView} href={'/workspace?product=' + app + '&page=' + commonSlug + '&section=threads'}
+                    icon="message-square" indent itemKey="section:threads" label={threadsLabel} onEditIcon={setIconEditor}
+                    onSelect={() => go(activeApp, commonSlug, "threads")} product={activeApp!} userKey={iconUserKey} />
                 </>
               ) : null}
             </>
@@ -751,6 +779,17 @@ export function WorkspacePage() {
               message="Trang này không tồn tại hoặc tài khoản của bạn chưa có quyền truy cập."
               action={<button type="button" className="font-semibold text-indigo-600 dark:text-indigo-400" onClick={() => go()}>Về trang chủ</button>}
             />
+          ) : isThreadView && threadsEnabled && activeApp ? (
+            <ThreadWorkspace
+              key={`${scope}:${activeApp}`}
+              product={activeApp}
+              threadId={search.thread}
+              commentId={search.comment}
+              onOpen={(thread, comment) => void navigate({
+                to: "/workspace",
+                search: { ...search, product: activeApp, page: commonSlug, section: "threads", thread, comment },
+              })}
+            />
           ) : isChatView ? (
             <ChatWorkspace product={app} initialRoomId={search.room} />
           ) : isDriveView ? (
@@ -787,6 +826,7 @@ export function WorkspacePage() {
               isAdmin={Boolean(access.data?.isOrganizationAdmin)}
               view={isMultitaskView ? "multitask" : "home"}
               selectedDatasetId={search.dataset}
+              selectedRecordId={search.record}
               onSelectDataset={datasetId => go(activeApp, undefined, "multitask", datasetId)}
               onSelectApp={nextApp => go(nextApp)}
               onOpenDrive={organizationModules.has("drive") ? openDrive : undefined}

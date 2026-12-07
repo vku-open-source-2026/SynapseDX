@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive, BookOpen, ChevronDown, ChevronRight, Database, Download, File as FileIcon, FileText, Folder,
-  FolderInput, FolderOpen, FolderPlus, Link as LinkIcon, Lock, Pin, Search, Share2, Upload,
+  FolderInput, FolderOpen, FolderPlus, Link as LinkIcon, Lock, MessageSquare, Pin, Search, Share2, Upload,
 } from 'lucide-react';
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
@@ -13,13 +13,14 @@ import { downloadParaItem, ParaItemPreview, type ParaSourceItem } from '../../..
 import { FileSignaturePanel } from '../../../components/workspaces/FileSignaturePanel';
 import { api } from '../../../lib/api';
 import { formatApiError, httpClient } from '../../../lib/httpClient';
+import { threadsApi } from '../../../lib/threadsApi';
 import { paraWorkspaceHref } from '../../../lib/para-search';
 import { downloadParaFolder } from '../../../lib/para-folder-download';
 import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
 
 export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
-export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot';
+export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread';
 
 export interface ParaTreeNode {
   id: string;
@@ -56,7 +57,7 @@ interface ParaResult {
   nodes: ParaTreeNode[];
   items: ParaItem[];
   total?: number;
-  permissions?: { manageFolders?: boolean; upload?: boolean; personalUpload?: boolean };
+  permissions?: { manageFolders?: boolean; upload?: boolean; personalUpload?: boolean; linkThread?: boolean };
 }
 
 interface FolderShare {
@@ -78,6 +79,7 @@ const KIND_META = {
   dashboard: { label: 'Bảng điều hành', icon: Database },
   warehouse: { label: 'Kho phân tích', icon: Database },
   rag: { label: 'Tài liệu tri thức', icon: BookOpen },
+  thread: { label: 'Thảo luận', icon: MessageSquare },
   snapshot: { label: 'Bản chụp dữ liệu', icon: Archive },
 } satisfies Record<ParaAssetKind, { label: string; icon: typeof FileIcon }>;
 
@@ -184,9 +186,9 @@ export function ParaFolderPicker({ nodes, selectedId, onSelect, canSelect = () =
 }
 
 type EditAction =
-  | { type: 'new' | 'upload' | 'uploadPersonal' }
+  | { type: 'new' | 'upload' | 'uploadPersonal' | 'linkThread' }
   | { type: 'rename' | 'moveFolder' | 'deleteFolder'; folder: ParaTreeNode }
-  | { type: 'moveItem' | 'archiveFile' | 'deleteFile' | 'shareFile'; item: ParaItem };
+  | { type: 'moveItem' | 'archiveFile' | 'deleteFile' | 'shareFile' | 'unlinkThread'; item: ParaItem };
 
 function saveBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
@@ -448,6 +450,20 @@ export function DriveModule({
         await api.patch(itemEndpoint(action.item), { para: activeDestination.para, paraNodeId: activeDestination.id });
         nextFolder = activeDestination.id;
         nextAsset = itemKey(action.item);
+      } else if (action.type === 'linkThread' && currentFolder && productScope !== 'dx') {
+        const url = new URL(name.trim(), window.location.origin);
+        const id = url.searchParams.get('thread');
+        if (url.origin !== window.location.origin || url.pathname !== '/workspace' ||
+            url.searchParams.get('product') !== productScope || url.searchParams.get('section') !== 'threads' ||
+            !id || !/^[a-zA-Z0-9_-]{1,96}$/.test(id)) {
+          throw new Error('Hãy dán liên kết thảo luận thuộc workspace này.');
+        }
+        await threadsApi.linkPara(currentFolder.id, id, productScope);
+        nextAsset = undefined;
+      } else if (action.type === 'unlinkThread' && action.item.sourceId && productScope !== 'dx') {
+        await threadsApi.unlinkPara(action.item.paraNodeId, action.item.sourceId, productScope);
+        nextFolder = action.item.paraNodeId;
+        nextAsset = undefined;
       } else if (action.type === 'archiveFile') {
         await api.post(fileEndpoint(action.item) + '/lock', { reason: name.trim() });
         nextFolder = 'arch:worm';
@@ -491,6 +507,7 @@ export function DriveModule({
 
   const actionLabels = {
     new: 'Tạo thư mục', upload: 'Tải tệp lên', uploadPersonal: 'Tải tệp riêng lên', shareFile: 'Chia sẻ vào thư mục', rename: 'Đổi tên thư mục', moveFolder: 'Di chuyển thư mục',
+    linkThread: 'Dán liên kết thảo luận', unlinkThread: 'Gỡ tham chiếu',
     deleteFolder: 'Xóa thư mục', moveItem: 'Di chuyển tài liệu', archiveFile: 'Niêm phong tệp', deleteFile: 'Xóa tệp',
   };
   const picking = action?.type === 'new' || action?.type === 'upload' || action?.type === 'moveFolder' || action?.type === 'moveItem' || action?.type === 'shareFile';
@@ -508,6 +525,8 @@ export function DriveModule({
       <div className="flex flex-wrap gap-2">
         {canManageFolders && currentFolder && currentFolder.source !== 'personal' && currentFolder.canDeposit !== false &&
           <Button type="button" onClick={() => chooseAction({ type: 'new' })}><FolderPlus size={16} /> Tạo thư mục</Button>}
+        {directory.data?.permissions?.linkThread && currentFolder?.canDeposit && currentFolder.source !== 'personal' &&
+          <Button type="button" onClick={() => chooseAction({ type: 'linkThread' })}><LinkIcon size={16} /> Dán liên kết thảo luận</Button>}
         {folderId === MINE && canUploadPersonal ?
           <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'uploadPersonal' })}><Upload size={16} /> Tải tệp riêng lên</Button> :
           canUpload && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> Tải tệp lên</Button>}
@@ -620,6 +639,7 @@ export function DriveModule({
                     onClick={() => void togglePin(activeItem)}><Pin size={15} className={activeItem.pinned ? 'fill-current' : undefined} />
                     {activeItem.pinned ? 'Bỏ ghim' : 'Ghim tệp'}
                   </Button>}
+                  {activeItem.canUnlink && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'unlinkThread', item: activeItem })}>Gỡ tham chiếu</Button>}
                   {activeItem.canMove && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'moveItem', item: activeItem })}><FolderInput size={15} /> Di chuyển</Button>}
                 </div>
               </header>
@@ -722,6 +742,10 @@ export function DriveModule({
           <ParaFolderPicker nodes={commonNodes} selectedId={destination} onSelect={node => setDestination(node.id)} canSelect={validDestination} />
           {activeDestination && <p className="break-words text-sm text-dx-muted">{paraFolderPath(nodes, activeDestination.id).map(folderName).join(' / ')}</p>}
         </div>}
+        {action.type === 'linkThread' && <Field label="Liên kết thảo luận" required>
+          <input className={inputClassName} value={name} onChange={event => setName(event.target.value)} maxLength={2048} required />
+        </Field>}
+        {action.type === 'unlinkThread' && <p className="text-sm text-dx-muted">Gỡ tham chiếu đến “{action.item.title}” khỏi thư mục này?</p>}
         {naming && <Field label={action.type === 'archiveFile' ? 'Lý do niêm phong' : 'Tên thư mục'} required>
           <input className={inputClassName} value={name} onChange={event => setName(event.target.value)} maxLength={action.type === 'archiveFile' ? 400 : 160} required />
         </Field>}
@@ -765,7 +789,7 @@ export function DriveModule({
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" disabled={busy} onClick={() => setAction(undefined)}>{action.type === 'shareFile' ? 'Đóng' : 'Hủy'}</Button>
           <Button type="submit" variant={deleting ? 'danger' : 'primary'}
-            disabled={busy || (picking && (!activeDestination || !validDestination(activeDestination))) || (naming && !name.trim()) || (uploading && !upload) || (action.type === 'shareFile' && shares.isPending)}>
+            disabled={busy || (picking && (!activeDestination || !validDestination(activeDestination))) || ((naming || action.type === 'linkThread') && !name.trim()) || (uploading && !upload) || (action.type === 'shareFile' && shares.isPending)}>
             {busy ? 'Đang lưu…' : actionLabels[action.type]}
           </Button>
         </div>

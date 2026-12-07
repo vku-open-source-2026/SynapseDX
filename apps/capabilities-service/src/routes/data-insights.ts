@@ -5,6 +5,11 @@
  * Dataset contracts, schema compatibility, quality rules, lineage and
  * permission-checked report execution with scheduled exports.
  */
+import type { Request } from 'express';
+import {
+  isThreadProduct, readableThread, threadHref, threadHuman, threadMode, threadPermissions,
+  type ParaThreadReference, type ThreadRecord,
+} from '../threads';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { Express } from 'express';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
@@ -963,11 +968,11 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
   }
 
-  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot'] as const;
+  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread'] as const;
   type ParaKind = typeof paraKinds[number];
   type ParaQuery = {
     paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string; kind?: ParaKind;
-    direct?: boolean; treeOnly?: boolean; limit?: number; offset?: number; assetId?: string; includeReferences?: boolean;
+    direct?: boolean; treeOnly?: boolean; limit?: number; offset?: number; assetId?: string; threadSource?: string; includeReferences?: boolean;
   };
 
   function defaultNodeForPara(para: ParaBucket, hint = ''): string {
@@ -1109,6 +1114,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       warehouseType?: 'report' | 'dashboard';
       sourceType?: string;
       sourceId?: string;
+      href?: string;
+      canUnlink?: boolean;
       downloadable?: boolean;
       storageKind?: StorageKind;
       canShare?: boolean;
@@ -1545,6 +1552,36 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         canRevokeShare: identity?.tenant === share.sourceTenant && identity.owner === share.owner,
       });
     }
+    const product = principal.workspaceApp;
+    const discussionMode = isThreadProduct(product) ? threadMode(config, product, principal.sourceTenantKey || principal.org || principal.tenantKey) : 'off';
+    const discussionRights = isThreadProduct(product) && threadHuman(principal) && discussionMode !== 'off'
+      ? await threadPermissions(client, principal, product) : undefined;
+    const canLinkThread = discussionMode === 'enabled' && discussionRights?.canWrite === true;
+    if (isThreadProduct(product) && discussionRights) {
+      const references = await scoped<ParaThreadReference>(COLLECTIONS.paraThreadReferences);
+      const threadIndex = new Map<string, ThreadRecord>();
+      const ids = [...new Set(references.filter(ref => ref.product === product && nodesById.has(ref.nodeId))
+        .map(ref => ref.threadId))];
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const rows = await queryParaCollection<ThreadRecord>(client, COLLECTIONS.threads, {
+          where: { and: [{ field: 'tenant', op: 'eq', value: tenant }, { field: 'status', op: 'eq', value: 'visible' },
+            { field: 'id', op: 'in', value: ids.slice(offset, offset + 100) }] }, limit: 100,
+        });
+        for (const { data } of rows.items) threadIndex.set(data.id, data);
+      }
+      for (const ref of references) {
+        const thread = threadIndex.get(ref.threadId);
+        const folder = nodesById.get(ref.nodeId);
+        if (!thread || !folder || ref.product !== product || folder.source === 'personal') continue;
+        const canManage = canLinkThread && folder.canDeposit === true && (ref.addedBy === principal.subject || ref.addedBy === principal.userId || isTenantAdmin(principal));
+        visibleItems.push({
+          id: ref.id, kind: 'thread', title: thread.title, para: folder.para, paraNodeId: folder.id,
+          sourceType: 'thread', sourceId: thread.id, href: threadHref(product, thread.id),
+          subtitle: thread.authorName, status: thread.resolved ? 'resolved' : 'open',
+          updatedAt: ref.createdAt, canMove: canManage, canUnlink: canManage, immutable: false, downloadable: false,
+        });
+      }
+    }
     const pinsById = new Map(pins.map(pin => [pin.id, pin]));
     const pinned = nodesById.get(pinnedFolder);
     for (const item of visibleItems) {
@@ -1605,6 +1642,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const searchNeedle = (params.q || '').trim().toLowerCase();
     const filtered = visibleItems
       .filter(item => (!params.kind || item.kind === params.kind) && (!params.assetId || item.id === params.assetId))
+      .filter(item => !params.threadSource || (item.kind === 'thread' && item.sourceId === params.threadSource))
       .filter((item) => (!params.paraFilter || item.para === params.paraFilter))
       .filter(item => params.nodeFilter === pinnedFolder ? item.pinned : (!activeNodeSet || activeNodeSet.has(item.paraNodeId)))
       .filter((item) => {
@@ -1626,6 +1664,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       warehouse: filtered.filter((i) => i.kind === 'warehouse').length,
       rag: filtered.filter((i) => i.kind === 'rag').length,
       snapshot: filtered.filter((i) => i.kind === 'snapshot').length,
+      thread: filtered.filter((i) => i.kind === 'thread').length,
     };
 
     return {
@@ -1644,7 +1683,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         wormLockedCount,
       },
       nodes: treeNodes,
-      permissions: { manageFolders: canWrite, upload: canWrite, personalUpload: Boolean(params.includeReferences && identity), restrictedCatalog: !hasCommonAccess },
+      permissions: { manageFolders: canWrite, upload: canWrite, personalUpload: Boolean(params.includeReferences && identity), restrictedCatalog: !hasCommonAccess, linkThread: canLinkThread },
       total: filtered.length,
       items: params.treeOnly ? [] : filtered.slice(params.offset ?? 0, params.limit === undefined ? undefined : (params.offset ?? 0) + params.limit),
     };
@@ -1661,6 +1700,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
     const rawKind = req.query.assetKind ?? req.query.kind;
     const kind = typeof rawKind === 'string' && (paraKinds as readonly string[]).includes(rawKind) ? rawKind as ParaKind : undefined;
+    const threadSource = req.query.threadSource === undefined ? undefined
+      : requiredString(req.query.threadSource, 'threadSource', 1, 96);
     const assetId = typeof req.query.assetId === 'string' ? req.query.assetId : undefined;
     if ((rawKind !== undefined && !kind) || (req.query.assetId !== undefined && (!assetId || !kind))) {
       throw apiError(400, 'invalid_request', 'an asset lookup requires a valid kind and id');
@@ -1668,7 +1709,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const limit = req.query.limit === undefined ? undefined : Math.max(0, Math.min(100, Number(req.query.limit) || 0));
     const offset = Math.max(0, Math.trunc(Number(req.query.offset) || 0));
     const data = await buildParaTreePayload(client, principal, {
-      paraFilter, nodeFilter, smart, q, kind, assetId, limit, offset,
+      paraFilter, nodeFilter, smart, q, kind, assetId, threadSource, limit, offset,
       direct: req.query.scope === 'direct', treeOnly: req.query.treeOnly === 'true', includeReferences: true,
     });
     res.setHeader('cache-control', 'private, no-store');
@@ -1708,14 +1749,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const collections = [
       COLLECTIONS.files, COLLECTIONS.datasets, COLLECTIONS.pages, COLLECTIONS.forms,
       COLLECTIONS.reports, COLLECTIONS.dashboards, COLLECTIONS.ragDocuments,
-      COLLECTIONS.warehouseReports, COLLECTIONS.warehouseDashboards,
+      COLLECTIONS.warehouseReports, COLLECTIONS.warehouseDashboards, COLLECTIONS.paraThreadReferences,
     ];
     const queries = await Promise.all([
       queryDocuments<ParaNodeRecord>(client, COLLECTIONS.paraNodes, { where: { tenant, parentId: nodeId }, limit: 1 }),
       // Include legacy documents and source records hidden by permissions.
       // Folder IDs are globally unique, so any existing reference blocks deletion.
       ...collections.map(collection => queryDocuments(client, collection, {
-        where: { paraNodeId: nodeId, ...(collection === COLLECTIONS.files ? { deletedAt: { exists: false } } : {}) },
+        where: collection === COLLECTIONS.paraThreadReferences ? { tenant, nodeId } :
+          { paraNodeId: nodeId, ...(collection === COLLECTIONS.files ? { deletedAt: { exists: false } } : {}) },
         limit: 1,
       })),
     ]);
@@ -1728,6 +1770,67 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
     return false;
   }
+
+  async function threadParaContext(req: Request) {
+    const { principal, client } = await writeContext(req, config);
+    const product = principal.workspaceApp;
+    if (!isThreadProduct(product) || threadMode(config, product, principal.sourceTenantKey || principal.org || principal.tenantKey) !== 'enabled') {
+      throw apiError(403, 'app_context_required', 'open a City or SOS workspace with discussions enabled');
+    }
+    const rights = await threadPermissions(client, principal, product);
+    if (!rights.canWrite || rights.tenant !== principal.tenantKey) throw apiError(403, 'forbidden', 'workspace is read-only');
+    return { principal, client, product, rights };
+  }
+
+  const threadRefId = (tenant: string, nodeId: string, threadId: string) =>
+    'thread-ref:' + eventIdFor([tenant, nodeId, threadId]);
+
+  app.put('/v1/capabilities/para/nodes/:nodeId/references/thread/:threadId', handler(async (req, res) => {
+    const { principal, client, rights, product } = await threadParaContext(req);
+    const nodeId = requiredString(req.params.nodeId, 'nodeId', 1, 128);
+    const threadId = requiredString(req.params.threadId, 'threadId', 1, 128);
+    const tenant = rights.tenant;
+    const result = await withParaWrite(tenant, async () => {
+      const { node } = await findFolder(client, principal, nodeId);
+      if (!node.canDeposit || node.source === 'personal') throw apiError(403, 'forbidden', 'folder cannot hold the reference');
+      await readableThread(client, tenant, threadId);
+      const id = threadRefId(tenant, nodeId, threadId);
+      const record: ParaThreadReference = { id, tenant, product, nodeId, threadId, addedBy: rights.actor, createdAt: nowIso() };
+      await ensureCollection(client, COLLECTIONS.paraThreadReferences);
+      try { await client.base.createDocument(COLLECTIONS.paraThreadReferences, { id, data: { ...record } }); }
+      catch (error) {
+        if (!isConflict(error)) throw error;
+        const existing = await getDocumentOrNull<ParaThreadReference>(client, COLLECTIONS.paraThreadReferences, id);
+        if (!existing || existing.data.tenant !== tenant || existing.data.nodeId !== nodeId || existing.data.threadId !== threadId) throw error;
+        return existing.data;
+      }
+      await recordAudit(client, config, { tenant, actor: rights.actor, action: 'para.thread.link',
+        correlationId: correlationIdOf(req), details: { id, product, nodeId, threadId } });
+      return record;
+    });
+    res.json(result);
+  }));
+
+  app.delete('/v1/capabilities/para/nodes/:nodeId/references/thread/:threadId', handler(async (req, res) => {
+    const { principal, client, rights } = await threadParaContext(req);
+    const nodeId = String(req.params.nodeId);
+    const threadId = String(req.params.threadId);
+    const id = threadRefId(rights.tenant, nodeId, threadId);
+    await withParaWrite(rights.tenant, async () => {
+      const { node } = await findFolder(client, principal, nodeId);
+      if (!node.canDeposit) throw apiError(403, 'forbidden', 'folder is read-only');
+      const reference = await getDocumentOrNull<ParaThreadReference>(client, COLLECTIONS.paraThreadReferences, id);
+      if (!reference || reference.data.tenant !== rights.tenant) return;
+      if (reference.data.addedBy !== rights.actor && !isTenantAdmin(principal)) {
+        throw apiError(403, 'forbidden', 'only the person who added the reference or an organization admin can remove it');
+      }
+      try { await client.base.deleteDocument(COLLECTIONS.paraThreadReferences, id); }
+      catch (error) { if (!isNotFound(error)) throw error; }
+      await recordAudit(client, config, { tenant: rights.tenant, actor: rights.actor, action: 'para.thread.unlink',
+        correlationId: correlationIdOf(req), details: { id, nodeId, threadId } });
+    });
+    res.json({ deleted: true });
+  }));
 
   app.post('/v1/capabilities/para/shares', handler(async (req, res) => {
     const { principal, client } = await authenticatedReadContext(req, config);
@@ -2078,7 +2181,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     return withParaWrite(principal.tenantKey, async () => {
       const validKind = (paraKinds as readonly string[]).includes(kind);
       if (!validKind || kind === 'project') throw apiError(400, 'invalid_request', 'unsupported asset type');
-      const selection = await buildParaTreePayload(client, principal, { kind: kind as ParaKind, assetId: id });
+      const selection = await buildParaTreePayload(client, principal, { kind: kind as ParaKind, assetId: id, includeReferences: kind === 'thread' });
       const destination = selection.nodes.find(node => node.id === nextNodeId);
       if (!destination) throw apiError(404, 'not_found', 'destination folder not found');
       const nextPara = destination.para;
@@ -2089,6 +2192,25 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       if (!asset) throw apiError(404, 'not_found', 'asset not found');
       if (!asset.immutable && !asset.canMove) throw apiError(403, 'forbidden', 'asset cannot be moved');
       const now = nowIso();
+
+      if (kind === 'thread') {
+        const { rights } = await threadParaContext(req);
+        const stored = await getDocumentOrNull<ParaThreadReference>(client, COLLECTIONS.paraThreadReferences, id);
+        if (!stored || stored.data.tenant !== rights.tenant) throw apiError(404, 'not_found', 'reference unavailable');
+        if (stored.data.nodeId === nextNodeId) return res.json({ id, para: nextPara, paraNodeId: nextNodeId });
+        const nextId = threadRefId(rights.tenant, nextNodeId, stored.data.threadId);
+        const replacement = { ...stored.data, id: nextId, nodeId: nextNodeId };
+        try { await client.base.createDocument(COLLECTIONS.paraThreadReferences, { id: nextId, data: replacement }); }
+        catch (error) {
+          if (!isConflict(error)) throw error;
+          const existing = await getDocumentOrNull<ParaThreadReference>(client, COLLECTIONS.paraThreadReferences, nextId);
+          if (!existing || existing.data.tenant !== rights.tenant || existing.data.threadId !== stored.data.threadId || existing.data.nodeId !== nextNodeId) throw error;
+        }
+        await client.base.deleteDocument(COLLECTIONS.paraThreadReferences, id);
+        await recordAudit(client, config, { tenant: rights.tenant, actor: rights.actor, action: 'para.thread.move',
+          correlationId: correlationIdOf(req), details: { id, nextId, nodeId: nextNodeId } });
+        return res.json({ id: nextId, para: nextPara, paraNodeId: nextNodeId });
+      }
 
       if (kind === 'snapshot') {
         throw apiError(409, 'file_immutable_worm', 'legal snapshots are immutable inside archive');

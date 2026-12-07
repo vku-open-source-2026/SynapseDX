@@ -16,6 +16,10 @@ services:
       SYNAPSEONE_BASE_URL: https://api.synapseone.space
       ALLOW_LOCAL_DEPENDENCIES: "false"
       SYNAPSEDX_AUTH_MODE: required
+      SYNAPSEDX_THREADS_PRODUCTS: ${SYNAPSEDX_THREADS_PRODUCTS:-}
+      SYNAPSEDX_THREADS_READ_ONLY_PRODUCTS: ${SYNAPSEDX_THREADS_READ_ONLY_PRODUCTS:-}
+      SYNAPSEDX_THREADS_ORGANIZATIONS: ${SYNAPSEDX_THREADS_ORGANIZATIONS:-}
+      SYNAPSEDX_THREAD_MEDIA_KEY: ${SYNAPSEDX_THREAD_MEDIA_KEY:-}
       # Production identity flows require an explicit organization binding.
       # Production fails fast in the service when this is empty; keep Compose
       # config loadable in CI/local so tests can exercise that validation.

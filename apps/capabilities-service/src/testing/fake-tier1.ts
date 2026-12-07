@@ -132,7 +132,8 @@ function matches(where: unknown, doc: StoredDoc): boolean {
       case 'lte': return [0, -1].includes(compare(value, expected) ?? 2);
       case 'in': return Array.isArray(expected) && expected.includes(value);
       case 'nin': return Array.isArray(expected) && !expected.includes(value);
-      case 'contains': return typeof value === 'string' && value.includes(String(expected));
+      case 'contains': return Array.isArray(value) ? value.some(item => JSON.stringify(item) === JSON.stringify(expected)) :
+        typeof value === 'string' && value.includes(String(expected));
       case 'startsWith': return typeof value === 'string' && value.startsWith(String(expected));
       case 'endsWith': return typeof value === 'string' && value.endsWith(String(expected));
       case 'exists': return expected === true ? value !== undefined : value === undefined;
@@ -1782,6 +1783,13 @@ export class FakeTier1 {
   private handleFaststore(method: string, path: string, body: any, res: ServerResponse): void {
     if (this.failFaststore) return this.json(res, 503, { error: 'faststore_unavailable' });
     if (path === '/v1/faststore/stats' && method === 'GET') return this.json(res, 200, { keys: this.faststore.size });
+    const increment = path.match(/^\/v1\/faststore\/keys\/(.+)\/incr$/);
+    if (increment && method === 'POST') {
+      const key = increment[1];
+      const value = Number(this.faststore.get(key) || 0) + Number(body?.by ?? 1);
+      this.faststore.set(key, value);
+      return this.json(res, 200, { key, value });
+    }
     const keyMatch = path.match(/^\/v1\/faststore\/keys\/(.+)$/);
     if (keyMatch) {
       const key = keyMatch[1];

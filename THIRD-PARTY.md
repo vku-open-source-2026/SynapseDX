@@ -26,6 +26,8 @@ The Tier-1 SDK is installed unmodified from the public npm registry as
 | Tesseract language data (`tesseract-ocr-eng`, `tesseract-ocr-vie`) | 4.1 | Apache-2.0 | English and Vietnamese OCR models |
 | fflate | 0.8.2 | MIT | ZIP download for P.A.R.A folders in the console |
 | Liberation Mono | 2.1.5 | SIL OFL-1.1 | embedded font subsets for Vietnamese DSS PDF reports; see `licenses/Liberation-Mono.txt` |
+| image-size | 2.0.2 | MIT | Image dimensions and format validation for discussion attachments |
+| WebP tools (webp, Debian bookworm) | 1.2 | BSD-3-Clause | Metadata-free WebP encoding of discussion attachments via cwebp |
 | Leptonica (`liblept5`, Tesseract dependency) | 1.82 | BSD-2-Clause | image decoding for Tesseract |
 
 The console is a React/Vite application served as static assets. CodeMirror

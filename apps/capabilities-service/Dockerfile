@@ -13,7 +13,7 @@ ENV NODE_ENV=production
 # with English (pulled in by default) and Vietnamese language data. It runs
 # only while a job is processing, so idle memory stays unchanged.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-vie \
+  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-vie webp \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY licenses/Liberation-Mono.txt /usr/share/licenses/synapsedx/Liberation-Mono.txt

@@ -127,6 +127,19 @@ export interface KnownRoute {
 
 /** Route table used only to answer 405 with an Allow header (see #19). */
 export const KNOWN_ROUTES: KnownRoute[] = [
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)$/, methods: ['GET', 'POST'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/access$/, methods: ['GET'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/moderation\/reports$/, methods: ['GET'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/uploads$/, methods: ['POST'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/tags\/[^/]+$/, methods: ['PATCH'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+$/, methods: ['GET', 'PATCH', 'DELETE'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+\/comments$/, methods: ['GET', 'POST'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+\/comments\/[^/]+$/, methods: ['GET', 'PATCH', 'DELETE'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+\/(?:comments\/[^/]+\/)?images\/[^/]+$/, methods: ['GET'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+\/helpful$/, methods: ['PUT', 'DELETE'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+\/reports$/, methods: ['POST'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/[^/]+\/moderation$/, methods: ['PATCH'] },
+  { pattern: /^\/v1\/capabilities\/para\/nodes\/[^/]+\/references\/thread\/[^/]+$/, methods: ['PUT', 'DELETE'] },
   { pattern: /^\/health$/, methods: ['GET'] },
   { pattern: /^\/ready$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities$/, methods: ['GET'] },

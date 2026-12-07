@@ -4,6 +4,7 @@
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOff, BellRing, Archive, CheckCheck, Inbox } from 'lucide-react';
+import { useAuthStore } from '../../../stores/authStore';
 import { api } from '../../../lib/api';
 import { formatApiError } from '../../../lib/httpClient';
 import { relativeTime, statusLabel, statusTone } from '../../../lib/format';
@@ -15,6 +16,7 @@ interface InboxItem {
   id: string;
   title: string;
   module: string;
+  href?: string;
   status: string;
   createdAt: string;
 }
@@ -29,18 +31,19 @@ interface Preferences {
   digest?: string;
 }
 
-export function InboxModule({ product = 'city' }: { product?: string }) {
+export function InboxModule({ product = 'city', module }: { product?: string; module?: 'threads' }) {
   const queryClient = useQueryClient();
+  const session = useAuthStore(state => state.session?.obtainedAt);
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
 
   const inbox = useQuery({
-    queryKey: ['inbox'],
-    queryFn: () => api.get<InboxResponse>('/v1/capabilities/inbox'),
+    queryKey: ['inbox', session, product, module],
+    queryFn: () => api.get<InboxResponse>('/v1/capabilities/inbox' + (module ? '?module=' + module : '')),
     retry: false,
   });
   const prefs = useQuery({
-    queryKey: ['notification-preferences'],
+    queryKey: ['notification-preferences', session, product],
     queryFn: () => api.get<{ preferences: Preferences }>('/v1/capabilities/notification-preferences'),
     retry: false,
   });
@@ -131,7 +134,9 @@ export function InboxModule({ product = 'city' }: { product?: string }) {
               <Tr key={item.id}>
                 <Td>
                   <div className="min-w-0">
-                    <p className="truncate font-semibold text-dx-fg">{item.title}</p>
+                    {item.href?.startsWith('/workspace?')
+                      ? <a className="block truncate font-semibold text-dx-accent hover:underline" href={item.href}>{item.title}</a>
+                      : <p className="truncate font-semibold text-dx-fg">{item.title}</p>}
                     <p className="text-xs text-dx-muted">{item.module}</p>
                   </div>
                 </Td>

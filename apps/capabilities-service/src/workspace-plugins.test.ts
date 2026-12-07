@@ -189,6 +189,8 @@ describe("workspace plugin routes", () => {
       "operator",
       "technician",
       "volunteer",
+      "viewer",
+      "moderator",
     ]);
     assert.equal(
       city.resources.find((resource: any) => resource.key === "incidents")
@@ -204,6 +206,8 @@ describe("workspace plugin routes", () => {
       "operator",
       "responder",
       "volunteer",
+      "viewer",
+      "moderator",
     ]);
     // Form execution is gated by the published SDK revision-pin capability.
     assert.equal(

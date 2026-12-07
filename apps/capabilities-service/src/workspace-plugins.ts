@@ -101,9 +101,9 @@ export const TOKEN_PREFIX = "wsp_";
 export const PRODUCT_ROLES: Record<WorkspaceProduct, readonly string[]> = {
   // City workspace operations include the DX operator role for IoT management.
   dx: ["admin", "manager", "operator", "moderator", "viewer"],
-  city: ["admin", "manager", "operator", "technician", "volunteer"],
+  city: ["admin", "manager", "operator", "technician", "volunteer", "viewer", "moderator"],
   // SynapseCitySOS/apps/sos-service/src/auth.rs: admin|manager|operator|responder|volunteer|citizen.
-  sos: ["admin", "manager", "operator", "responder", "volunteer"],
+  sos: ["admin", "manager", "operator", "responder", "volunteer", "viewer", "moderator"],
 };
 
 /** Roles that always mean "public/anonymous"; never installable nor assignable. */

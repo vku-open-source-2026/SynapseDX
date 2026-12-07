@@ -25,6 +25,8 @@ jobs:
 
       - name: Install
         run: npm ci
+      - name: Install WebP encoder for discussion tests
+        run: sudo apt-get install -y --no-install-recommends webp
 
       - name: Build and test
         run: |

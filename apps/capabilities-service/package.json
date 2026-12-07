@@ -16,6 +16,7 @@
     "ajv-formats": "^3.0.1",
     "cheerio": "^1.2.0",
     "express": "^4.21.2",
+    "image-size": "2.0.2",
     "pdf-parse": "^1.1.1"
   },
   "devDependencies": {

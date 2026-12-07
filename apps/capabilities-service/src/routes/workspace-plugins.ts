@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { isThreadProduct, threadMode } from "../threads";
 import {
   actionGovernanceErrors,
   registeredBinding,
@@ -2164,6 +2165,7 @@ export function registerWorkspacePluginRoutes(
       res.json({
         products,
         productRoles: grants,
+        threadProducts: products.filter(product => isThreadProduct(product) && threadMode(config, product, context.tenant) !== "off"),
         modules: products.length ? memberModules(context.principal) : [],
         // Org navigation mirrors the route guard for application-context-free reads.
         // Chat is authenticated and tenant-scoped independently of Common workspace.

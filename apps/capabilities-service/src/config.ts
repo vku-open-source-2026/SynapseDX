@@ -98,6 +98,10 @@ export interface ServiceConfig {
   filesPrefix: string;
   /** SynapseOCS bucket for Tier-2 file bytes (never the process filesystem). */
   filesBucket: string;
+  threadProducts: string[];
+  threadReadOnlyProducts: string[];
+  threadOrganizations: string[];
+  threadMediaKey?: string;
   /** Tier-1 detached signatures for evidence artifacts (period close, files). */
   signingEnabled: boolean;
   /** Fail a closed period when the signature cannot be produced. */
@@ -408,6 +412,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
   );
   if (!authAllowedAudiences.includes(authAudience)) authAllowedAudiences.unshift(authAudience);
   const filesPrefix = (env.SYNAPSEDX_FILES_PREFIX?.trim() || 'synapsedx/files').replace(/^\/+|\/+$/g, '');
+  const threadProducts = (env.SYNAPSEDX_THREADS_PRODUCTS || '').split(',').map(value => value.trim()).filter(Boolean);
+  const threadReadOnlyProducts = (env.SYNAPSEDX_THREADS_READ_ONLY_PRODUCTS || '').split(',').map(value => value.trim()).filter(Boolean);
+  const threadMediaKey = env.SYNAPSEDX_THREAD_MEDIA_KEY?.trim();
+  if ([...threadProducts, ...threadReadOnlyProducts].some(product => product !== 'city' && product !== 'sos')) {
+    throw new Error('Thread products must be city or sos');
+  }
+  if ((threadProducts.length || threadMediaKey) && !/^[a-f0-9]{64}$/i.test(threadMediaKey || '')) {
+    throw new Error('SYNAPSEDX_THREAD_MEDIA_KEY must be a 32-byte hex key when Threads is enabled');
+  }
+
   const filesBucket = (env.SYNAPSEDX_FILES_BUCKET?.trim() || 'synapsedx-files');
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(filesBucket)) {
     throw new Error('SYNAPSEDX_FILES_BUCKET must be a valid SynapseOCS bucket name (3..63 lowercase characters)');
@@ -487,6 +501,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     filesPresignTtlSeconds: intValue(env.SYNAPSEDX_FILES_PRESIGN_TTL_SECONDS, 900, 1, 604800),
     filesPrefix,
     filesBucket,
+    threadProducts,
+    threadReadOnlyProducts,
+    threadOrganizations: listValue(env.SYNAPSEDX_THREADS_ORGANIZATIONS, []),
+    threadMediaKey,
     signingEnabled,
     signingRequired,
     ...(signingKeyId ? { signingKeyId } : {}),

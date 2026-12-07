@@ -12,7 +12,7 @@ import { SmallButton as Button } from '../ui';
 import { MarkdownView } from './CollectionViews';
 
 export interface ParaSourceItem {
-  kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot';
+  kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread';
   id: string;
   title: string;
   workspaceId?: string;
@@ -25,6 +25,8 @@ export interface ParaSourceItem {
   subtitle?: string;
   sourceType?: string;
   sourceId?: string;
+  href?: string;
+  canUnlink?: boolean;
 }
 
 interface WikiContent {
@@ -466,6 +468,9 @@ export function ParaItemPreview({ item, product, admin }: { item: ParaSourceItem
         ? <WikiPreview item={{ ...item, id: item.sourceId }} scope={scope} product={product} admin={admin} />
       : item.kind === 'rag' && item.sourceType === 'file' && item.sourceId
         ? <DownloadAction item={{ kind: 'file', id: item.sourceId, title: item.title }} label="Tải tệp nguồn" />
+      : item.kind === 'thread' && item.href?.startsWith('/workspace?')
+        ? <a className="inline-flex min-h-10 items-center rounded-lg border border-dx-line px-3 text-sm font-semibold text-dx-accent hover:underline"
+            href={item.href}>Mở thảo luận</a>
       : item.kind === 'snapshot' ? (
         <p className="text-sm text-dx-muted">{canDownload ? 'Bản lưu bất biến của bộ dữ liệu tại thời điểm chốt.' : 'Bản lưu này chưa có nội dung có thể tải.'}</p>
       ) : <p className="text-sm text-dx-muted">{item.subtitle || 'Đối tượng nghiệp vụ được liên kết trong thư mục.'}</p>}

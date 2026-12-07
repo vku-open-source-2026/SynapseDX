@@ -20,6 +20,8 @@ export const Route = createFileRoute('/workspace')({
     resource: string | undefined;
     widget: string | undefined;
     room?: string;
+    thread?: string;
+    comment?: string;
     dataset?: string;
     folder?: string;
     asset?: string;
@@ -41,6 +43,8 @@ export const Route = createFileRoute('/workspace')({
     widget: typeof search.widget === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(search.widget) ? search.widget : undefined,
     ...(search.dssSource === 'demo' || search.dssSource === 'live' ? { dssSource: search.dssSource } : {}),
     ...(typeof search.dataset === 'string' && /^[A-Za-z0-9_@.:+-]{1,256}$/.test(search.dataset) ? { dataset: search.dataset } : {}),
+    ...(typeof search.thread === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(search.thread) ? { thread: search.thread } : {}),
+    ...(typeof search.comment === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(search.comment) ? { comment: search.comment } : {}),
     ...(typeof search.room === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(search.room) ? { room: search.room } : {}),
   }),
   component: WorkspacePage,

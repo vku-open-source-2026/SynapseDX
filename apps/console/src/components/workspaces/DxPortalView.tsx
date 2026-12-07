@@ -142,6 +142,7 @@ export function DxPortalView({
   isAdmin = false,
   view,
   selectedDatasetId,
+  selectedRecordId,
   onSelectDataset,
   onSelectApp,
   onOpenDrive,
@@ -154,6 +155,7 @@ export function DxPortalView({
   isAdmin?: boolean;
   view: 'home' | 'multitask';
   selectedDatasetId?: string;
+  selectedRecordId?: string;
   onSelectDataset?: (id: string) => void;
   onSelectApp: (app: 'city' | 'sos') => void;
   onOpenDrive?: (folder?: string, asset?: string) => void;
@@ -211,6 +213,15 @@ export function DxPortalView({
       getItems<PortalRecord>(
         `/v1/capabilities/datasets/${encodeURIComponent(activeDatasetId)}/records?limit=100&orderBy=updatedAt:desc`,
       ),
+  });
+
+  const focusedRecord = useQuery({
+    queryKey: ['dx-portal', cacheScope, 'dataset-record', activeDatasetId, selectedRecordId],
+    enabled: !isHome && Boolean(activeDatasetId && selectedRecordId),
+    queryFn: () => api.get<PortalRecord>(
+      '/v1/capabilities/datasets/' + encodeURIComponent(activeDatasetId) + '/records/' + encodeURIComponent(selectedRecordId!),
+    ),
+    retry: false,
   });
 
   const transitionMutation = useMutation({
@@ -508,6 +519,18 @@ export function DxPortalView({
             </Button>
           </Card>
 
+          {selectedRecordId && <Card className="space-y-2 p-4" aria-label="Hồ sơ liên quan">
+            {focusedRecord.isPending ? <Skeleton className="h-16" /> : focusedRecord.data ? <>
+              <h3 className="text-sm font-semibold">Hồ sơ liên quan</h3>
+              <dl className="grid gap-2 sm:grid-cols-2">
+                {Object.entries(recordPayload(focusedRecord.data)).filter(([, value]) => value !== null && typeof value !== 'object')
+                  .map(([field, value]) => <div key={field} className="min-w-0 break-words">
+                    <dt className="text-xs text-dx-muted">{field}</dt>
+                    <dd className="text-sm">{String(value)}</dd>
+                  </div>)}
+              </dl>
+            </> : <EmptyState title="Không thể mở hồ sơ liên quan" />}
+          </Card>}
           {activeDatasetId && records.isSuccess && (
             <details className="rounded-xl border border-dx-line bg-dx-surface">
               <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Mô phỏng phân bổ từ dataset</summary>

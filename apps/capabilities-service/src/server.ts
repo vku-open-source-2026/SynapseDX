@@ -35,6 +35,7 @@ import { registerNotificationRoutes } from './routes/notifications';
 import { registerOptimizationRoutes } from './routes/optimization';
 import { registerCollaborationRoutes } from './routes/collaboration';
 import { registerChatRoutes } from './routes/chat';
+import { registerThreadRoutes, startThreadMediaCleanup } from './routes/threads';
 import { registerPeopleProcessRoutes } from './routes/people-process';
 import { registerDataInsightRoutes } from './routes/data-insights';
 import { registerIntelligenceRoutes } from './routes/intelligence';
@@ -58,7 +59,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   app.use((req, res, next) => {
     // File content is raw bytes for every content type (GeoJSON/CSV included);
     // the route installs express.raw itself.
-    if ((req.method === 'PUT' && /^\/v1\/capabilities\/(?:files|para\/personal\/files)\/[^/]+\/content$/.test(req.path)) || (req.method === 'POST' && /^\/v1\/capabilities\/workspaces\/installed\/[^/]+\/widgets\/[^/]+\/upload$/.test(req.path))) {
+    if ((req.method === 'POST' && /^\/v1\/capabilities\/threads\/(city|sos)\/uploads$/.test(req.path)) || (req.method === 'PUT' && /^\/v1\/capabilities\/(?:files|para\/personal\/files)\/[^/]+\/content$/.test(req.path)) || (req.method === 'POST' && /^\/v1\/capabilities\/workspaces\/installed\/[^/]+\/widgets\/[^/]+\/upload$/.test(req.path))) {
       next();
       return;
     }
@@ -89,6 +90,7 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerSecurityRoutes(app, config);
   registerCollaborationRoutes(app, config);
   registerChatRoutes(app, config);
+  registerThreadRoutes(app, config);
   registerPeopleProcessRoutes(app, config);
   registerDataInsightRoutes(app, config);
   registerIntelligenceRoutes(app, config);
@@ -112,5 +114,6 @@ if (require.main === module) {
   app.listen(config.port, () => {
     console.log(`[synapsedx] Tier-2 capabilities listening on :${config.port}; Tier-1=${config.tier1BaseUrl}; auth=${config.authMode}`);
     startKttvScheduleProvisioning(config);
+    startThreadMediaCleanup(config);
   });
 }
