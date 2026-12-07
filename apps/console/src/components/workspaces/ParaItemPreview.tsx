@@ -12,7 +12,7 @@ import { SmallButton as Button } from '../ui';
 import { MarkdownView } from './CollectionViews';
 
 export interface ParaSourceItem {
-  kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread';
+  kind: 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed';
   id: string;
   title: string;
   workspaceId?: string;
@@ -188,20 +188,31 @@ function PreviewState({ pending, error, retry }: { pending: boolean; error: unkn
 function DatasetPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
   const [offset, setOffset] = useState(0);
   const id = encodeURIComponent(item.id);
+  const recent = ['sos-hazard-layers', 'sos-hazard-ingest-runs'].includes(item.id);
   const query = useQuery({
     queryKey: ['para-preview', 'dataset', item.id, scope, offset],
-    queryFn: () => api.get<DatasetPage>(API + '/datasets/' + id + '/records?limit=' + PAGE_SIZE + '&offset=' + offset),
+    queryFn: () => api.get<DatasetPage>(API + '/datasets/' + id + '/records?limit=' + PAGE_SIZE + '&offset=' + offset +
+      (recent ? '&orderBy=updatedAt:desc' : '')),
+    refetchInterval: recent ? 60_000 : false,
     retry: false,
   });
   const records = query.data?.items ?? [];
   const total = query.data?.total ?? 0;
   const rows = datasetRows(records);
+  const demoCount = item.id.startsWith('sos-') ? records.filter(({ data }) =>
+    data.demo === true || data.source === 'dx-lab-demo' || Boolean(data.seed)).length : 0;
   function download() {
     saveBlob(csvBlob(rows), assetName(item.title, 'csv'));
   }
   return <div className="space-y-3">
     <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
-    {query.data && <>
+    {recent && <p className="text-sm text-dx-muted">
+      {item.id === 'sos-hazard-layers'
+        ? 'Lớp hiểm họa được nhập hoặc ghi nhận vào SOS.'
+        : 'Nhật ký của luồng nhập VNDMS vào SOS.'}{' '}
+      <a href="https://sos.synapsecity.sbs/v1/hazards/ingest/status" className="text-dx-accent underline" target="_blank" rel="noreferrer">Trạng thái connector SOS</a>
+    </p>}
+    {query.data && !query.isError && <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <p aria-live="polite" className="text-dx-muted">
           {records.length ? `${offset + 1}–${offset + records.length} / ${total} bản ghi` : `0 / ${total} bản ghi`}
@@ -211,6 +222,7 @@ function DatasetPreview({ item, scope }: { item: ParaSourceItem; scope?: string 
           {total > records.length && <DownloadAction item={item} label="Tải toàn bộ (.csv)" />}
         </div>
       </div>
+      {demoCount > 0 && <p className="text-sm text-dx-muted" role="status">Trang này có {demoCount} bản ghi mẫu được đánh dấu trong dữ liệu nguồn.</p>}
       <PreviewTable rows={rows} label="Bản ghi của bộ dữ liệu" />
       {(offset > 0 || offset + records.length < total) && (
         <div className="flex flex-wrap gap-2">
@@ -218,6 +230,88 @@ function DatasetPreview({ item, scope }: { item: ParaSourceItem; scope?: string 
           <Button variant="ghost" disabled={!records.length || offset + records.length >= total} onClick={() => setOffset(offset + records.length)}>Trang sau</Button>
         </div>
       )}
+    </>}
+  </div>;
+}
+
+type CrawlerPage = {
+  items: Array<{ id: string; title: string; source: string; url?: string; publishedAt?: string; observedAt?: string; provinces?: string[]; kind?: string; unavailableAttachments?: number; needsDateReview?: boolean }>;
+  total: number;
+  status: 'ok' | 'degraded' | 'stale' | 'error' | 'running' | 'unconfigured';
+  stale: boolean;
+  lastRunAt: string | null;
+  lastSuccessAt: string | null;
+  thresholdMinutes: number;
+  schedule: { enabled: boolean; provisioned: boolean; intervalSeconds: number };
+  sources: { nchmfOk: boolean | null; vndmsOk: boolean | null; lastSuccessAt: { nchmf?: string; vndms?: string } };
+};
+
+function dateOfSource(value?: string | null) {
+  const day = value?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (day) return `${day[3]}/${day[2]}/${day[1]}`;
+  const at = value ? new Date(value) : undefined;
+  return at && Number.isFinite(at.getTime()) ? at.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa ghi nhận';
+}
+
+function officialSourceUrl(value?: string) {
+  try {
+    if (!value) return undefined;
+    const url = new URL(value);
+    const allowed = ['kttv.gov.vn', 'nchmf.gov.vn', 'www.nchmf.gov.vn', 'vndms.gov.vn', 's3.vndms.gov.vn'];
+    return url.protocol === 'https:' && allowed.includes(url.hostname) ? url.href : undefined;
+  } catch { return undefined; }
+}
+
+function CrawlerFeedPreview({ id, scope }: { id: string; scope: string }) {
+  const [offset, setOffset] = useState(0);
+  const query = useQuery({
+    queryKey: ['para-preview', 'crawler', id, scope, offset],
+    queryFn: () => api.get<CrawlerPage>(API + '/para/sos-crawler/' + encodeURIComponent(id) + '?limit=' + PAGE_SIZE + '&offset=' + offset),
+    refetchInterval: 60_000, retry: false,
+  });
+  const data = query.data;
+  const labels = { ok: 'Crawl thành công', degraded: 'Một nguồn crawl đang gián đoạn', stale: 'Dữ liệu crawl đã quá hạn',
+    error: 'Lần crawl gần nhất thất bại', running: 'Đang chạy crawler', unconfigured: 'Chưa có lần crawl thành công' };
+  return <div className="space-y-3">
+    <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
+    {data && !query.isError && <>
+      <div className="space-y-2 rounded-lg border border-dx-line p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold" role={data.status === 'ok' || data.status === 'running' ? 'status' : 'alert'}>{labels[data.status]}</p>
+          <Button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>Cập nhật trạng thái</Button>
+        </div>
+        <p>{data.schedule.enabled && data.schedule.provisioned
+          ? `Lịch SynapseFlow mỗi ${Math.round(data.schedule.intervalSeconds / 60)} phút.`
+          : 'Lịch SynapseFlow chưa sẵn sàng.'} Dữ liệu đã lưu được đọc trực tiếp từ crawler.</p>
+        <dl className="grid gap-2 sm:grid-cols-2">
+          <div><dt>Lần chạy gần nhất (giờ Việt Nam)</dt><dd>{dateOfSource(data.lastRunAt)}</dd></div>
+          <div><dt>Lần lưu thành công gần nhất (giờ Việt Nam)</dt><dd>{dateOfSource(data.lastSuccessAt)}</dd></div>
+          {(['nchmf', 'vndms'] as const).map(source => {
+            const state = data.sources[source === 'nchmf' ? 'nchmfOk' : 'vndmsOk'];
+            return <div key={source}><dt>{source.toUpperCase()} · {state === true ? 'Thành công' : state === false ? 'Gián đoạn' : 'Chưa xác nhận'}</dt>
+              <dd>{dateOfSource(data.sources.lastSuccessAt[source])}</dd></div>;
+          })}
+        </dl>
+        {(data.status !== 'ok' || data.stale || !data.schedule.provisioned) &&
+          <p>Bản ghi bên dưới là dữ liệu đã lưu. Kiểm tra nguồn phát hành để xác nhận tình trạng hiện tại.</p>}
+      </div>
+      {data.items.length ? <ul aria-label="Bản ghi đã thu thập" className="divide-y divide-dx-line rounded-lg border border-dx-line">
+        {data.items.map(row => {
+          const href = officialSourceUrl(row.url);
+          return <li key={row.id} className="space-y-1 break-words p-3 text-sm">
+            <p className="font-semibold">{row.title}</p>
+            <p className="text-dx-muted">{row.source.toUpperCase()} · {row.needsDateReview ? 'Mốc lưu cũ, chưa xác minh ngày phát hành' : row.source === 'vndms' ? 'Thời gian trên kho nguồn' : 'Phát hành'} {dateOfSource(row.publishedAt)}
+              {row.observedAt && ' · Thu thập ' + dateOfSource(row.observedAt)}{row.provinces?.length ? ' · ' + row.provinces.join(', ') : ''}</p>
+            {Boolean(row.unavailableAttachments) && <p className="text-dx-muted">Thiếu {row.unavailableAttachments} PDF đính kèm. Mở bản tin gốc để đối chiếu.</p>}
+            {href && <a href={href} className="inline-flex min-h-10 items-center text-dx-accent underline" target="_blank" rel="noreferrer">Mở bản tin gốc</a>}
+          </li>;
+        })}
+      </ul> : <p role="status">Chưa có bản ghi crawler trong dataset này.</p>}
+      {data.total > 0 && <p className="text-sm text-dx-muted">{offset + 1}–{offset + data.items.length} / {data.total} bản ghi</p>}
+      {(offset > 0 || offset + data.items.length < data.total) && <div className="flex gap-2">
+        <Button onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))} disabled={!offset}>Trang trước</Button>
+        <Button onClick={() => setOffset(offset + PAGE_SIZE)} disabled={offset + data.items.length >= data.total}>Trang sau</Button>
+      </div>}
     </>}
   </div>;
 }
@@ -459,6 +553,7 @@ export function ParaItemPreview({ item, product, admin }: { item: ParaSourceItem
     {item.kind === 'file' ? <FilePreview item={item} scope={scope} />
       : item.kind === 'wiki' ? <WikiPreview item={item} scope={scope} product={product} admin={admin} />
       : item.kind === 'dataset' ? <DatasetPreview item={item} scope={scope} />
+      : item.kind === 'feed' ? <CrawlerFeedPreview id={item.id} scope={scope} />
       : item.kind === 'dashboard' ? <DashboardPreview item={item} scope={scope} />
       : item.kind === 'report' ? <ReportPreview item={item} scope={scope} />
       : item.kind === 'warehouse' ? <WarehousePreview item={item} scope={scope} />

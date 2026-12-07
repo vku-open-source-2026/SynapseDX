@@ -7,7 +7,7 @@ import {
   Archive, BookOpen, ChevronDown, ChevronRight, Database, Download, File as FileIcon, FileText, Folder,
   FolderInput, FolderOpen, FolderPlus, Link as LinkIcon, Lock, MessageSquare, Pin, Search, Share2, Upload,
 } from 'lucide-react';
-import { PARA_WORKFLOW_LIBRARY } from '../../../../../capabilities-service/src/para-layout';
+import { PARA_WORKFLOW_LIBRARY, SOS_PARA_FEEDS } from '../../../../../capabilities-service/src/para-layout';
 import { ParaWorkflowLibrary } from '../../../components/workspaces/ParaWorkflowLibrary';
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
@@ -23,7 +23,7 @@ import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
 
 export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
-export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread';
+export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed';
 
 export interface ParaTreeNode {
   id: string;
@@ -76,6 +76,7 @@ const KIND_META = {
   project: { label: 'Dự án', icon: Folder },
   file: { label: 'Tệp', icon: FileIcon },
   dataset: { label: 'Bảng dữ liệu', icon: Database },
+  feed: { label: 'Dataset crawler · Tham chiếu trực tiếp', icon: Database },
   wiki: { label: 'Wiki', icon: BookOpen },
   form: { label: 'Biểu mẫu', icon: FileText },
   report: { label: 'Báo cáo', icon: FileText },
@@ -269,6 +270,7 @@ export function DriveModule({
     ...(hasAssetKey ? { gcTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
     placeholderData: (previous, query) => query?.queryKey[1] === storageScope && query?.queryKey[2] === product ? previous : undefined,
     retry: false,
+    refetchOnWindowFocus: 'always',
   });
   const nodes = directory.data?.nodes ?? [];
   const currentFolder = nodes.find(node => node.id === folderId);
@@ -660,7 +662,7 @@ export function DriveModule({
                   (/^text\/(plain|markdown)(?:;|$)/i.test(activeItem.contentType ?? '') || /\.(txt|md)$/i.test(activeItem.title)))) &&
                 <div className="mt-3"><ParaAssistant key={storageScope + assetKey} scope={{ kind: activeItem.kind, assetId: activeItem.id }}
                   href={linkHref} onOpen={go} /></div>}
-              {activeItem.kind === 'dataset' && onOpenDataset &&
+              {activeItem.kind === 'dataset' && activeItem.paraNodeId !== SOS_PARA_FEEDS && onOpenDataset &&
                 <Button type="button" className="mt-3" onClick={() => onOpenDataset(activeItem.id)}>Mở bảng công việc</Button>}
               {activeItem.storageKind === 'personal' && <Button type="button" variant="ghost" className="mt-2" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>Xóa tệp riêng</Button>}
               {activeItem.kind === 'file' && !activeItem.storageKind && activeItem.canMove && !activeItem.immutable && <details className="mt-4 border-t border-dx-line pt-3 text-sm">

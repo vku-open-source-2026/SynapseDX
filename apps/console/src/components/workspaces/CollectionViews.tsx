@@ -975,8 +975,19 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
 }
 
 function renderInlineNodes(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https:\/\/[^\s)]+\))/g);
   return parts.map((part, idx) => {
+    const link = /^\[([^\]]+)\]\((https:\/\/[^\s)]+)\)$/.exec(part);
+    if (link) {
+      try {
+        const url = new URL(link[2]);
+        if (url.protocol === "https:" && !url.username && !url.password) {
+          return <a key={idx} className="text-dx-accent underline" href={url.href} target="_blank" rel="noreferrer">{link[1]}</a>;
+        }
+      } catch {
+        return part;
+      }
+    }
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-dx-fg">
@@ -1007,7 +1018,7 @@ function parseTableRow(line: string): string[] {
     .map((cell) => cell.trim());
 }
 
-/** Escaped React text nodes only; no HTML or executable URLs. */
+/** Render Markdown as React elements with validated HTTPS links. */
 export function MarkdownView({ text }: { text: string }) {
   const lines = text.replace(/\r/g, "").split("\n");
   const blocks: ReactNode[] = [];

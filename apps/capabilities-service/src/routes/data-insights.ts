@@ -15,7 +15,7 @@ import { Express } from 'express';
 import type { SynapseOneClient } from '@synapseone/sdk';
 import type { CallerPrincipal } from '../auth';
 import type { ParaAnswer, ParaCitation } from '../para-assistant-contract';
-import { PARA_WORKFLOW_LIBRARY } from '../para-layout';
+import { PARA_WORKFLOW_LIBRARY, SOS_CRAWLER_REFERENCES, SOS_PARA_FEEDS } from '../para-layout';
 import { generateAnswer, lexicalScore, tokenize } from '../rag';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
@@ -978,7 +978,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
   }
 
-  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread'] as const;
+  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread', 'feed'] as const;
   type ParaKind = typeof paraKinds[number];
   type ParaQuery = {
     paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string; kind?: ParaKind;
@@ -1001,6 +1001,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       return { para: explicitPara, nodeId, inferred: false };
     }
     if (d.status === 'revoked') return { para: 'archive', nodeId: 'arch:revoked', inferred: true };
+    if (d.id === 'sos-hazard-layers' || d.id === 'sos-hazard-ingest-runs') {
+      return { para: 'areas', nodeId: SOS_PARA_FEEDS, inferred: false };
+    }
     if (d.public === true && d.status === 'published') return { para: 'resources', nodeId: 'res:open-data', inferred: true };
     const slug = String(d.slug || d.id || '');
     if (slug.startsWith('city-')) return { para: 'areas', nodeId: 'area:app:city', inferred: true };
@@ -1181,6 +1184,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         status: d.status,
         updatedAt: d.updatedAt || d.createdAt,
       });
+    }
+
+    if (principal.workspaceApp === 'sos') {
+      for (const source of SOS_CRAWLER_REFERENCES) {
+        allItems.push({
+          ...source, kind: 'feed', para: 'areas', paraNodeId: SOS_PARA_FEEDS, dataClass: 'structured',
+          canMove: false, immutable: false, downloadable: false,
+        });
+      }
     }
 
     const filesWithLegacyPaths = new Set<string>();
@@ -1442,8 +1454,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     if (allItems.some(item => item.paraNodeId === 'area:app:city') || customNodes.some(node => node.parentId === 'area:app:city')) {
       addNode({ id: 'area:app:city', para: 'areas', name: 'SynapseCity', source: 'app' });
     }
-    if (allItems.some(item => item.paraNodeId === 'area:app:sos') || customNodes.some(node => node.parentId === 'area:app:sos')) {
+    if (principal.workspaceApp === 'sos' || allItems.some(item => [SOS_PARA_FEEDS, 'area:app:sos'].includes(item.paraNodeId)) || customNodes.some(node => node.parentId === 'area:app:sos')) {
       addNode({ id: 'area:app:sos', para: 'areas', name: 'SynapseCity SOS', source: 'app' });
+      addNode({ id: SOS_PARA_FEEDS, parentId: 'area:app:sos', para: 'areas', name: 'Nguồn cảnh báo và nhật ký nhập', source: 'system' });
     }
     for (const unit of orgUnits) {
       addNode({
@@ -1676,6 +1689,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       rag: filtered.filter((i) => i.kind === 'rag').length,
       snapshot: filtered.filter((i) => i.kind === 'snapshot').length,
       thread: filtered.filter((i) => i.kind === 'thread').length,
+      feed: filtered.filter((i) => i.kind === 'feed').length,
     };
 
     return {
