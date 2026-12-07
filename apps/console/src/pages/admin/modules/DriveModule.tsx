@@ -8,7 +8,7 @@ import {
   FolderInput, FolderOpen, FolderPlus, Link as LinkIcon, Lock, MessageSquare, Pin, Search, Share2, Upload,
 } from 'lucide-react';
 import { PARA_WORKFLOW_LIBRARY, SOS_PARA_FEEDS } from '../../../../../capabilities-service/src/para-layout';
-import { ParaWorkflowLibrary } from '../../../components/workspaces/ParaWorkflowLibrary';
+import { ParaWorkflowDetail, ParaWorkflowLibrary } from '../../../components/workspaces/ParaWorkflowLibrary';
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { downloadParaItem, ParaItemPreview, type ParaSourceItem } from '../../../components/workspaces/ParaItemPreview';
@@ -230,6 +230,8 @@ export function DriveModule({
   const separator = assetKey?.indexOf(':') ?? -1;
   const assetKind = separator > 0 ? assetKey!.slice(0, separator) : '';
   const assetId = separator > 0 ? assetKey!.slice(separator + 1) : '';
+  const isWorkflowDetail = location.pathname === '/workspace' && product === 'dx' &&
+    folderId === PARA_WORKFLOW_LIBRARY && assetKind === 'workflow' && /^[A-Za-z0-9_-]{8,120}$/.test(assetId);
   const hasAssetKey = Boolean(Object.hasOwn(KIND_META, assetKind) && assetId);
   const [offset, setOffset] = useState(0);
   const [filterKind, setFilterKind] = useState('');
@@ -628,7 +630,10 @@ export function DriveModule({
             <div className="mb-4"><ParaAssistant key={storageScope + currentFolder.id} scope={{ folderId: currentFolder.id }}
               href={linkHref} onOpen={go} /></div>}
           {isWorkflowLibrary && !directory.isPlaceholderData ? (
-            <ParaWorkflowLibrary product={productScope} identity={storageScope} />
+            <ParaWorkflowLibrary product={productScope} identity={storageScope}
+              onOpen={location.pathname === '/workspace' ? id => go(PARA_WORKFLOW_LIBRARY, 'workflow:' + id) : undefined} />
+          ) : isWorkflowDetail ? (
+            <ParaWorkflowDetail id={assetId} identity={storageScope} />
           ) : assetKey ? (
             directory.isPlaceholderData ? <Skeleton /> : activeItem ? <>
               <header className="mb-4 flex flex-wrap items-start justify-between gap-3">

@@ -55,6 +55,7 @@ import { fetchInstalled, fetchWorkspaceAccess } from "../lib/workspacesApi";
 import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
 import { useI18n, useAdminT } from "../lib/i18n-context";
+import { hasManagementAccess } from "../lib/landing";
 import { useOverlayFocus } from "../lib/useOverlayFocus";
 
 const APPS: Record<
@@ -110,6 +111,7 @@ export function WorkspacePage() {
     context = useAuthStore((state) => state.context),
     fetchContext = useAuthStore((state) => state.fetchContext),
     logout = useAuthStore((state) => state.logout);
+  const canOpenAdministration = hasManagementAccess(context);
   const [mobile, setMobile] = useState(false),
     [switcher, setSwitcher] = useState(false),
     [iconEditor, setIconEditor] = useState<WorkspaceIconEditorTarget | null>(
@@ -642,7 +644,7 @@ export function WorkspacePage() {
           )}
         </nav>
         <div className="border-t border-dx-line p-2.5">
-          {access.data?.isOrganizationAdmin ? (
+          {canOpenAdministration ? (
             <>
               <a href="/admin" className="workspace-nav-item">
                 <ShieldCheck size={15} />
@@ -829,7 +831,7 @@ export function WorkspacePage() {
               key={isMultitaskView ? "multitask" : "home"}
               grantedApps={apps}
               cacheScope={scope}
-              isAdmin={Boolean(access.data?.isOrganizationAdmin)}
+              isAdmin={canOpenAdministration}
               view={isMultitaskView ? "multitask" : "home"}
               selectedDatasetId={search.dataset}
               selectedRecordId={search.record}

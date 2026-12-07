@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Saved workflow artifact list (metadata only; graphs load on selection). */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type MouseEvent } from 'react';
 import { Search, Workflow } from 'lucide-react';
 import { relativeTime } from '../../lib/format';
 import { useAdminT } from '../../lib/i18n-context';
 import { Button, EmptyState, Pill, Skeleton, TableShell, Td, Th, Thead, Tr, inputClassName } from '../ui';
-import type { WorkflowArtifactSummary } from './workflow-artifact-model';
+import type { WorkflowArtifactSummary, WorkflowLibraryEntry } from './workflow-artifact-model';
 
 export function workflowStateTone(syncState: string | undefined, active: boolean): 'ok' | 'warn' | 'bad' | 'neutral' {
   if (syncState === 'failed') return 'bad';
@@ -31,14 +31,16 @@ export function WorkflowArtifactList({
   disabled,
   selectedId,
   onSelect,
+  detailHref,
   emptyMessage,
 }: {
-  items: WorkflowArtifactSummary[];
+  items: (WorkflowLibraryEntry & Partial<Pick<WorkflowArtifactSummary, 'workflowId' | 'credentialRedactions'>>)[];
   total: number;
   loading: boolean;
   disabled?: boolean;
   selectedId?: string;
-  onSelect: (id: string) => void;
+  onSelect?: (id: string) => void;
+  detailHref?: (id: string) => string;
   emptyMessage?: string;
 }) {
   const t = useAdminT();
@@ -49,7 +51,7 @@ export function WorkflowArtifactList({
     return items.filter((item) => {
       if (activeOnly && !item.active) return false;
       if (!q) return true;
-      return `${item.name} ${item.workflowId}`.toLowerCase().includes(q);
+      return `${item.name} ${item.workflowId ?? ''}`.toLowerCase().includes(q);
     });
   }, [items, query, activeOnly]);
 
@@ -117,32 +119,34 @@ export function WorkflowArtifactList({
             <Th className="px-2.5 py-2">{t('Trạng thái', 'State')}</Th>
             <Th className="px-2.5 py-2">Rev</Th>
             <Th className="px-2.5 py-2">Nodes</Th>
-            <Th className="px-2.5 py-2">Secrets</Th>
+            {!detailHref && <Th className="px-2.5 py-2">Secrets</Th>}
             <Th className="px-2.5 py-2">{t('Cập nhật', 'Updated')}</Th>
           </Thead>
           <tbody>
             {filtered.map((artifact) => {
               const selected = selectedId === artifact.id;
+              const cls = 'group block max-w-full text-left disabled:opacity-50';
+              const label = <>
+                <span className="block truncate text-sm font-semibold text-dx-fg group-hover:text-dx-accent">{artifact.name}</span>
+                {artifact.workflowId && <span className="block truncate font-mono text-[11px] text-dx-muted">{artifact.workflowId}</span>}
+              </>;
+              function follow(event: MouseEvent<HTMLAnchorElement>) {
+                if (!onSelect || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                onSelect(artifact.id);
+              }
               return (
                 <Tr
                   key={artifact.id}
                   className={selected ? 'bg-sky-50/70 dark:bg-sky-950/30' : undefined}
                 >
                   <Td className="max-w-[155px] px-2.5 py-2">
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      aria-current={selected ? 'true' : undefined}
-                      className="group max-w-full text-left disabled:opacity-50"
-                      onClick={() => onSelect(artifact.id)}
-                    >
-                      <span className="block truncate text-sm font-semibold text-dx-fg group-hover:text-dx-accent">
-                        {artifact.name}
-                      </span>
-                      <span className="block truncate font-mono text-[11px] text-dx-muted">
-                        {artifact.workflowId}
-                      </span>
-                    </button>
+                    {detailHref ? (
+                      <a href={detailHref(artifact.id)} className={cls} onClick={follow}>{label}</a>
+                    ) : (
+                      <button type="button" disabled={disabled} aria-current={selected ? 'true' : undefined}
+                        className={cls} onClick={() => onSelect?.(artifact.id)}>{label}</button>
+                    )}
                   </Td>
                   <Td className="whitespace-nowrap px-2.5 py-2">
                     <Pill tone={workflowStateTone(artifact.syncState, artifact.active)}>
@@ -159,7 +163,7 @@ export function WorkflowArtifactList({
                       {artifact.nodeCount}
                     </span>
                   </Td>
-                  <Td className="whitespace-nowrap px-2.5 py-2 font-mono text-xs">{artifact.credentialRedactions.length}</Td>
+                  {!detailHref && <Td className="whitespace-nowrap px-2.5 py-2 font-mono text-xs">{artifact.credentialRedactions?.length ?? 0}</Td>}
                   <Td className="whitespace-nowrap px-2.5 py-2 text-xs text-dx-muted">{relativeTime(artifact.updatedAt)}</Td>
                 </Tr>
               );

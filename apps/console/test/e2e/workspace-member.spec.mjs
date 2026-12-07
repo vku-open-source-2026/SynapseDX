@@ -394,42 +394,60 @@ test('PARA Agent answers for the active folder and opens a cited document', asyn
   await expect(page.getByRole('heading', { name: 'Nhat-ky.md', exact: true })).toBeVisible();
 });
 
-test('the PARA Operations folder opens the live organization workflow library', async ({ page }) => {
-  await mockMember(page, ['drive'], true);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const nodes = [
-    { id: 'root:areas', para: 'areas', source: 'system', name: 'Vận hành', count: 0 },
-    { id: 'root:resources', para: 'resources', source: 'system', name: 'Tài nguyên', count: 0 },
-    { id: 'area:workflows', parentId: 'root:areas', para: 'areas', source: 'system', name: 'Thư viện workflow', count: 0, canDeposit: false },
-  ];
-  await page.route('**/v1/capabilities/para/tree?*', route => route.fulfill({ json: {
-    nodes, items: [], total: 0, byKind: {},
-    counts: { all: 0, projects: 0, areas: 0, resources: 0, archive: 0 },
-    permissions: { manageFolders: true, upload: true },
-  } }));
-  const artifact = { id: 'workflow-fixture', name: 'Quy trình kiểm tra hiện trường', workflowId: 'one-flow',
-    revision: 1, active: true, nodeCount: 1, credentialRedactions: [],
-    updatedAt: '2026-12-06T09:00:00Z' };
-  await page.route('**/v1/capabilities/workflow-artifacts?*', route => route.fulfill({ json: {
-    items: [artifact], total: 1,
-  } }));
-  await page.goto('/workspace?section=drive');
-  const folders = page.getByRole('list', { name: 'Thư mục con' });
-  await folders.getByRole('link', { name: /Tài nguyên/ }).click();
-  await expect(page.getByRole('heading', { name: 'Tài nguyên', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Thư viện workflow' })).toHaveCount(0);
-  await page.goto('/workspace?section=drive');
-  await folders.getByRole('link', { name: /Vận hành/ }).click();
-  await folders.getByRole('link', { name: 'Thư viện workflow' }).click();
-  await expect(page.getByRole('navigation', { name: 'Đường dẫn thư mục' })).toContainText('Vận hành');
-  await expect(page.getByRole('heading', { name: 'Thư viện workflow' })).toBeVisible();
-  const entry = page.getByRole('button', { name: /Quy trình kiểm tra hiện trường/ });
-  await expect(entry).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Tải tệp lên' })).toHaveCount(0);
-  expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
-  await entry.click();
-  await expect(page).toHaveURL(/\/admin\/workflows\?artifact=workflow-fixture/);
-});
+for (const admin of [false, true]) {
+  test(`the PARA workflow opens in the workspace for ${admin ? 'admins' : 'members'}`, async ({ page }) => {
+    await mockMember(page, ['drive'], admin);
+    if (!admin) await page.setViewportSize({ width: 390, height: 844 });
+    const nodes = [
+      { id: 'root:areas', para: 'areas', source: 'system', name: 'Vận hành', count: 0 },
+      { id: 'root:resources', para: 'resources', source: 'system', name: 'Tài nguyên', count: 0 },
+      { id: 'area:workflows', parentId: 'root:areas', para: 'areas', source: 'system', name: 'Thư viện workflow', count: 0, canDeposit: false },
+    ];
+    await page.route('**/v1/capabilities/para/tree?*', route => route.fulfill({ json: {
+      nodes, items: [], total: 0, byKind: {},
+      counts: { all: 0, projects: 0, areas: 0, resources: 0, archive: 0 },
+      permissions: { manageFolders: true, upload: true },
+    } }));
+    const artifact = { id: 'workflow-fixture', name: 'Quy trình kiểm tra hiện trường', workflowId: 'one-flow',
+      revision: 1, active: true, nodeCount: 1, credentialRedactions: [],
+      updatedAt: '2026-12-06T09:00:00Z' };
+    await page.route('**/v1/capabilities/para/workflows?*', route => route.fulfill({ json: {
+      items: [artifact], total: 1,
+    } }));
+    await page.route('**/v1/capabilities/para/workflows/workflow-fixture', route => route.fulfill({ json: {
+      ...artifact, description: 'Hướng dẫn kiểm tra hiện trường',
+      nodes: [{ name: 'Tiếp nhận', type: 'n8n-nodes-base.manualTrigger' }],
+      connections: {},
+    } }));
+    await page.goto('/workspace?section=drive');
+    const folders = page.getByRole('list', { name: 'Thư mục con' });
+    await folders.getByRole('link', { name: /Tài nguyên/ }).click();
+    await expect(page.getByRole('heading', { name: 'Tài nguyên', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Thư viện workflow' })).toHaveCount(0);
+    await page.goto('/workspace?section=drive');
+    await folders.getByRole('link', { name: /Vận hành/ }).click();
+    await folders.getByRole('link', { name: 'Thư viện workflow' }).click();
+    await expect(page.getByRole('navigation', { name: 'Đường dẫn thư mục' })).toContainText('Vận hành');
+    await expect(page.getByRole('heading', { name: 'Thư viện workflow' })).toBeVisible();
+    const entry = page.getByRole('link', { name: /Quy trình kiểm tra hiện trường/ });
+    await expect(entry).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tải tệp lên' })).toHaveCount(0);
+    if (!admin) expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
+    const administration = page.getByRole('link', { name: 'Administration', exact: true });
+    if (admin) await expect(administration).toBeVisible();
+    else await expect(administration).toHaveCount(0);
+    await entry.click();
+    await expect(page).toHaveURL(url => url.pathname === '/workspace' && url.searchParams.get('asset') === 'workflow:workflow-fixture');
+    const workflowTitle = page.getByRole('heading', { name: 'Quy trình kiểm tra hiện trường' });
+    await expect(workflowTitle).toBeVisible();
+    await expect(page.getByText('Hướng dẫn kiểm tra hiện trường')).toBeVisible();
+    await expect(page.getByRole('button', { name: /workflow JSON|Run workflow/i })).toHaveCount(0);
+    await page.reload();
+    await expect(workflowTitle).toBeVisible();
+    await page.goBack();
+    await expect(entry).toBeVisible();
+  });
+}
 
 
 test('Monitor HPDI refreshes the organization assessment while the DSS source changes', async ({ page }) => {
