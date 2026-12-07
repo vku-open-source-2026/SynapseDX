@@ -200,12 +200,11 @@ export function WorkspacePage() {
     { id: "multitask", label: "Bảng công việc theo dataset", icon: "clipboard-check", permission: "tasks" },
     { id: "dss", label: "Điều hành DSS", icon: "bar-chart", permission: "reports" },
   ] as const;
-  const visibleOrganizationTools = organizationTools.filter(tool => organizationModules.has(tool.permission));
-  const visibleOrganizationModules = MODULE_CATALOG.filter(module =>
-    module.id !== "chat" && module.id !== "drive" && organizationModules.has(module.id));
-  const organizationTool = visibleOrganizationTools.find(tool => tool.id === currentSection);
+  const organizationCatalog = MODULE_CATALOG.filter(module => module.id !== "chat" && module.id !== "drive");
+  const organizationTool = organizationTools.find(tool =>
+    tool.id === currentSection && organizationModules.has(tool.permission));
   const selectedModule = isOrganizationView
-    ? visibleOrganizationModules.find(module => !search.page && module.id === currentSection)
+    ? organizationCatalog.find(module => !search.page && module.id === currentSection && organizationModules.has(module.id))
     : isCommon ? modules.find(module => module.id === currentSection) : undefined;
   const unavailableOrganizationSection = isOrganizationView && (
     (search.page && !page) || (currentSection && !organizationTool && !selectedModule && !page)
@@ -413,10 +412,11 @@ export function WorkspacePage() {
                 product="dx"
                 userKey={iconUserKey}
               />
-              {visibleOrganizationTools.map(tool => (
+              {organizationTools.map(tool => (
                 <WorkspaceSidebarItem
                   key={tool.id}
-                  active={currentSection === tool.id}
+                  active={organizationTool?.id === tool.id}
+                  disabled={!organizationModules.has(tool.permission)}
                   badge={tool.id === "chat" && chatUnread > 0 ? String(chatUnread) : undefined}
                   href={`/workspace?section=${tool.id}`}
                   icon={tool.icon}
@@ -428,26 +428,25 @@ export function WorkspacePage() {
                   userKey={iconUserKey}
                 />
               ))}
-              {visibleOrganizationModules.length > 0 && <>
-                <div className="mx-2.5 my-1.5 border-t border-dx-line" />
-                <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                  Năng lực H-P-D-I
-                </p>
-                {visibleOrganizationModules.map(mod => (
-                  <WorkspaceSidebarItem
-                    key={mod.id}
-                    active={selectedModule?.id === mod.id}
-                    href={`/workspace?section=${encodeURIComponent(mod.id)}`}
-                    icon={mod.icon}
-                    itemKey={`section:${mod.id}`}
-                    label={mod.label}
-                    onEditIcon={setIconEditor}
-                    onSelect={() => go(undefined, undefined, mod.id)}
-                    product="dx"
-                    userKey={iconUserKey}
-                  />
-                ))}
-              </>}
+              <div className="mx-2.5 my-1.5 border-t border-dx-line" />
+              <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
+                Năng lực H-P-D-I
+              </p>
+              {organizationCatalog.map(mod => (
+                <WorkspaceSidebarItem
+                  key={mod.id}
+                  active={selectedModule?.id === mod.id}
+                  disabled={!organizationModules.has(mod.id)}
+                  href={`/workspace?section=${encodeURIComponent(mod.id)}`}
+                  icon={mod.icon}
+                  itemKey={`section:${mod.id}`}
+                  label={mod.label}
+                  onEditIcon={setIconEditor}
+                  onSelect={() => go(undefined, undefined, mod.id)}
+                  product="dx"
+                  userKey={iconUserKey}
+                />
+              ))}
               {apps.length > 0 ? (
                 <>
                   <div className="mx-2.5 my-1.5 border-t border-dx-line" />

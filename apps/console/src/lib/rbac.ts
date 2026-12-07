@@ -82,40 +82,58 @@ export interface NavItem {
   href?: string;
 }
 
-/**
- * Navigation is additive and permission-driven. Public visitors only see the
- * catalog; authenticated management users see exactly the lanes they can use.
- */
+const CONSOLE_NAVIGATION: NavItem[] = [
+  { view: 'overview', label: 'Overview', group: 'control', icon: 'dashboard' },
+  { view: 'datasets', label: 'Datasets', group: 'D', icon: 'datasets' },
+  { view: 'warehouse', label: 'Warehouse', group: 'D', icon: 'warehouse' },
+  { view: 'records', label: 'Records', group: 'D', icon: 'records' },
+  { view: 'modules', label: 'Modules', group: 'control', icon: 'modules' },
+  { view: 'moderation', label: 'Moderation', group: 'D', icon: 'moderation' },
+  { view: 'approvals', label: 'Approvals', group: 'P', icon: 'approvals' },
+  { view: 'team', label: 'Team', group: 'H', icon: 'team' },
+  { view: 'events', label: 'Events', group: 'D', icon: 'events' },
+  { view: 'workspaces', label: 'Workspace builder', group: 'studio', icon: 'workspaces' },
+  { view: 'workflows', label: 'Workflows', group: 'P', icon: 'workflows', href: '/admin/workflows' },
+  { view: 'hpdi', label: 'Đánh giá HPDI', group: 'control', icon: 'dashboard', href: '/admin/hpdi' },
+  { view: 'audit', label: 'Audit & usage', group: 'D', icon: 'audit' },
+  { view: 'settings', label: 'Settings', group: 'studio', icon: 'settings' },
+];
+
+export function adminViewPath(view: ConsoleView): string {
+  return view === 'overview' ? '/admin' : `/admin/${view}`;
+}
+
+export function viewForAdminPath(path: string): ConsoleView | undefined {
+  const pathname = path.replace(/\/+$/, '');
+  return CONSOLE_NAVIGATION.find(({ view }) => adminViewPath(view) === pathname)?.view;
+}
+
+export function canOpenView(context: ManagementContext | null, view: ConsoleView): boolean {
+  switch (view) {
+    case 'overview':
+    case 'datasets':
+      return true;
+    case 'warehouse':
+      return ['manager', 'admin', 'operator'].some((role) => hasRole(context, role)) || can(context, 'datasets:read');
+    case 'modules':
+      return can(context, 'records:read') || can(context, 'datasets:read');
+    case 'workspaces':
+      return hasRole(context, 'admin') || can(context, 'workspaces:write') || can(context, 'workspaces:manage') || can(context, 'settings:write');
+    case 'workflows':
+      return hasRole(context, 'admin') || can(context, 'workflows:write') || can(context, 'workflows:manage') || can(context, 'settings:write');
+    case 'hpdi':
+      return Boolean(context?.isOrganizationAdmin) || hasRole(context, 'admin');
+    case 'settings':
+      return can(context, 'settings:read') || can(context, 'settings:write');
+    case 'team':
+      return can(context, 'users:read');
+    default:
+      return can(context, `${view}:read`);
+  }
+}
+
 export function navigationFor(context: ManagementContext | null): NavItem[] {
-  const items: NavItem[] = [
-    { view: 'overview', label: 'Overview', group: 'control', icon: 'dashboard' },
-    { view: 'datasets', label: 'Datasets', group: 'D', icon: 'datasets' },
-  ];
-  if (context && (hasRole(context, 'manager') || hasRole(context, 'admin') || hasRole(context, 'operator') || can(context, 'datasets:read'))) {
-    items.push({ view: 'warehouse', label: 'Warehouse', group: 'D', icon: 'warehouse' });
-  }
-  if (can(context, 'records:read')) items.push({ view: 'records', label: 'Records', group: 'D', icon: 'records' });
-  if (can(context, 'records:read') || can(context, 'datasets:read')) {
-    items.push({ view: 'modules', label: 'Modules', group: 'control', icon: 'modules' });
-  }
-  if (can(context, 'moderation:read')) items.push({ view: 'moderation', label: 'Moderation', group: 'D', icon: 'moderation' });
-  if (can(context, 'approvals:read')) items.push({ view: 'approvals', label: 'Approvals', group: 'P', icon: 'approvals' });
-  if (can(context, 'users:read')) items.push({ view: 'team', label: 'Team', group: 'H', icon: 'team' });
-  if (can(context, 'events:read')) items.push({ view: 'events', label: 'Events', group: 'D', icon: 'events' });
-  if (hasRole(context, 'admin') || can(context, 'workspaces:write') || can(context, 'workspaces:manage') || can(context, 'settings:write')) {
-    items.push({ view: 'workspaces', label: 'Workspace builder', group: 'studio', icon: 'workspaces' });
-  }
-  if (hasRole(context, 'admin') || can(context, 'workflows:write') || can(context, 'workflows:manage') || can(context, 'settings:write')) {
-    items.push({ view: 'workflows', label: 'Workflows', group: 'P', icon: 'workflows', href: '/admin/workflows' });
-  }
-  if (context?.isOrganizationAdmin || hasRole(context, 'admin')) {
-    items.push({ view: 'hpdi', label: 'Đánh giá HPDI', group: 'control', icon: 'dashboard', href: '/admin/hpdi' });
-  }
-  if (can(context, 'audit:read')) items.push({ view: 'audit', label: 'Audit & usage', group: 'D', icon: 'audit' });
-  if (can(context, 'settings:read') || can(context, 'settings:write')) {
-    items.push({ view: 'settings', label: 'Settings', group: 'studio', icon: 'settings' });
-  }
-  return items;
+  return CONSOLE_NAVIGATION.filter(({ view }) => canOpenView(context, view));
 }
 
 const GROUP_ORDER: NavGroup[] = ['control', 'H', 'P', 'D', 'I', 'studio'];
@@ -129,8 +147,9 @@ const GROUP_VIEW_ORDER: Partial<Record<NavGroup, ConsoleView[]>> = {
 
 export function groupedNavigationFor(
   context: ManagementContext | null,
+  includeLocked = false,
 ): Array<{ group: NavGroup; items: NavItem[] }> {
-  const flat = navigationFor(context);
+  const flat = includeLocked ? CONSOLE_NAVIGATION : navigationFor(context);
   return GROUP_ORDER.flatMap((group) => {
     const order = GROUP_VIEW_ORDER[group] ?? [];
     const items = flat
@@ -142,8 +161,4 @@ export function groupedNavigationFor(
       });
     return items.length ? [{ group, items }] : [];
   });
-}
-
-export function canOpenView(context: ManagementContext | null, view: ConsoleView): boolean {
-  return navigationFor(context).some((item) => item.view === view);
 }

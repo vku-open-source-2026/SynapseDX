@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, LayoutTemplate, Search, X } from '
 import { MODULE_CATALOG, CapabilityModule } from '../../components/workspaces/CapabilityModule';
 import { WorkspaceIcon } from '../../components/workspaces/WorkspaceIcon';
 import { Button, Card } from '../../components/ui';
+import { LockedService } from '../../components/LockedService';
 import { canOpenView, type ConsoleView } from '../../lib/rbac';
 import { setWorkspaceAppHeaderOverride } from '../../lib/httpClient';
 import { useAuthStore } from '../../stores/authStore';
@@ -303,7 +304,6 @@ export function ModulesPage() {
             const coreCards = CORE_LANE_LINKS.filter(
               (item) =>
                 item.lane === lane &&
-                canOpenView(context, item.view) &&
                 `${item.title} ${item.description}`.toLowerCase().includes(needle),
             );
             return (
@@ -347,14 +347,18 @@ export function ModulesPage() {
                         >
                           Open capability
                         </Link>
-                        <Link
-                          to="/admin/workspaces"
-                          search={{ product: builderProduct } as never}
-                          hash={`template=${item.id}`}
-                          className="text-xs text-dx-muted hover:text-indigo-500"
-                        >
-                          Use in builder →
-                        </Link>
+                        {canOpenView(context, 'workspaces') ? (
+                          <Link
+                            to="/admin/workspaces"
+                            search={{ product: builderProduct } as never}
+                            hash={`template=${item.id}`}
+                            className="text-xs text-dx-muted hover:text-indigo-500"
+                          >
+                            Use in builder →
+                          </Link>
+                        ) : (
+                          <LockedService className="text-xs text-dx-muted">Use in builder</LockedService>
+                        )}
                       </div>
                     </Card>
                   ))}
@@ -371,14 +375,18 @@ export function ModulesPage() {
                       </div>
                       <p className="mt-2 min-h-10 text-sm text-dx-muted">{link.description}</p>
                       <div className="mt-4 flex items-center justify-between border-t border-dx-line pt-3">
-                        <Link
-                          to={link.href}
-                          data-action="core-lane-link"
-                          data-lane={link.lane}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-600 dark:text-sky-300"
-                        >
-                          Open console lane <ArrowRight size={13} />
-                        </Link>
+                        {canOpenView(context, link.view) ? (
+                          <Link
+                            to={link.href}
+                            data-action="core-lane-link"
+                            data-lane={link.lane}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-600 dark:text-sky-300"
+                          >
+                            Open console lane <ArrowRight size={13} />
+                          </Link>
+                        ) : (
+                          <LockedService className="text-xs text-dx-muted">Open console lane</LockedService>
+                        )}
                       </div>
                     </Card>
                   ))}

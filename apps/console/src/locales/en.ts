@@ -9,6 +9,17 @@ export const en: Messages = {
     description:
       'SynapseDX is the open-source shared capability tier (Tier 2): datasets, records, publication review, approvals, events and audit behind one API, running on SynapseOne.',
   },
+  guest: {
+    tryMode: 'Try guest mode',
+    mode: 'Guest mode',
+    description: 'Read-only preview with sample data.',
+    accessDenied: 'You do not have access to this service. Please contact your organization admin.',
+    serviceLocked: 'Service locked',
+    sample: 'Sample data',
+    example: 'Example',
+    status: 'Status',
+    signIn: 'Sign in to use this service',
+  },
   nav: {
     home: 'Home',
     about: 'About',

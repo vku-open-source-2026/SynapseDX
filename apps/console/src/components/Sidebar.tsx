@@ -33,6 +33,7 @@ import {
 import { useAuthStore } from "../stores/authStore";
 import { cn } from "../lib/utils";
 import {
+  adminViewPath,
   canOpenView,
   groupedNavigationFor,
   primaryRole,
@@ -42,6 +43,7 @@ import {
 import { useI18n } from "../lib/i18n-context";
 import { useOverlayFocus } from "../lib/useOverlayFocus";
 import { BrandMark } from "./BrandMark";
+import { LockedService } from "./LockedService";
 
 const ICONS: Record<
   NavItem["icon"],
@@ -60,23 +62,6 @@ const ICONS: Record<
   workflows: Workflow,
   audit: ScrollText,
   settings: Settings,
-};
-
-const PATH_PREFIX: Record<NavItem["view"], string> = {
-  overview: "/admin",
-  datasets: "/admin/datasets",
-  warehouse: "/admin/warehouse",
-  records: "/admin/records",
-  moderation: "/admin/moderation",
-  approvals: "/admin/approvals",
-  modules: "/admin/modules",
-  team: "/admin/team",
-  events: "/admin/events",
-  workspaces: "/admin/workspaces",
-  workflows: "/admin/workflows",
-  hpdi: "/admin/hpdi",
-  audit: "/admin/audit",
-  settings: "/admin/settings",
 };
 
 function initialsOf(email?: string): string {
@@ -127,7 +112,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
     collapsed && "lg:justify-center lg:px-0",
   );
   const { context, session, logout } = useAuthStore();
-  const sections = groupedNavigationFor(context);
+  const sections = groupedNavigationFor(context, Boolean(context));
   const showIntelligenceShortcuts = canOpenView(context, "modules");
   const intelligenceItems = [
     {
@@ -305,7 +290,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
                   })
                 : section.items.map((item) => {
                     const Icon = ICONS[item.icon];
-                    const to = item.href ?? PATH_PREFIX[item.view];
+                    const to = item.href ?? adminViewPath(item.view);
                     const active =
                       item.view === "overview"
                         ? location.pathname === "/admin" ||
@@ -314,6 +299,15 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: {
                           ? location.pathname.startsWith(to) && !isIntelligenceHashActive
                           : location.pathname.startsWith(to);
                     const label = m.shell.nav[item.view] ?? item.label;
+                    if (!canOpenView(context, item.view)) {
+                      return (
+                        <LockedService key={item.view} nav={item.view} label={label} compact={collapsed}
+                          className="px-3 py-1.5 text-[13px] font-medium text-slate-400">
+                          <Icon size={16} className="shrink-0" aria-hidden="true" />
+                          <span className={cn("min-w-0 flex-1 truncate", labelClass)}>{label}</span>
+                        </LockedService>
+                      );
+                    }
                     return (
                       <Link
                         key={item.view}

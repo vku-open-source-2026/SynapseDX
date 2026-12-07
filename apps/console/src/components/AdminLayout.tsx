@@ -7,7 +7,9 @@ import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { Footer } from "./Footer";
 import { Toaster } from "./Toaster";
-import { Skeleton, Button } from "./ui";
+import { Skeleton, Button, Card } from "./ui";
+import { LockKeyhole } from "lucide-react";
+import { canOpenView, viewForAdminPath } from "../lib/rbac";
 import { hasManagementAccess } from "../lib/landing";
 import { useI18n, useAdminT } from "../lib/i18n-context";
 
@@ -87,6 +89,8 @@ export function AdminLayout() {
 
   const isStudio = location.pathname === "/admin/workspaces";
   const ready = status === "ready" && Boolean(context);
+  const view = viewForAdminPath(location.pathname);
+  const locked = view && !canOpenView(context, view);
 
   return (
     <div className="flex h-full overflow-hidden bg-dx-bg text-dx-fg">
@@ -108,7 +112,14 @@ export function AdminLayout() {
                   : "mx-auto w-full max-w-[1400px] px-5 py-6"
               }
             >
-              <Outlet />
+              {locked ? (
+                <Card className="p-6">
+                  <h1 className="flex items-center gap-2 text-lg font-semibold">
+                    <LockKeyhole size={17} aria-hidden="true" />{m.guest.serviceLocked}
+                  </h1>
+                  <p className="mt-2 text-sm text-dx-muted">{m.guest.accessDenied}</p>
+                </Card>
+              ) : <Outlet />}
             </div>
           ) : (
             <div className="mx-auto w-full max-w-[1400px] space-y-4 px-5 py-6">

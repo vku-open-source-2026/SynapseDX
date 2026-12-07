@@ -43,6 +43,9 @@ export function PublicHomePage() {
               <Link to={landing ?? '/login'} className={PRIMARY_BTN}>
                 {landing ? m.nav.openConsole : h.cta} <ArrowRight size={18} aria-hidden="true" />
               </Link>
+              <Link to="/guest" search={{ feature: undefined }} className={SECONDARY_BTN}>
+                {m.guest.tryMode}
+              </Link>
               <Link to="/datasets" className={SECONDARY_BTN}>
                 {h.explore} <ArrowRight size={16} aria-hidden="true" />
               </Link>

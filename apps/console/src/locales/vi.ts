@@ -7,6 +7,17 @@ export const vi = {
     description:
       'SynapseDX là tầng năng lực dùng chung (Tầng 2) mã nguồn mở: bộ dữ liệu, bản ghi, kiểm duyệt xuất bản, phê duyệt, sự kiện và kiểm toán sau một API, chạy trên SynapseOne.',
   },
+  guest: {
+    tryMode: 'Thử chế độ khách',
+    mode: 'Chế độ khách',
+    description: 'Xem trước giao diện với dữ liệu mẫu ở chế độ chỉ đọc.',
+    accessDenied: 'Bạn chưa có quyền sử dụng dịch vụ này. Vui lòng liên hệ quản trị viên tổ chức.',
+    serviceLocked: 'Dịch vụ bị khóa',
+    sample: 'Dữ liệu mẫu',
+    example: 'Ví dụ',
+    status: 'Trạng thái',
+    signIn: 'Đăng nhập để sử dụng dịch vụ',
+  },
   nav: {
     home: 'Trang chủ',
     about: 'Giới thiệu',

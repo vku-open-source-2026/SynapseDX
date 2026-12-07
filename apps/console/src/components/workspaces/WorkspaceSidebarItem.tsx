@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** A workspace sidebar row with an inline icon personalisation action. */
 import { Pencil } from "lucide-react";
+import { LockedService } from "../LockedService";
 import { cn } from "../../lib/utils";
 import type { WorkspaceIconName } from "../../lib/workspaceIcons";
 import {
@@ -13,6 +14,7 @@ import {
 export function WorkspaceSidebarItem({
   active,
   badge,
+  disabled,
   href,
   icon,
   indent,
@@ -25,6 +27,7 @@ export function WorkspaceSidebarItem({
 }: {
   active: boolean;
   badge?: string;
+  disabled?: boolean;
   href?: string;
   icon: WorkspaceIconName;
   indent?: boolean;
@@ -57,6 +60,13 @@ export function WorkspaceSidebarItem({
       ) : null}
     </>
   );
+  if (disabled) {
+    return (
+      <LockedService label={label} className="px-2.5 py-1.5 text-xs text-dx-muted">
+        {content}
+      </LockedService>
+    );
+  }
   return (
     <div className="group relative">
       {href ? (

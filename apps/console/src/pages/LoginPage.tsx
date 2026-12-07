@@ -282,6 +282,12 @@ export function LoginPage() {
                 {t.authentik}
               </Button>
             )}
+            {!cityLogin && (
+              <Link to="/guest" search={{ feature: undefined }}
+                className="mt-4 block rounded-xl border border-dx-line px-4 py-2.5 text-center text-sm font-semibold text-dx-accent hover:bg-dx-subtle">
+                {m.guest.tryMode}
+              </Link>
+            )}
             <p className="mt-5 text-center text-sm text-dx-muted">
               {cityLogin ? <a href={SITES.city} className="font-semibold text-dx-accent hover:underline">{t.cityBack}</a> : <>
                 {t.noAccount}{' '}

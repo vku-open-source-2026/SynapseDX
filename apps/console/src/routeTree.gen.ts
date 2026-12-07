@@ -14,6 +14,7 @@ import { Route as AboutRouteImport } from './routes/about'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as DatasetsRouteImport } from './routes/datasets'
 import { Route as DocsRouteImport } from './routes/docs'
+import { Route as GuestRouteImport } from './routes/guest'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
@@ -56,6 +57,11 @@ const DatasetsRoute = DatasetsRouteImport.update({
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GuestRoute = GuestRouteImport.update({
+  id: '/guest',
+  path: '/guest',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -155,6 +161,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRouteWithChildren
   '/datasets': typeof DatasetsRoute
   '/docs': typeof DocsRoute
+  '/guest': typeof GuestRoute
   '/login': typeof LoginRoute
   '/workspace': typeof WorkspaceRoute
   '/admin/approvals': typeof AdminApprovalsRoute
@@ -179,6 +186,7 @@ export interface FileRoutesByTo {
   '/about': typeof AboutRoute
   '/datasets': typeof DatasetsRoute
   '/docs': typeof DocsRoute
+  '/guest': typeof GuestRoute
   '/login': typeof LoginRoute
   '/workspace': typeof WorkspaceRoute
   '/admin/approvals': typeof AdminApprovalsRoute
@@ -205,6 +213,7 @@ export interface FileRoutesById {
   '/admin': typeof AdminRouteWithChildren
   '/datasets': typeof DatasetsRoute
   '/docs': typeof DocsRoute
+  '/guest': typeof GuestRoute
   '/login': typeof LoginRoute
   '/workspace': typeof WorkspaceRoute
   '/admin/approvals': typeof AdminApprovalsRoute
@@ -232,6 +241,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/datasets'
     | '/docs'
+    | '/guest'
     | '/login'
     | '/workspace'
     | '/admin/approvals'
@@ -256,6 +266,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/datasets'
     | '/docs'
+    | '/guest'
     | '/login'
     | '/workspace'
     | '/admin/approvals'
@@ -281,6 +292,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/datasets'
     | '/docs'
+    | '/guest'
     | '/login'
     | '/workspace'
     | '/admin/approvals'
@@ -307,6 +319,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRouteWithChildren
   DatasetsRoute: typeof DatasetsRoute
   DocsRoute: typeof DocsRoute
+  GuestRoute: typeof GuestRoute
   LoginRoute: typeof LoginRoute
   WorkspaceRoute: typeof WorkspaceRoute
   FormsFormIdRoute: typeof FormsFormIdRoute
@@ -348,6 +361,13 @@ declare module '@tanstack/react-router' {
       path: '/docs'
       fullPath: '/docs'
       preLoaderRoute: typeof DocsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/guest': {
+      id: '/guest'
+      path: '/guest'
+      fullPath: '/guest'
+      preLoaderRoute: typeof GuestRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -521,6 +541,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRouteWithChildren,
   DatasetsRoute: DatasetsRoute,
   DocsRoute: DocsRoute,
+  GuestRoute: GuestRoute,
   LoginRoute: LoginRoute,
   WorkspaceRoute: WorkspaceRoute,
   FormsFormIdRoute: FormsFormIdRoute,
