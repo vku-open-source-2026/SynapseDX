@@ -4,12 +4,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, 
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Bell, Bookmark, ChevronDown, Flag, FlaskConical, LayoutList, Link2, LockKeyhole, MessageSquare, MoreHorizontal, Pin, Plus, Search, ShieldCheck, SlidersHorizontal, ThumbsUp } from 'lucide-react';
 import { useAdminLang, useAdminT } from '../../lib/i18n-context';
-import { getThreadSamples } from '../../lib/threadSamples';
+import { getThreadSamples, matchesThreadSample } from '../../lib/threadSamples';
 import { formatApiError } from '../../lib/httpClient';
 import { useAuthStore } from '../../stores/authStore';
 import {
   discussionLink, REPORT_REASONS, threadsApi, type Discussion, type DiscussionComment, type DiscussionReport,
-  type ThreadAccess, type ThreadApp, type ThreadImage, type ThreadTag,
+  type ThreadAccess, type ThreadApp, type ThreadCommentMatch, type ThreadImage, type ThreadTag,
 } from '../../lib/threadsApi';
 import { Button, Card, EmptyState, Pill, Skeleton } from '../ui';
 import { Modal } from '../Modal';
@@ -117,6 +117,7 @@ function ThreadBadges({ item, tags }: { item: Discussion; tags: ThreadTag[] }) {
   const t = useAdminT(), language = useAdminLang(), labels = useThreadLabels();
   return <div className="flex flex-wrap gap-1.5">
     <Pill>{labels[item.type]}</Pill>
+    {item.sample && <Pill>{t('Dữ liệu mẫu', 'Sample data')}</Pill>}
     {item.pinned && <Pill><Pin size={11} className="mr-1" />{t('Đã ghim', 'Pinned')}</Pill>}
     {item.resolved && <Pill tone="ok">{t('Đã giải quyết', 'Resolved')}</Pill>}
     {item.locked && <Pill tone="warn"><LockKeyhole size={11} className="mr-1" />{t('Đã khóa bình luận', 'Comments locked')}</Pill>}
@@ -487,6 +488,7 @@ export function ThreadWorkspace({ product, threadId, commentId, sample = false, 
   const client = useQueryClient();
   const [q, setQ] = useState('');
   const [applied, setApplied] = useState('');
+  const [searchKind, setSearchKind] = useState<'posts' | 'comments'>('posts');
   const [type, setType] = useState('');
   const [tag, setTag] = useState('');
   const [sort, setSort] = useState<'new' | 'activity'>('new');
@@ -507,25 +509,41 @@ export function ThreadWorkspace({ product, threadId, commentId, sample = false, 
   }, [threadId]);
   const fixtures = useMemo(() => getThreadSamples(product), [product]);
   const activeTab = sample ? 'feed' : tab;
+  const searchingComments = Boolean(applied) && searchKind === 'comments';
   const access = useQuery({ queryKey: ['threads', scope, product, 'access'], queryFn: () => threadsApi.access(product), retry: false });
   const list = useInfiniteQuery({
     queryKey: ['threads', scope, product, 'feed', sort, type, tag, applied], initialPageParam: '',
     queryFn: ({ pageParam }) => threadsApi.list(product, { sort, type: type || undefined, tag: tag || undefined, q: applied || undefined }, pageParam),
-    getNextPageParam: page => page.nextCursor || undefined, enabled: access.isSuccess && !threadId && activeTab === 'feed' && !sample,
+    getNextPageParam: page => page.nextCursor || undefined, enabled: access.isSuccess && !threadId && activeTab === 'feed' && !sample && !searchingComments,
   });
-  const items = sample ? fixtures.posts
-    .filter(item => (!type || item.type === type) && (!tag || item.tags.includes(tag)) &&
-      item.title.toLocaleLowerCase().includes(applied.toLocaleLowerCase()))
+  const commentResults = useInfiniteQuery({
+    queryKey: ['threads', scope, product, 'comment-search', type, tag, applied], initialPageParam: '',
+    queryFn: ({ pageParam }) => threadsApi.searchComments(product, { q: applied, type: type || undefined, tag: tag || undefined }, pageParam),
+    getNextPageParam: page => page.nextCursor || undefined,
+    enabled: access.isSuccess && !threadId && activeTab === 'feed' && !sample && searchingComments,
+  });
+  const samplePosts = sample ? fixtures.posts.filter(item => (!type || item.type === type) && (!tag || item.tags.includes(tag))) : [];
+  const items = sample ? samplePosts
+    .filter(item => matchesThreadSample(item.title + ' ' + item.body, applied))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
       (sort === 'new' ? b.createdAt.localeCompare(a.createdAt) : b.activityAt.localeCompare(a.activityAt)))
     : [...new Map(list.data?.pages.flatMap(page => page.items).map(item => [item.id, item])).values()];
+  const matches: ThreadCommentMatch[] = sample
+    ? samplePosts.flatMap(item => (fixtures.comments[item.id] || [])
+      .filter(comment => comment.body && matchesThreadSample(comment.body, applied))
+      .map(comment => ({ id: comment.id, threadId: comment.threadId, threadTitle: item.title,
+        body: comment.body || '', authorName: comment.authorName || '', createdAt: comment.createdAt })))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : [...new Map(commentResults.data?.pages.flatMap(page => page.items).map(match => [match.id, match])).values()];
+  const activeResults = searchingComments ? commentResults : list;
+  const visibleCount = searchingComments ? matches.length : items.length;
   const filterCount = Number(Boolean(tag)) + Number(Boolean(type));
   const productName = product === 'city' ? 'SynapseCity' : 'SynapseCity SOS';
 
   function openSample(show: boolean) {
     setTab('feed');
     feedPosition.current = 0;
-    setQ(''); setApplied(''); setTag(''); setType(''); setFeedback(undefined);
+    setQ(''); setApplied(''); setSearchKind('posts'); setTag(''); setType(''); setFeedback(undefined);
     onSample(show);
   }
 
@@ -548,6 +566,13 @@ export function ThreadWorkspace({ product, threadId, commentId, sample = false, 
       await client.invalidateQueries({ queryKey: ['threads', scope, product] });
     } catch (error) { setFeedback({ message: formatApiError(error), error: true }); }
     finally { setPendingHelpful(undefined); }
+  }
+
+  function openResult(event: MouseEvent<HTMLAnchorElement>, id: string, comment?: string) {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    feedPosition.current = window.scrollY;
+    onOpen(id, comment);
   }
 
   if (access.isLoading) return <Skeleton className="h-48" />;
@@ -604,26 +629,34 @@ export function ThreadWorkspace({ product, threadId, commentId, sample = false, 
             <form className="flex min-w-0 items-center gap-2" role="search" onSubmit={event => { event.preventDefault(); setApplied(q.trim()); }}>
               <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg bg-dx-subtle px-3 text-dx-muted focus-within:outline-2 focus-within:outline-dx-accent">
                 <Search size={17} className="shrink-0" aria-hidden="true" />
-                <span className="sr-only">{t('Tìm theo tiêu đề', 'Search by title')}</span>
+                <span className="sr-only">{t('Tìm thảo luận', 'Search discussions')}</span>
                 <input className="w-full min-w-0 bg-transparent py-2 text-sm text-dx-fg outline-none" type="search"
-                  placeholder={t('Tìm theo tiêu đề', 'Search by title')} maxLength={120} value={q}
+                  placeholder={t('Tìm bài và bình luận', 'Search posts and comments')} maxLength={120} value={q}
                   onChange={event => { setQ(event.target.value); if (!event.target.value) setApplied(''); }} />
               </label>
               <Button type="submit" className="min-h-11">{t('Tìm', 'Search')}</Button>
             </form>
+            {applied && <div role="group" aria-label={t('Tìm trong', 'Search in')} className="flex flex-wrap items-center gap-1">
+              {(['posts', 'comments'] as const).map(kind => <button key={kind} type="button" aria-pressed={searchKind === kind}
+                className={`${actionClass} min-h-10 ${searchKind === kind ? 'bg-dx-accent-soft text-dx-accent' : ''}`}
+                onClick={() => setSearchKind(kind)}>{kind === 'posts' ? t('Bài viết', 'Posts') : t('Bình luận', 'Comments')}</button>)}
+              <button type="button" className={actionClass} onClick={() => { setQ(''); setApplied(''); setSearchKind('posts'); }}>
+                {t('Xóa tìm kiếm', 'Clear search')}
+              </button>
+            </div>}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex rounded-lg bg-dx-subtle p-0.5" aria-label={t('Sắp xếp bài', 'Sort posts')}>
+              {!searchingComments && <div className="inline-flex rounded-lg bg-dx-subtle p-0.5" aria-label={t('Sắp xếp bài', 'Sort posts')}>
                 {(['new', 'activity'] as const).map(option => <button type="button" key={option} aria-pressed={sort === option}
                   className={`min-h-10 rounded-md px-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-dx-accent ${sort === option ? 'bg-dx-surface text-dx-fg shadow-sm' : 'text-dx-muted'}`}
                   onClick={() => setSort(option)}>{option === 'new' ? t('Mới đăng', 'Newest') : t('Có cập nhật', 'Recently active')}</button>)}
-              </div>
+              </div>}
               <div className="flex flex-wrap items-center gap-1">
                 <button type="button" className={`${actionClass} min-w-11 justify-center`} aria-expanded={visibleFilters} onClick={() => setVisibleFilters(value => !value)}>
                   <SlidersHorizontal size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">{t('Lọc', 'Filters')}</span>{filterCount > 0 ? `(${filterCount})` : ''}
                 </button>
-                <button type="button" className={`${actionClass} min-w-11 justify-center`} aria-pressed={compact} onClick={() => setCompact(value => !value)}>
+                {!searchingComments && <button type="button" className={`${actionClass} min-w-11 justify-center`} aria-pressed={compact} onClick={() => setCompact(value => !value)}>
                   <LayoutList size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">{t('Thu gọn', 'Compact')}</span>
-                </button>
+                </button>}
               </div>
             </div>
             {visibleFilters && <div className="grid grid-cols-2 gap-2 border-t border-dx-line pt-2">
@@ -643,24 +676,36 @@ export function ThreadWorkspace({ product, threadId, commentId, sample = false, 
           </div>
 
           {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-sm text-red-600' : 'text-sm text-dx-muted'}>{feedback.message}</p>}
-          {!sample && list.isLoading && <Skeleton className="h-40" />}
-          {!sample && list.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600">
-            {formatApiError(list.error)} <Button onClick={() => void list.refetch()}>{t('Thử lại', 'Retry')}</Button>
+          {applied && <p role="status" className="break-words px-1 text-sm text-dx-muted">
+            {t('Kết quả tìm kiếm cho', 'Search results for')} <strong className="text-dx-fg">“{applied}”</strong>
+          </p>}
+          {!sample && activeResults.isLoading && <Skeleton className="h-40" />}
+          {!sample && activeResults.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600">
+            {formatApiError(activeResults.error)} <Button onClick={() => void activeResults.refetch()}>{t('Thử lại', 'Retry')}</Button>
           </div>}
-          {(sample || list.isSuccess) && !items.length && <EmptyState icon={<MessageSquare />}
-            title={applied || filterCount ? t('Không tìm thấy bài phù hợp', 'No matching discussions') : t('Chưa có bài thảo luận', 'No discussions yet')}
-            action={applied || filterCount ? <Button onClick={() => { setQ(''); setApplied(''); setTag(''); setType(''); }}>{t('Xóa bộ lọc', 'Clear filters')}</Button> : undefined} />}
-          {!!items.length && <div className="divide-y divide-dx-line overflow-hidden rounded-xl border border-dx-line bg-dx-surface">
+          {(sample || activeResults.isSuccess) && !visibleCount && !activeResults.hasNextPage && <EmptyState icon={<Search />}
+            title={applied || filterCount ? t('Không tìm thấy kết quả phù hợp', 'No matching results') : t('Chưa có bài thảo luận', 'No discussions yet')}
+            action={applied || filterCount ? <Button onClick={() => { setQ(''); setApplied(''); setSearchKind('posts'); setTag(''); setType(''); }}>{t('Xóa bộ lọc', 'Clear filters')}</Button> : undefined} />}
+          {searchingComments && !!matches.length && <ul className="divide-y divide-dx-line rounded-xl border border-dx-line bg-dx-surface">
+            {matches.map(match => <li key={match.id} className="flex items-start gap-3 p-3 sm:p-4">
+              <DiscussionAvatar name={match.authorName} small />
+              <div className="min-w-0 space-y-1">
+                <AuthorLine name={match.authorName} date={match.createdAt} />
+                <a className="inline-block break-words rounded-sm text-sm font-semibold text-dx-accent hover:underline focus-visible:outline-2 focus-visible:outline-dx-accent"
+                  href={discussionLink(product, match.threadId, match.id, sample)} onClick={event => openResult(event, match.threadId, match.id)}>
+                  {t('Mở bình luận trong', 'Open comment in')} {match.threadTitle}
+                </a>
+                <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm text-dx-fg">{match.body}</p>
+                {match.sample && <Pill>{t('Dữ liệu mẫu', 'Sample data')}</Pill>}
+              </div>
+            </li>)}
+          </ul>}
+          {!searchingComments && !!items.length && <div className="divide-y divide-dx-line overflow-hidden rounded-xl border border-dx-line bg-dx-surface">
             {items.map(item => {
               const href = discussionLink(product, item.id, undefined, sample);
               const marked = sample ? sampleHelpful.includes(item.id) : item.markedHelpful;
               const photo = item.imagePaths[0];
-              function open(event: MouseEvent<HTMLAnchorElement>) {
-                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                feedPosition.current = window.scrollY;
-                onOpen(item.id);
-              }
+              const open = (event: MouseEvent<HTMLAnchorElement>) => openResult(event, item.id);
               return <article key={item.id} className={`min-w-0 px-3 py-3 sm:px-5 ${item.pinned ? 'bg-dx-accent-soft/45' : ''}`}>
                 <div className="flex items-start gap-2.5 sm:gap-3">
                   <DiscussionAvatar name={item.authorName} small={compact} />
@@ -695,7 +740,7 @@ export function ThreadWorkspace({ product, threadId, commentId, sample = false, 
               </article>;
             })}
           </div>}
-          {!sample && list.hasNextPage && <Button className="min-h-11" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{t('Tải thêm', 'Load more')}</Button>}
+          {!sample && activeResults.hasNextPage && <Button className="min-h-11" disabled={activeResults.isFetchingNextPage} onClick={() => void activeResults.fetchNextPage()}>{t('Tải thêm', 'Load more')}</Button>}
         </div>
         <aside className="hidden min-w-0 space-y-3 xl:block" aria-label={t('Chủ đề thảo luận', 'Discussion topics')}>
           <div className="rounded-xl border border-dx-line bg-dx-surface p-3">

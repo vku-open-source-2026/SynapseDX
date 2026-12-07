@@ -16,7 +16,7 @@ const fixtures: Record<ThreadApp, Sample[]> = {
       by: 'Mai An', type: 'announcement', tags: ['infrastructure'], age: 310, helpful: 18, pinned: true, photo: 'city-maintenance',
       replies: [{ by: 'Khánh Duy', body: 'Đã kiểm tra dụng cụ và bố trí hai người cho ca sáng.' },
         { by: 'Mai An', body: 'Cảm ơn Duy. Nhờ bạn cập nhật ảnh hiện trạng ở đây sau khi bàn giao.', parent: 0 },
-        { by: 'Thu Linh', body: 'Mình đã chuẩn bị danh sách các điểm cần đối chiếu.' }] },
+        { by: 'Thu Linh', body: 'Mình đã chuẩn bị danh sách các điểm cần đối chiếu. Mã bàn giao mẫu CITY-042.' }] },
     { id: 'city-duplicate', title: 'Gộp hai phản ánh trùng vị trí sau khi đã phân công?',
       body: 'Hai người dân gửi ảnh cùng một điểm đọng nước, nhưng một phản ánh đã có đội xử lý. Mình nên giữ hồ sơ nào để lịch sử phân công vẫn đầy đủ?',
       by: 'Thu Linh', type: 'question', tags: ['reports', 'environment'], age: 185, helpful: 12, accepted: 0,
@@ -38,7 +38,7 @@ const fixtures: Record<ThreadApp, Sample[]> = {
       body: 'Tổ hậu cần đã chuẩn bị bộ đàm và túi chống nước cho ba tổ. Khi nhận thiết bị, thử liên lạc với bàn điều phối và ký xác nhận trước khi rời điểm tập kết.',
       by: 'Hải Nguyên', type: 'announcement', tags: ['logistics', 'dispatch'], age: 315, helpful: 22, pinned: true, photo: 'sos-logistics',
       replies: [{ by: 'Bảo Trâm', body: 'Tổ 2 đã nhận đủ bộ đàm. Mình sẽ gửi lại kết quả thử liên lạc sau khi kiểm tra.' },
-        { by: 'Hải Nguyên', body: 'Đã ghi nhận. Nhờ bạn báo cả tình trạng pin dự phòng nhé.', parent: 0 },
+        { by: 'Hải Nguyên', body: 'Đã ghi nhận. Nhờ bạn báo cả tình trạng pin dự phòng nhé. Mã kiểm kê mẫu SOS-024.', parent: 0 },
         { by: 'Hữu Phúc', body: 'Tổ 3 sẽ nhận thiết bị ở lượt tiếp theo.' }] },
     { id: 'sos-sitrep', title: 'Cách cập nhật SITREP nếu hiện trường mất kết nối?',
       body: 'Trong buổi diễn tập, một tổ cần tiếp tục ghi nhận thông tin trong lúc mất mạng. Nên ghi lại nội dung nào để điều phối đối chiếu sau khi kết nối trở lại?',
@@ -82,4 +82,17 @@ export function getThreadSamples(product: ThreadApp) {
       imagePaths, canEdit: false, comments: replies.length, helpful: item.helpful, markedHelpful: false, version: 1 };
   });
   return { posts, comments };
+}
+
+function cleanSearchText(value: string) {
+  return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function matchesThreadSample(value: string, query: string) {
+  const words = cleanSearchText(query).split(' ').filter(Boolean);
+  if (!query) return true;
+  const content = cleanSearchText(value);
+  if (!words.length) return false;
+  return (words.length <= 12 ? words : [words.join(' ')]).every(word => content.includes(word));
 }

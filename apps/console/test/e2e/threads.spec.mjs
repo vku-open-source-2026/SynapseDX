@@ -57,6 +57,18 @@ test('City discussion uses the workspace shell and keeps posts and PARA links ou
     await page.getByRole('link', { name: 'Mở thảo luận' }).click();
     await expect(page.getByText('Đã nhận kết quả.', { exact: true })).toBeVisible();
 
+    await page.getByRole('button', { name: /^(Thảo luận|Discussions)$/ }).click();
+    const search = page.getByRole('searchbox', { name: /Tìm thảo luận|Search discussions/ });
+    await search.fill('kiem tra hien truong');
+    await search.press('Enter');
+    await expect(page.getByRole('link', { name: 'Đồng bộ hiện trạng', exact: true })).toBeVisible();
+    await search.fill('da nhan ket qua');
+    await search.press('Enter');
+    await page.getByRole('button', { name: /^(Bình luận|Comments)$/ }).click();
+    await page.getByRole('link', { name: /Mở bình luận trong|Open comment in/ }).click();
+    await expect(page).toHaveURL(/comment=/);
+    await expect(page.getByText('Đã nhận kết quả.', { exact: true })).toBeVisible();
+
     await page.goto('/workspace?product=sos&page=sos-common-workspace&section=threads');
     await expect(page.getByRole('link', { name: 'Common workspace', exact: true })).toBeVisible();
     await expect(page.getByText(/Chưa có bài thảo luận|No discussions yet/)).toBeVisible();

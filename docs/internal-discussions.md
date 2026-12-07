@@ -5,7 +5,7 @@ Người dùng mở SynapseCity hoặc SynapseCity SOS trong SynapseDX rồi ch�
 ## Luồng bài đăng và bình luận
 
 1. Chọn **Viết bài**, chọn loại bài và tối đa ba nhãn, điền tiêu đề, nội dung và ảnh nếu cần. Bài đăng có thể dẫn đến một hồ sơ nghiệp vụ được phép đọc trong cùng ứng dụng.
-2. Bảng tin mặc định sắp xếp theo ngày đăng giảm dần. Chế độ **Có cập nhật** lấy hoạt động từ bình luận còn hiển thị gần nhất. Tối đa ba bài ghim nằm đầu kết quả phù hợp bộ lọc. Người dùng có thể tìm theo tiêu đề, lọc loại và nhãn, rồi tải trang tiếp theo.
+2. Bảng tin mặc định sắp xếp theo ngày đăng giảm dần. Chế độ **Có cập nhật** lấy hoạt động từ bình luận còn hiển thị gần nhất. Tối đa ba bài ghim nằm đầu kết quả phù hợp bộ lọc. Người dùng có thể tìm theo tiêu đề và nội dung ở tab **Bài viết**, hoặc chọn **Bình luận** để tìm và mở đúng phản hồi. Tìm kiếm hỗ trợ tiếng Việt có dấu và không dấu, lọc theo loại và nhãn.
 3. Mở bài để đọc, đánh dấu hữu ích, sao chép liên kết bài hoặc viết bình luận. Bình luận có tối đa một cấp trả lời. Liên kết tới bình luận mở đúng cuộc thảo luận và cuộn tới bình luận nếu còn hiển thị. Hộp **Thông báo** nhận phản hồi mới và thay đổi kiểm duyệt liên quan.
 4. Tác giả có thể sửa hoặc xóa nội dung của mình. Với câu hỏi, tác giả có thể chọn câu trả lời phù hợp, đánh dấu đã giải quyết hoặc mở lại. Khi máy chủ từ chối lưu bài, biểu mẫu giữ nội dung trong phiên làm việc hiện tại để người dùng sửa hoặc thử lại.
 
@@ -23,7 +23,7 @@ Bảng tin dùng một danh sách liền, mỗi bài có tác giả, thời gian
 
 Trang chi tiết đặt phản hồi dưới bình luận gốc và cho phép thu gọn nhánh. Liên kết tới phản hồi mở nhánh chứa phản hồi đó. Thao tác ít dùng nằm trong **Tùy chọn**, còn bình luận và tham chiếu PARA xuất hiện trực tiếp trên bài.
 
-**Xem dữ liệu mẫu** mở năm bài giả lập cho mỗi ứng dụng, có ảnh minh họa, bài ghim, bài đã khóa và câu hỏi đã chọn câu trả lời. Chế độ này kiểm tra quyền mở Thảo luận nhưng đọc nội dung mẫu tại trình duyệt. Các lượt đánh dấu hữu ích chỉ dùng trong phiên xem mẫu.
+**Xem dữ liệu mẫu** mở năm bài giả lập cho mỗi ứng dụng, có ảnh minh họa, bài ghim, bài đã khóa và câu hỏi đã chọn câu trả lời. Chế độ này kiểm tra quyền mở Thảo luận nhưng đọc nội dung mẫu tại trình duyệt. Các lượt đánh dấu hữu ích chỉ dùng trong phiên xem mẫu. Bảng tin chính của tổ chức được triển khai cũng có các bài được gắn nhãn **Dữ liệu mẫu** lưu trong SynapseBase. Có thể tìm thử `tu dien` hoặc `tui chong nuoc` trong bài, và `CITY-042` hoặc `SOS-024` trong bình luận.
 
 Quyết định giao diện tham khảo cách Reddit tách sắp xếp và chế độ xem thu gọn, cùng cách X đặt nút phản hồi và nhóm các cuộc hội thoại. [Sắp xếp trên Reddit](https://support.reddithelp.com/hc/en-us/articles/19695706914196-What-filters-and-sorts-are-available) · [Chế độ thu gọn trên Reddit](https://support.reddithelp.com/hc/en-us/articles/38922264026260-Changelog-July-1-2025) · [Hội thoại trên X](https://help.x.com/en/using-x/x-conversations)
 

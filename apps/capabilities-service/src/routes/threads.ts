@@ -21,7 +21,7 @@ import {
   type CapabilityRecord, type StoredDocument,
 } from '../platform';
 import {
-  isThreadProduct, readableThread, threadHref, threadMode, threadPermissions, THREAD_TAGS, THREAD_TYPES,
+  isThreadProduct, normalizeThreadSearch, readableThread, threadHref, threadMode, threadPermissions, threadSearchFilter, THREAD_TAGS, THREAD_TYPES,
   type ThreadComment, type ThreadMedia, type ThreadProduct, type ThreadRecord, type ThreadType,
 } from '../threads';
 
@@ -353,7 +353,7 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
     ]);
     return {
       id: data.id, title: data.title, body: data.body, authorName: data.authorName, type: data.type,
-      tags: data.tags, status: data.status, pinned: data.pinned, locked: data.locked, resolved: data.resolved,
+      tags: data.tags, sample: data.sample === true, status: data.status, pinned: data.pinned, locked: data.locked, resolved: data.resolved,
       resolvedCommentId: data.resolvedCommentId, createdAt: data.createdAt, updatedAt: data.updatedAt,
       activityAt: data.activityKey.slice(0, 24), imagePaths: mediaView(ctx.product, data.id, data.media),
       canEdit: ctx.canWrite && data.author === ctx.actor && data.status === 'visible', version: stored.version,
@@ -395,7 +395,9 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
       recordId: text(req.body.source.recordId, 'recordId', 128),
     } : undefined;
     if (source && !await sourceView(ctx, source)) throw apiError(404, 'not_found', 'linked record unavailable');
-    return { title, titleSearch: title.toLowerCase(), type, tags, body: text(req.body?.body, 'body', 8000), source: source || null };
+    const body = text(req.body?.body, 'body', 8000);
+    return { title, titleSearch: title.toLowerCase(), searchText: normalizeThreadSearch(title + '\n' + body),
+      type, tags, body, source: source || null };
   }
 
   app.get(`${BASE}/access`, route(async (req, res) => {
@@ -426,24 +428,64 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
   app.get(BASE, route(async (req, res) => {
     const ctx = await context(req);
     const pagination = parsePagination(req, 100);
-    const q = text(req.query.q, 'search', 120, false).toLowerCase();
+    const q = text(req.query.q, 'search', 120, false);
     const type = text(req.query.type, 'type', 16, false);
     const tag = text(req.query.tag, 'tag', 32, false);
     if (type && !THREAD_TYPES.includes(type as ThreadType)) throw apiError(400, 'invalid_request', 'unknown discussion type');
     const filters: BaseFilter[] = [{ field: 'tenant', op: 'eq', value: ctx.tenant }, { field: 'status', op: 'eq', value: 'visible' }];
-    if (q) filters.push({ field: 'titleSearch', op: 'contains', value: q });
     if (type) filters.push({ field: 'type', op: 'eq', value: type });
     if (tag) filters.push({ field: 'tags', op: 'contains', value: tag });
+    const where = (pinned: boolean) => ({ and: [...filters, { field: 'pinned', op: 'eq', value: pinned },
+      ...(q ? [threadSearchFilter(q, 'titleSearch')] : [])] });
     const pinned = !pagination.cursor && !pagination.offset
       ? await queryDocuments<ThreadRecord>(ctx.client, COLLECTIONS.threads, {
-        where: [...filters, { field: 'pinned', op: 'eq', value: true }], orderBy: { field: 'pinnedAt', direction: 'desc' }, limit: 3,
+        where: where(true), orderBy: { field: 'pinnedAt', direction: 'desc' }, limit: 3,
       }) : undefined;
     const page = await queryDocuments<ThreadRecord>(ctx.client, COLLECTIONS.threads, {
-      where: [...filters, { field: 'pinned', op: 'eq', value: false }],
+      where: where(false),
       orderBy: { field: req.query.sort === 'activity' ? 'activityKey' : 'createdKey', direction: 'desc' },
       limit: 20, cursor: pagination.cursor, offset: pagination.offset,
     });
     res.json({ items: await Promise.all([...pinned?.items || [], ...page.items].map(item => view(ctx, item))), nextCursor: page.nextCursor });
+  }));
+
+  app.get(`${BASE}/search/comments`, route(async (req, res) => {
+    const ctx = await context(req);
+    const pagination = parsePagination(req, 100);
+    const query = text(req.query.q, 'search', 120);
+    const type = text(req.query.type, 'type', 16, false);
+    const tag = text(req.query.tag, 'tag', 32, false);
+    if (type && !THREAD_TYPES.includes(type as ThreadType)) throw apiError(400, 'invalid_request', 'unknown discussion type');
+
+    const limit = Math.min(pagination.limit, 20);
+    const items: Array<{ id: string; threadId: string; threadTitle: string; body: string; authorName: string; createdAt: string; sample: boolean }> = [];
+    const threadCache = new Map<string, StoredDocument<ThreadRecord> | null>();
+    let cursor = pagination.cursor || null;
+    for (let pass = 0; pass < 6 && items.length < limit; pass++) {
+      const page = await queryDocuments<ThreadComment>(ctx.client, COLLECTIONS.threadComments, {
+        where: { and: [
+          { field: 'tenant', op: 'eq', value: ctx.tenant },
+          { field: 'status', op: 'eq', value: 'visible' },
+          threadSearchFilter(query, 'body'),
+        ] },
+        orderBy: { field: 'createdKey', direction: 'desc' }, limit: limit - items.length,
+        cursor: cursor || undefined, offset: pass === 0 ? pagination.offset : undefined,
+      });
+      const threadIds = [...new Set(page.items.map(row => row.data.threadId))].filter(id => !threadCache.has(id));
+      await Promise.all(threadIds.map(async id => {
+        threadCache.set(id, await getDocumentOrNull<ThreadRecord>(ctx.client, COLLECTIONS.threads, id));
+      }));
+      for (const { data: comment } of page.items) {
+        const thread = threadCache.get(comment.threadId)?.data;
+        if (!thread || thread.tenant !== ctx.tenant || thread.status !== 'visible' ||
+            (type && thread.type !== type) || (tag && !thread.tags.includes(tag))) continue;
+        items.push({ id: comment.id, threadId: thread.id, threadTitle: thread.title, body: comment.body,
+          authorName: comment.authorName, createdAt: comment.createdAt, sample: thread.sample === true });
+      }
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    res.json({ items, nextCursor: cursor });
   }));
 
   app.post(BASE, route(async (req, res) => {
@@ -605,7 +647,7 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
     if (!body && !media.length) throw apiError(400, 'field_required', 'write a comment or attach an image');
     const now = new Date().toISOString();
     const item: ThreadComment = { id, tenant: ctx.tenant, threadId: thread.id, author: ctx.actor,
-      authorName: ctx.authorName, ...(parentId ? { parentId } : {}), body, media, status: 'visible',
+      authorName: ctx.authorName, ...(parentId ? { parentId } : {}), body, searchText: normalizeThreadSearch(body), media, status: 'visible',
       createdAt: now, createdKey: `${now}:${id}`, updatedAt: now, requestHash: hash };
     await createOrReplay(ctx.client, COLLECTIONS.threadComments, item);
     await refreshActivity(ctx, thread.id);
@@ -630,7 +672,7 @@ export function registerThreadRoutes(app: Express, config: ServiceConfig): void 
       const body = deleted ? '' : text(req.body?.body, 'body', 2500, false);
       if (!deleted && !media.length && !body) throw apiError(400, 'field_required', 'write a comment or attach an image');
       await update(ctx.client, COLLECTIONS.threadComments, stored, {
-        body, media, status: deleted ? 'deleted' : 'visible', updatedAt: new Date().toISOString(),
+        body, searchText: normalizeThreadSearch(body), media, status: deleted ? 'deleted' : 'visible', updatedAt: new Date().toISOString(),
       });
       await scheduleRetiredMedia(ctx.client, ctx.tenant, stored.data.media, deleted ? [] : media);
       if (deleted) await refreshActivity(ctx, thread.id);

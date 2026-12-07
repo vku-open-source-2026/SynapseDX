@@ -52,13 +52,21 @@ test('City discussion and its PARA references enforce membership and moderation 
   assert.equal((await api(h, image.replace('/city/', '/sos/'), { token: 'member-token' })).status, 404);
   assert.equal((await api(h, image, { token: 'other-token' })).status, 403);
 
-  const newest = status(await post('', { ...draft, title: 'Cập nhật thứ hai', tags: ['reports'] }, 'thread-create-2'), 201);
+  const newest = status(await post('', { ...draft, title: 'Cập nhật thứ hai', body: 'Tổng hợp cuối tuần', tags: ['reports'] }, 'thread-create-2'), 201);
   assert.equal(status(await request('?sort=newest'), 200).items[0].id, newest.id);
   const reply = status(await post(path + '/comments', { body: 'Đã đối chiếu dữ liệu.' }, 'comment-create-1', 'moderator-token'), 201);
   const nested = status(await post(path + '/comments', { body: 'Cảm ơn', parentId: reply.id }, 'comment-create-2'), 201);
   status(await post(path + '/comments', { body: 'Quá sâu', parentId: nested.id }, 'comment-create-3'), 400);
   assert.equal(status(await request('?tag=infrastructure&q=HẠ+TẦNG'), 200).items[0].id, created.id);
   assert.equal(status(await request('?sort=activity'), 200).items[0].id, created.id);
+  assert.equal(status(await request('?q=duong+pho&type=question'), 200).items[0].id, created.id);
+  assert.equal(status(await request('?q=kiem+tra+ket+noi'), 200).items[0].id, created.id);
+  const replyResults = status(await request('/search/comments?q=da+doi+chieu'), 200).items;
+  assert.equal(replyResults[0].id, reply.id);
+  assert.equal(replyResults[0].threadTitle, created.title);
+  assert.equal(status(await request('/search/comments?q=doi+chieu&type=announcement'), 200).items.length, 0);
+  assert.equal(status(await api(h, '/v1/capabilities/threads/sos/search/comments?q=doi+chieu', { token: 'member-token' }), 200).items.length, 0);
+
   assert.equal(status(await request(path + '/comments/' + nested.id), 200).parent.id, reply.id);
 
   status(await request(path + '/helpful', { method: 'PUT' }), 200);
@@ -96,6 +104,7 @@ test('City discussion and its PARA references enforce membership and moderation 
   status(await moderate('hide', reports[0]), 400);
   status(await moderate('hide', reports[0], 'Có dữ liệu cá nhân'), 200);
   status(await request(path), 404);
+  assert.equal(status(await request('/search/comments?q=doi+chieu'), 200).items.length, 0);
   status(await api(h, image, { token: 'viewer-token' }), 404);
   assert.equal(status(await browse(), 200).items.length, 0);
   const reviewed = status(await request(queue + '?status=resolved', { token: 'moderator-token' }), 200).items[0];

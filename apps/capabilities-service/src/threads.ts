@@ -25,6 +25,8 @@ export interface ThreadRecord {
   authorName: string;
   title: string;
   titleSearch: string;
+  searchText?: string;
+  sample?: boolean;
   body: string;
   type: ThreadType;
   tags: string[];
@@ -51,6 +53,7 @@ export interface ThreadComment {
   authorName: string;
   parentId?: string;
   body: string;
+  searchText?: string;
   media: ThreadMedia[];
   status: ContentStatus;
   createdAt: string;
@@ -84,6 +87,25 @@ export const THREAD_TAGS: Record<ThreadProduct, Array<{ id: string; vi: string; 
     { id: 'sitrep', vi: 'SITREP', en: 'SITREP' },
   ],
 };
+
+export function normalizeThreadSearch(value: string): string {
+  return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function threadSearchFilter(query: string, legacyField: 'titleSearch' | 'body') {
+  const normalized = normalizeThreadSearch(query);
+  const terms = [...new Set(normalized.split(' ').filter(Boolean))];
+  if (!terms.length) return { field: 'searchText', op: 'contains', value: query.toLowerCase() };
+  const keywords = terms.length <= 12 ? terms : [normalized];
+  return { or: [
+    { and: keywords.map(value => ({ field: 'searchText', op: 'contains', value })) },
+    { and: [
+      { field: 'searchText', op: 'exists', value: false },
+      { field: legacyField, op: 'contains', value: legacyField === 'titleSearch' ? query.toLowerCase() : query },
+    ] },
+  ] };
+}
 
 export function isThreadProduct(value: unknown): value is ThreadProduct {
   return value === 'city' || value === 'sos';

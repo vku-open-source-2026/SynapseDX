@@ -11,7 +11,7 @@ export type ThreadSource = { datasetId: string; recordId: string; label?: string
 export type ThreadImage = { id: string; width: number; height: number; path: string; thumbnail: string };
 export type Discussion = {
   id: string; title: string; body: string; authorName: string; type: ThreadType;
-  tags: string[]; status: string; pinned: boolean; locked: boolean; resolved: boolean;
+  tags: string[]; status: string; sample?: boolean; pinned: boolean; locked: boolean; resolved: boolean;
   resolvedCommentId?: string; createdAt: string; updatedAt: string; activityAt: string;
   imagePaths: ThreadImage[]; canEdit: boolean; version: number; comments: number;
   helpful: number; markedHelpful: boolean; source?: ThreadSource;
@@ -20,6 +20,9 @@ export type DiscussionComment = {
   id: string; threadId: string; parentId?: string; authorName?: string; body?: string;
   status: string; createdAt: string; updatedAt: string; canEdit: boolean;
   version: number; imagePaths: ThreadImage[];
+};
+export type ThreadCommentMatch = {
+  id: string; threadId: string; threadTitle: string; body: string; authorName: string; createdAt: string; sample?: boolean;
 };
 export type DiscussionReport = {
   id: string; threadId: string; commentId?: string; status: string; title?: string; body?: string;
@@ -46,6 +49,8 @@ export const threadsApi = {
   access: (product: ThreadApp) => api.get<ThreadAccess>(base(product) + '/access'),
   list: (product: ThreadApp, filters: { sort: string; type?: string; tag?: string; q?: string }, cursor?: string) =>
     api.get<ThreadPage<Discussion>>(base(product), { params: { ...filters, cursor: cursor || undefined } }),
+  searchComments: (product: ThreadApp, filters: { q: string; type?: string; tag?: string }, cursor?: string) =>
+    api.get<ThreadPage<ThreadCommentMatch>>(base(product) + '/search/comments', { params: { ...filters, cursor: cursor || undefined } }),
   get: (product: ThreadApp, id: string) => api.get<Discussion>(itemPath(product, id)),
   create: (product: ThreadApp, body: ThreadDraft, key: string) =>
     httpClient.post<Discussion>(base(product), body, { headers: { 'Idempotency-Key': key } }).then(r => r.data),

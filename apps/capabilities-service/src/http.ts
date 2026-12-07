@@ -129,6 +129,7 @@ export interface KnownRoute {
 export const KNOWN_ROUTES: KnownRoute[] = [
   { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)$/, methods: ['GET', 'POST'] },
   { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/access$/, methods: ['GET'] },
+  { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/search\/comments$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/moderation\/reports$/, methods: ['GET'] },
   { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/uploads$/, methods: ['POST'] },
   { pattern: /^\/v1\/capabilities\/threads\/(?:city|sos)\/tags\/[^/]+$/, methods: ['PATCH'] },
