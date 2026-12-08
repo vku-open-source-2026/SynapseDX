@@ -97,6 +97,7 @@ function NewApprovalModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const { entityId, entityType } = useSearch({ from: '/admin/approvals' });
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
   const [error, setError] = useState<string | null>(null);
@@ -152,7 +153,7 @@ function NewApprovalModal({
         }),
       ).length;
       const required = Number(str('requiredApprovals') || 1);
-      if (Number.isInteger(required) && required > eligible) {
+      if (team.data.members?.every(member => Array.isArray(member.roles)) && Number.isInteger(required) && required > eligible) {
         setError(
           t(
             `Chỉ có ${eligible} thành viên giữ vai trò đã chọn; số lượt phê duyệt yêu cầu không thể vượt quá số đó.`,
@@ -170,6 +171,8 @@ function NewApprovalModal({
         title,
         module,
         action,
+        ...(str('entityType').trim() && { entityType: str('entityType').trim() }),
+        ...(str('entityId').trim() && { entityId: str('entityId').trim() }),
         approverRoles,
         requiredApprovals: Number(str('requiredApprovals') || 1),
         ...(dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}),
@@ -210,6 +213,14 @@ function NewApprovalModal({
           </Field>
           <Field label={t('Hành động', 'Action')} required>
             <input name="action" className={inputClassName} placeholder="dispatch.assign" required />
+          </Field>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t('Loại thực thể', 'Entity type')}>
+            <input name="entityType" defaultValue={entityType} maxLength={64} className={inputClassName} placeholder="dispatch" />
+          </Field>
+          <Field label={t('Mã thực thể', 'Entity ID')}>
+            <input name="entityId" defaultValue={entityId} maxLength={256} className={inputClassName} />
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -382,7 +393,7 @@ export function ApprovalsPage() {
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
   const search = useSearch({ from: '/admin/approvals' });
-  const navigate = useNavigate();
+  const navigate = useNavigate({ from: '/admin/approvals' });
   const initialSearchRef = useRef(search);
   const initialStatus: ApprovalStatus = isApprovalStatus(initialSearchRef.current.status)
     ? initialSearchRef.current.status
@@ -400,7 +411,7 @@ export function ApprovalsPage() {
   const canWrite = can(context, 'approvals:write');
 
   const list = useQuery({
-    queryKey: ['approvals', status],
+    queryKey: ['approvals', search.product ?? 'org', status],
     enabled: canRead,
     queryFn: () =>
       api.get<ApprovalList>(
@@ -711,6 +722,14 @@ export function ApprovalsPage() {
               resource="commonApprovals"
               record={inspectFor as unknown as Record<string, unknown>}
             />
+            {search.product && search.page && (
+              <a className="text-sm underline" href={`/workspace?product=${search.product}&page=${encodeURIComponent(search.page)}&record=${encodeURIComponent(inspectFor.entityId ?? '')}`}>
+                {t('Quay lại không gian làm việc', 'Back to workspace')}
+              </a>
+            )}
+            <Field label={t('Mã phê duyệt', 'Approval reference')}>
+              <input className={inputClassName} readOnly value={inspectFor.id} onFocus={event => event.currentTarget.select()} />
+            </Field>
             <ApprovalSyncStatus synchronization={inspectFor.synchronization} />
             <ApprovalDecisionStatus approval={inspectFor} currentUser={currentUser} />
             {canDecideApproval(inspectFor, canWrite, currentUser) && (
@@ -751,8 +770,10 @@ export function ApprovalsPage() {
                     createdAt: inspectFor.createdAt,
                     dueAt: inspectFor.dueAt,
                     decisions: inspectFor.decisions,
+                    entityId: inspectFor.entityId,
+                    entityType: inspectFor.entityType,
                     ...(payload && typeof payload === 'object'
-                      ? (payload as Record<string, unknown>)
+                      ? { payload }
                       : {}),
                   }}
                 />

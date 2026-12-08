@@ -76,6 +76,7 @@ export type ErrorCode =
   | "review_note_required"
   | "review_not_pending"
   | "review_required"
+  | "review_snapshot_changed"
   | "org_required"
   | "org_binding_required"
   | "user_token_required"
