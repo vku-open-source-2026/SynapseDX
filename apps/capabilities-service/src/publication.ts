@@ -21,7 +21,7 @@ import { apiError } from './errors';
 import { datasourceSlug, entityId } from './ids';
 import {
   COLLECTIONS, CapabilityEvent, CapabilityRecord, DatasetRecord, StoredDocument,
-  buildEvent, getDocumentOrNull, isConflict, isNotFound, queryDocuments,
+  buildEvent, requestFingerprint, getDocumentOrNull, isConflict, isNotFound, queryDocuments,
 } from './platform';
 
 export interface DatasetDocument {
@@ -199,7 +199,33 @@ export async function listDatasetRecords(
   return all;
 }
 
+/** Bind review to the catalog metadata and the exact rows eligible for export. */
+export async function reviewProjection(client: SynapseOneClient, dataset: DatasetRecord) {
+  const rows = (await listDatasetRecords(client, dataset.id))
+    .filter(row => row.data.published !== false);
+  const { id, slug, name, entityType, description, license, licenseUrl, schemaVersion } = dataset;
+  const snapshot = requestFingerprint('REVIEW', id, {
+    slug, name, entityType, description, license, licenseUrl, schemaVersion,
+    owner: dataset.owner, retentionDays: dataset.retentionDays, para: dataset.para,
+    rows: rows.map(row => [row.id, row.version, row.data.id, row.data.data]),
+  });
+  return { snapshot, records: rows.map(row => row.data) };
+}
+
+export function requireEditableProjection(dataset: DatasetRecord) {
+  if (dataset.status === 'published' && dataset.publishedReviewSnapshot) {
+    throw apiError(409, 'review_required', 'revoke the reviewed snapshot before changing it');
+  }
+}
+
+export function requireReviewedSnapshot(dataset: DatasetRecord, snapshot: string) {
+  if (dataset.reviewSnapshot !== snapshot) {
+    throw apiError(409, 'review_snapshot_changed', 'submit the current dataset for review before publication');
+  }
+}
+
 export interface PublishOptions {
+  reviewedRecords?: CapabilityRecord[];
   correlationId: string;
   idempotencyKey?: string;
   ifVersion?: number;
@@ -288,7 +314,7 @@ export async function publishDataset(
       createdId = await createDatasource(client, dataset, true);
       datasourceId = createdId;
       await ingestRecords(client, dataset, datasourceId,
-        (await listDatasetRecords(client, dataset.id))
+        options.reviewedRecords ?? (await listDatasetRecords(client, dataset.id))
           .map((item) => item.data)
           .filter((record) => isRecordPublished(dataset, record)));
     }
@@ -296,6 +322,7 @@ export async function publishDataset(
       ...dataset,
       status: 'published',
       everPublished: true,
+      publishedReviewSnapshot: options.reviewedRecords ? dataset.reviewSnapshot : undefined,
       ldsDatasourceId: datasourceId,
       updatedAt: now,
     };
@@ -325,7 +352,7 @@ export async function publishDataset(
   let createdDatasourceId: string | undefined;
   try {
     createdDatasourceId = await createDatasource(client, saved.data, true);
-    const records = (await listDatasetRecords(client, dataset.id))
+    const records = options.reviewedRecords ?? (await listDatasetRecords(client, dataset.id))
       .map((item) => item.data)
       .filter((record) => isRecordPublished({ ...dataset, status: 'published' }, record));
     await ingestRecords(client, { ...dataset, status: 'published' }, createdDatasourceId, records);
@@ -338,6 +365,7 @@ export async function publishDataset(
       ...saved.data,
       status: 'published',
       everPublished: true,
+      publishedReviewSnapshot: options.reviewedRecords ? dataset.reviewSnapshot : undefined,
       ldsDatasourceId: createdDatasourceId,
       updatedAt: new Date().toISOString(),
       ...(cleanup.length ? { projectionCleanup: cleanup } : {}),

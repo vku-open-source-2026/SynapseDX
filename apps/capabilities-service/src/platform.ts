@@ -166,6 +166,8 @@ export interface DatasetRecord {
   pendingEvents?: CapabilityEvent[];
   /** Optional peer-review lane; publication remains an operator action. */
   reviewStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  reviewSnapshot?: string;
+  publishedReviewSnapshot?: string;
   reviewSubmittedAt?: string;
   reviewSubmittedBy?: string;
   reviewedBy?: string;
