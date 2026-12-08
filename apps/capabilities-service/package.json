@@ -11,7 +11,9 @@
     "test": "npm run build && node --test dist/src/*.test.js"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.96",
     "@synapseone/sdk": "^0.9.1",
+    "ai": "6.0.343",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "cheerio": "^1.2.0",

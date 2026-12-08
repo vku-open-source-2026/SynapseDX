@@ -343,6 +343,75 @@ test('rag/query falls back to its sources when the model exceeds the inference b
   }
 });
 
+test('the workspace assistant runs read-only tools and cites the authorized SOS Wiki', async () => {
+  const harness = await startHarness();
+  try {
+    const post = (path: string, body: unknown, product: 'sos' | 'city' = 'sos') =>
+      api(harness, '/v1/capabilities/' + path, {
+        method: 'POST', token: 'admin-token', headers: { 'x-workspace-app': product }, body,
+      });
+    const wiki = async (product: 'sos' | 'city', title: string, markdown: string) => {
+      const ws = await post('workspaces', { name: title, para: 'resources' }, product);
+      assert.equal(ws.status, 201, JSON.stringify(ws.body));
+      const page = await post(`workspaces/${ws.body.workspace.id}/pages`, { title, markdown }, product);
+      assert.equal(page.status, 201, JSON.stringify(page.body));
+      return page.body.page.id as string;
+    };
+    const sosGuide = await wiki('sos', 'Checklist cứu trợ', 'Kho SOS còn thiếu ba bộ sơ cứu.');
+    const cityGuide = await wiki('city', 'Checklist cứu trợ City', 'Nội dung chỉ dành cho City.');
+    const call = (name: string, args: object) => ({
+      content: null,
+      tool_calls: [{ id: name + '-fixture', type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+    });
+    harness.fake.chatMessage = (request) => {
+      const toolMessages = (request.messages as Array<{ role: string; content: string }>).filter(m => m.role === 'tool');
+      if (toolMessages.length === 0) return call('search_para', { query: 'Checklist' });
+      if (toolMessages.length === 1) return call('read_para_wiki', { wikiId: sosGuide });
+      return { content: 'Kho SOS còn thiếu ba bộ sơ cứu. [1]' };
+    };
+    const response = await post('rag/query', {
+      question: 'Tìm checklist trong PARA, đọc và cho biết kho SOS còn thiếu gì.',
+      language: 'vi', allowChat: true, assistantTools: true,
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.generator, 'llm');
+    assert.equal(response.body.grounded, true);
+    assert.match(response.body.answer, /ba bộ sơ cứu/);
+    assert.equal(response.body.citations.length, 1);
+    assert.equal(response.body.citations[0].index, 1);
+    assert.equal(response.body.citations[0].paraKind, 'wiki');
+    assert.equal(response.body.citations[0].sourceId, sosGuide);
+    assert.ok(response.body.citations[0].folderId);
+
+    assert.equal(harness.fake.chatRequests.length, 3);
+    const [initial, afterSearch, afterRead] = harness.fake.chatRequests;
+    const tools = initial.tools as Array<{ function: { name: string } }>;
+    assert.deepEqual(tools.map(tool => tool.function.name).sort(), ['read_para_wiki', 'search_knowledge', 'search_para']);
+    assert.equal(initial.parallel_tool_calls, false);
+    assert.equal(afterRead.tool_choice, 'none');
+    assert.ok(JSON.stringify(afterSearch.messages).includes(sosGuide));
+    assert.ok(!JSON.stringify(afterSearch.messages).includes(cityGuide));
+    assert.ok(JSON.stringify(afterRead.messages).includes('Kho SOS còn thiếu ba bộ sơ cứu.'));
+    const stored = JSON.stringify([...(harness.fake.collections.get(COLLECTIONS.ragQueries)?.values() ?? [])]);
+    assert.ok(!stored.includes('Kho SOS còn thiếu ba bộ sơ cứu.'));
+
+    harness.fake.chatRequests.length = 0;
+    harness.fake.chatMessage = (request) => {
+      const hasToolResult = (request.messages as Array<{ role: string }>).some(m => m.role === 'tool');
+      return hasToolResult ? { content: 'Không tìm thấy nguồn phù hợp.' } : call('read_para_wiki', { wikiId: cityGuide });
+    };
+    const denied = await post('rag/query', {
+      question: 'Đọc trang City theo mã tài liệu.', language: 'vi', allowChat: true, assistantTools: true,
+    });
+    assert.equal(denied.status, 200);
+    assert.deepEqual(denied.body.citations, []);
+    assert.doesNotMatch(JSON.stringify(harness.fake.chatRequests), /Nội dung chỉ dành cho City/);
+    assert.doesNotMatch(JSON.stringify(denied.body), /Nội dung chỉ dành cho City/);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('Wiki indexing uses the stored page and checks membership and revision on reads', async () => {
   const harness = await startHarness();
   try {

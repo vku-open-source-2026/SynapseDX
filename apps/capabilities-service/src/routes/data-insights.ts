@@ -23,6 +23,7 @@ import { ServiceConfig } from '../config';
 import { isValidCron, nextCronRun } from '../cron';
 import { ApiError, apiError } from '../errors';
 import { handler } from '../http';
+import type { LookupAssistantPara } from '../workspace-assistant';
 import {
   COLLECTIONS, ParaBucket, correlationIdOf, ensureCollection, eventIdFor, isConflict, isNotFound, getDocumentOrNull, normalizeParaBucket, queryDocuments, queryDocumentsWithRetry, isTransientQueryError, recordAudit,
 } from '../platform';
@@ -354,7 +355,7 @@ export type AskPara = (
   client: SynapseOneClient, principal: CallerPrincipal, input: Record<string, unknown>,
 ) => Promise<ParaAnswer>;
 
-export function registerDataInsightRoutes(app: Express, config: ServiceConfig): AskPara {
+export function registerDataInsightRoutes(app: Express, config: ServiceConfig): { askPara: AskPara; lookupAssistantPara: LookupAssistantPara } {
   // ---------------- contracts ----------------
   app.post('/v1/capabilities/datasets/:id/contract', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
@@ -1867,6 +1868,27 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     res.json(result);
   }));
 
+  const lookupAssistantPara: LookupAssistantPara = async (client, principal, filters) => {
+    if ('wikiId' in filters) {
+      try {
+        const { page } = await loadPage(client, filters.wikiId, principal.tenantKey, principal.subject, isAdmin(principal));
+        const catalog = await buildParaTreePayload(client, principal, { kind: 'wiki', assetId: page.id, limit: 1 });
+        return catalog.items.map(item => ({
+          citation: `para:wiki:${item.id}`, sourceId: item.id, title: item.title.slice(0, 200),
+          paraKind: item.kind, folderId: item.paraNodeId, text: page.markdown.slice(0, 2400),
+        }));
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return [];
+        throw error;
+      }
+    }
+    const catalog = await buildParaTreePayload(client, principal, { q: filters.q, limit: 5 });
+    return catalog.items.map(item => ({
+      citation: `para:${item.kind}:${item.id}`, sourceId: item.id, title: item.title.slice(0, 200),
+      paraKind: item.kind, folderId: item.paraNodeId,
+    }));
+  };
+
   // Serialize folder changes and moves from this process. Tier-1 versions protect
   // each persisted update, and reads repair legacy links with a missing parent.
   const paraWrites = new Map<string, Promise<void>>();
@@ -2787,5 +2809,5 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       items: payload.items,
     });
   }));
-  return askPara;
+  return { askPara, lookupAssistantPara };
 }
