@@ -228,7 +228,7 @@ export function WorkspacePage() {
   );
   const theme = activeApp ? APPS[activeApp] : ORGANIZATION_THEME;
   const sectionLabel = isOrganizationView
-    ? organizationTool?.label || (selectedModule ? workspaceText(selectedModule.label, lang) : undefined) || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
+    ? organizationTool?.label || (selectedModule ? workspaceText(selectedModule.label, lang) : undefined) || (search.page || currentSection ? t("Trang không khả dụng", "Page unavailable") : t("Trang chủ", "Home"))
     : isThreadView ? threadsLabel : isDssView ? t("Điều hành DSS", "DSS overview") : isChatView ? t("Trò chuyện và hộp thư", "Chat & inbox") : isDriveView ? t("Kho tài liệu P.A.R.A", "P.A.R.A library") : isMultitaskView ? t("Bảng công việc theo dataset", "Dataset task board") : (selectedModule ? workspaceText(selectedModule.label, lang) : undefined) || page?.name || t("Tổng quan", "Overview");
   useEffect(() => {
     window.scrollTo(0, 0);

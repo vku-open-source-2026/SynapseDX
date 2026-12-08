@@ -205,7 +205,7 @@ for (const role of ['manager', 'operator', 'moderator']) {
     await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json:{products:[],productRoles:{},modules:[],isOrganizationAdmin:false} }));
     await page.goto('/admin/workspaces');
     await expect(page).toHaveURL(/\/workspace/);
-    await expect(page.getByRole('heading', {name:'Trang chủ',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading', {name:'Home',exact:true})).toBeVisible();
     await expect(page.getByRole('heading', {name:'Workspace Studio'})).toHaveCount(0);
     await expect(page.getByRole('link', {name:'Administration'})).toHaveCount(0);
   });
