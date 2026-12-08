@@ -365,6 +365,34 @@ test("SOS assistant popup summarizes the accessible PARA catalog without queryin
   expect(ragRequests).toEqual([]);
 });
 
+test("the SOS popup enables model tool calling and opens PARA citations", async ({ page }) => {
+  await setup(page);
+  await page.route("**/v1/capabilities/rag/query", route => {
+    const request = route.request();
+    expect(request.headers()["x-workspace-app"]).toBe("sos");
+    expect(request.postDataJSON()).toMatchObject({
+      question: "What is missing from the relief checklist?",
+      allowChat: true,
+      assistantTools: true,
+    });
+    return route.fulfill({ json: {
+      answer: "The relief team needs three first aid kits. [1]",
+      generator: "llm",
+      citations: [{ citation: "para:wiki:relief", index: 1, title: "Relief checklist",
+        sourceId: "relief", paraKind: "wiki", folderId: "res:library" }],
+    } });
+  });
+  await page.goto("/workspace?product=sos&page=sos-common-workspace");
+  await page.getByRole("button", { name: "Open AI assistant (Ctrl+J)" }).click();
+  const input = page.getByPlaceholder("Ask about this page…");
+  await input.fill("What is missing from the relief checklist?");
+  await input.press("Enter");
+  await expect(page.getByText(/The relief team needs three first aid kits/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Relief checklist" })).toHaveAttribute(
+    "href", "/workspace?product=sos&section=drive&folder=res%3Alibrary&asset=wiki%3Arelief",
+  );
+});
+
 test("native file fields preview CSV and upload/download through explicitly named app actions", async ({ page }) => {
   await setup(page);
   const content = 'name,value\nĐường phố,7\n';

@@ -310,6 +310,7 @@ export class FakeTier1 {
   readonly exchanges: Json[] = [];
   readonly chatRequests: Json[] = [];
   chatDelayMs = 0;
+  chatMessage?: (request: Json) => { content: string | null; tool_calls?: unknown[] };
   embeddingCalls = 0;
   readonly storagePresign: boolean;
   readonly maxObjectBytes: number;
@@ -1079,8 +1080,9 @@ export class FakeTier1 {
         res.end();
         return;
       }
-      const content = process.env.FAKE_TIER1_CHAT_REPLY ?? 'ok';
-      return this.json(res, 200, { id: 'chat-1', object: 'chat.completion', created: 1, model: body?.model || 'fake', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+      const message = this.chatMessage?.(body) ?? { content: process.env.FAKE_TIER1_CHAT_REPLY ?? 'ok' };
+      const finishReason = message.tool_calls?.length ? 'tool_calls' : 'stop';
+      return this.json(res, 200, { id: 'chat-1', object: 'chat.completion', created: 1, model: body?.model || 'fake', choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: finishReason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
     }
     if (path === '/v1/inference/embeddings' && method === 'POST') {
       const inputs: string[] = Array.isArray(body?.input) ? body.input.map(String) : [String(body?.input ?? '')];

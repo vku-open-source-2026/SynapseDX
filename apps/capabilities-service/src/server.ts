@@ -92,8 +92,8 @@ export function createServer(config: ServiceConfig = loadConfig()): express.Expr
   registerChatRoutes(app, config);
   registerThreadRoutes(app, config);
   registerPeopleProcessRoutes(app, config);
-  registerDataInsightRoutes(app, config);
-  registerIntelligenceRoutes(app, config);
+  const lookupAssistantPara = registerDataInsightRoutes(app, config);
+  registerIntelligenceRoutes(app, config, lookupAssistantPara);
   registerKnowledgeRoutes(app, config);
   registerHazardRoutes(app, config);
   registerWarehouseRoutes(app, config);

@@ -914,8 +914,7 @@ export function AiAssistantDock({
         }
         return parseAssistantReceipt(receipt);
       }
-      // Fallback: direct RAG + grounded LLM chat so the agent button answers naturally
-      // with live page context even when no static document chunk matches.
+      // The workspace assistant can select read tools and receives the live page context.
       try {
         const pageContext =
           buildLivePageContextAnswer("Summarize this page", pageCtx)?.text?.slice(0, 1500) ?? "";
@@ -923,6 +922,8 @@ export function AiAssistantDock({
           question: input.question,
           topK: 4,
           allowChat: true,
+          assistantTools: true,
+          language: lang,
           ...(pageContext ? { pageContext } : {}),
         });
         const node = (typeof res === "object" && res !== null ? res as Record<string, unknown> : null);
@@ -931,6 +932,13 @@ export function AiAssistantDock({
         const citations = rawCites
           .map((c) => {
             const o = (typeof c === "object" && c !== null ? c as Record<string, unknown> : null);
+            if (typeof o?.paraKind === "string" && typeof o.folderId === "string" && typeof o.sourceId === "string") {
+              return {
+                id: o.sourceId,
+                title: String(o.title ?? ""),
+                href: paraWorkspaceHref(product, o.folderId, `${o.paraKind}:${o.sourceId}`),
+              };
+            }
             const cite = String(o?.["citation"] ?? "");
             const m = cite.match(/^([^:]+):([^#]+)#(\d+)$/);
             return {

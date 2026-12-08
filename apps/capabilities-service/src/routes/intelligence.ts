@@ -11,6 +11,7 @@ import { isAdmin } from '../auth';
 import { ServiceConfig } from '../config';
 import { ApiError, apiError } from '../errors';
 import { handler } from '../http';
+import { runWorkspaceAssistant, type LookupAssistantPara } from '../workspace-assistant';
 import { OcrPage, recognizeImage } from '../ocr';
 import {
   AuditRecord, collectAll, verifyAuditChain, COLLECTIONS, correlationIdOf, getDocumentOrNull, queryDocuments, recordAudit,
@@ -183,7 +184,7 @@ export function agentExecutionAvailable(): boolean {
   return true;
 }
 
-export function registerIntelligenceRoutes(app: Express, config: ServiceConfig): void {
+export function registerIntelligenceRoutes(app: Express, config: ServiceConfig, lookupAssistantPara: LookupAssistantPara): void {
   // ---------------- OCR ----------------
   app.post('/v1/capabilities/ocr/jobs', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
@@ -722,7 +723,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
         };
         return { chunk, lexical, vector, semantic: false, score: lexical * 1.2 + vector * 3 };
       });
-    const scored = [...ragHits, ...kttvHits]
+    const hits = [...ragHits, ...kttvHits];
+    const scored = hits
       // Keyword overlap always counts; a pure-meaning match needs a real model.
       .filter((hit) => hit.lexical > 0 || (hit.semantic && hit.vector >= SEMANTIC_MIN_SCORE))
       .sort((a, b2) => b2.score - a.score)
@@ -735,28 +737,55 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       const sentence = hit.chunk.text.split(/(?<=[.!?])\s+/).find((line) => lexicalScore(tokens, line) > 0) || hit.chunk.text.slice(0, 240);
       return `${sentence.trim()} [${index + 1}]`;
     }).join(' ');
+    const useAssistant = allowChat && b.assistantTools === true && b.generate !== false;
+    const assistant = useAssistant ? await runWorkspaceAssistant(config, {
+      question,
+      pageContext,
+      language: b.language === 'vi' ? 'vi' : 'en',
+      deadline: inferenceDeadline,
+      searchKnowledge: (query) => {
+        const queryTokens = tokenize(query);
+        const matches = query === question ? scored : hits
+          .map(({ chunk }) => ({ chunk, score: lexicalScore(queryTokens, `${chunk.title} ${chunk.text}`) }))
+          .filter(hit => hit.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, topK);
+        return matches.map(({ chunk }) => ({
+          citation: `${chunk.sourceType}:${chunk.sourceId}#${chunk.index}`,
+          sourceId: chunk.sourceId, title: chunk.title.slice(0, 200), text: chunk.text.slice(0, 900),
+        }));
+      },
+      searchPara: q => lookupAssistantPara(client, principal, { q }),
+      readParaWiki: wikiId => lookupAssistantPara(client, principal, { wikiId }),
+    }) : null;
     const generationTimeout = Math.floor(inferenceDeadline - performance.now());
-    const generated = b.generate !== false && generationTimeout > 0
+    const generated = !useAssistant && b.generate !== false && generationTimeout > 0
       ? (!noAnswer
           ? await generateAnswer(config, question, scored.map((hit) => ({ title: hit.chunk.title, text: hit.chunk.text })), generationTimeout)
           : allowChat
             ? await generateConversationalAnswer(config, question, pageContext, generationTimeout)
             : null)
       : null;
-    const effectiveNoAnswer = generated ? false : noAnswer;
-    const answer = generated?.answer || extractive;
-    const generator: 'llm' | 'extractive' = generated ? 'llm' : 'extractive';
+    const effectiveNoAnswer = assistant || generated ? false : noAnswer;
+    const fallback = noAnswer && useAssistant && b.language === 'vi'
+      ? 'Không tìm thấy câu trả lời trong các nguồn bạn có quyền truy cập.' : extractive;
+    const answer = assistant?.answer || generated?.answer || fallback;
+    const model = assistant?.model || generated?.model;
+    const generator: 'llm' | 'extractive' = model ? 'llm' : 'extractive';
     const retrieval = neuralQuery ? provider.model : LEGACY_EMBEDDING_MODEL;
-    const usedTokens = generated?.tokens || question.length + answer.length;
+    const responseCitations = assistant?.citations ?? citations.map((citation, index) => ({
+      citation, index: index + 1, title: scored[index].chunk.title, sourceId: scored[index].chunk.sourceId,
+    }));
+    const grounded = responseCitations.length > 0;
+    const usedTokens = assistant?.tokens || generated?.tokens || question.length + answer.length;
     const query = await createScoped(client, COLLECTIONS.ragQueries, principal, {
-      question, citations, grounded: !noAnswer, noAnswer: effectiveNoAnswer, tokens: usedTokens, generator, retrieval,
+      question, citations: responseCitations.map(citation => citation.citation),
+      grounded, noAnswer: effectiveNoAnswer, tokens: usedTokens, generator, retrieval,
       costUsd: Number(((question.length + answer.length) * 0.0000002).toFixed(8)),
     } as any) as unknown as RagQueryRecord;
     res.json({
-      answer, citations: citations.map((citation, index) => ({ citation, index: index + 1, title: scored[index].chunk.title, sourceId: scored[index].chunk.sourceId })),
-      grounded: !noAnswer, confidence: noAnswer ? 0 : Number(Math.min(0.99, scored[0].score / 10).toFixed(3)),
-      noAnswer: effectiveNoAnswer, queryId: query.id,
-      generator, retrieval, ...(generated ? { model: generated.model } : {}),
+      answer, citations: responseCitations, grounded, confidence: assistant || noAnswer ? 0 : Number(Math.min(0.99, scored[0].score / 10).toFixed(3)),
+      noAnswer: effectiveNoAnswer, queryId: query.id, generator, retrieval, ...(model ? { model } : {}),
     });
   }));
 
