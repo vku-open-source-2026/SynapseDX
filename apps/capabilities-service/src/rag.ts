@@ -88,14 +88,14 @@ export async function embeddingProvider(config: ServiceConfig): Promise<Embeddin
 export function resetEmbeddingProviderCache(): void { providerCache.clear(); }
 
 /** Embed texts with the chosen provider; any Tier-1 failure degrades the whole batch to local. */
-export async function embedTexts(config: ServiceConfig, provider: EmbeddingProvider, texts: string[]): Promise<{ model: string; vectors: number[][] }> {
+export async function embedTexts(config: ServiceConfig, provider: EmbeddingProvider, texts: string[], timeoutMs = config.ragLlmTimeoutMs): Promise<{ model: string; vectors: number[][] }> {
   if (provider.kind === 'tier1' && texts.length) {
     try {
       const client = serviceClient(config, config.ragLlmTimeoutMs);
       const vectors: number[][] = [];
       for (let i = 0; i < texts.length; i += EMBED_BATCH) {
         const batch = texts.slice(i, i + EMBED_BATCH);
-        const response: any = await client.inference.embeddings(batch);
+        const response: any = await client.inference.embeddings(batch, {}, { timeoutMs });
         const data = [...(response?.data || [])].sort((a: any, b: any) => a.index - b.index);
         if (data.length !== batch.length || data.some((item: any) => !Array.isArray(item.embedding) || !item.embedding.length)) {
           throw new Error('embedding response size mismatch');
@@ -122,14 +122,14 @@ const SYSTEM_PROMPT = [
 ].join(' ');
 
 /** Ask the Tier-1 LLM for a grounded answer; null means "use the extractive answer". */
-export async function generateAnswer(config: ServiceConfig, question: string, sources: RagSource[]): Promise<GeneratedAnswer | null> {
+export async function generateAnswer(config: ServiceConfig, question: string, sources: RagSource[], timeoutMs = config.ragLlmTimeoutMs): Promise<GeneratedAnswer | null> {
   if (!config.ragGenerate || !sources.length) return null;
   const context = sources.map((source, index) => `[${index + 1}] (${source.title}) ${source.text.replace(/\s+/g, ' ').trim()}`).join('\n');
   try {
     const response: any = await serviceClient(config, config.ragLlmTimeoutMs).inference.chat([
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: `Sources:\n${context}\n\nQuestion: ${question}` },
-    ], { temperature: 0.2, max_tokens: 400 });
+    ], { temperature: 0.2, max_tokens: 400 }, { timeoutMs });
     const answer = String(response?.choices?.[0]?.message?.content || '').trim();
     if (!answer || /^NO_ANSWER\b/i.test(answer)) return null;
     const cited = [...answer.matchAll(/\[(\d{1,2})\]/g)].map((match) => Number(match[1]));
@@ -152,6 +152,7 @@ export async function generateConversationalAnswer(
   config: ServiceConfig,
   question: string,
   pageContext?: string,
+  timeoutMs = config.ragLlmTimeoutMs,
 ): Promise<GeneratedAnswer | null> {
   if (!config.ragGenerate) return null;
   const ctx = String(pageContext || '').trim().slice(0, 2000);
@@ -160,7 +161,7 @@ export async function generateConversationalAnswer(
     const response: any = await serviceClient(config, config.ragLlmTimeoutMs).inference.chat([
       { role: 'system', content: CHAT_SYSTEM_PROMPT },
       { role: 'user', content: userContent },
-    ], { temperature: 0.3, max_tokens: 1200 });
+    ], { temperature: 0.3, max_tokens: 1200 }, { timeoutMs });
     const answer = String(response?.choices?.[0]?.message?.content || '').trim();
     if (!answer) return null;
     return { answer: answer.slice(0, 4000), model: String(response?.model || 'tier1/llm'), tokens: Number(response?.usage?.total_tokens) || 0 };

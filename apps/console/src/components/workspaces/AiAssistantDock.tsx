@@ -45,6 +45,7 @@ import {
   type RuntimeWidget,
   type WidgetData,
 } from "../../lib/workspaces";
+import { paraWorkspaceHref } from "../../lib/para-search";
 import { executeFormWidget } from "../../lib/workspacesApi";
 import { cn } from "../../lib/utils";
 
@@ -53,6 +54,7 @@ export interface AssistantCitation {
   resource?: string;
   id?: string;
   title?: string;
+  href?: string;
 }
 
 export interface AssistantPrefill {
@@ -90,6 +92,65 @@ export interface AiAssistantDockProps {
   role?: string;
   /** Pluggable answer provider. Defaults to the page's assistant form. */
   answer?: AssistantAnswerFn;
+}
+
+interface ParaCatalogSummary {
+  total: number;
+  byKind: Record<string, number>;
+  items: Array<{ id: string; kind: string; title: string; paraNodeId: string }>;
+}
+
+const PARA_SUMMARY_LABELS: Record<string, [vi: string, en: string]> = {
+  file: ["tệp", "files"],
+  wiki: ["trang wiki", "wiki pages"],
+  rag: ["tài liệu tri thức", "knowledge documents"],
+  form: ["biểu mẫu", "forms"],
+  dataset: ["bảng dữ liệu", "datasets"],
+  report: ["báo cáo", "reports"],
+  dashboard: ["bảng điều hành", "dashboards"],
+  warehouse: ["mục phân tích", "analytics items"],
+  snapshot: ["bản chụp dữ liệu", "data snapshots"],
+  project: ["dự án", "projects"],
+  thread: ["thảo luận", "discussions"],
+  feed: ["nguồn dữ liệu", "data feeds"],
+  aar: ["báo cáo sau sự cố", "after-action reports"],
+};
+
+export function paraCatalogSummaryLanguage(question: string): "vi" | "en" | null {
+  const normalized = question.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+    .replace(/đ/g, "d").replace(/[^a-z0-9]+/g, " ").trim();
+  const text = normalized.replace(/\bp a r a\b/g, "para");
+  if (/^(?:hay )?(?:tom tat|tong quan)(?: ve)? (?:kho(?: tai lieu)? para|thu vien para|para)(?: giup (?:minh|toi))?$/.test(text)) return "vi";
+  if (/^(?:please )?(?:summari[sz]e|summary of|overview of) (?:the )?para(?: (?:document )?(?:library|catalog|repository))?$/.test(text)) return "en";
+  return null;
+}
+
+export function buildParaCatalogSummary(
+  catalog: ParaCatalogSummary,
+  product: string,
+  language: "vi" | "en",
+): AssistantAnswerValue {
+  const isVi = language === "vi";
+  const number = new Intl.NumberFormat(isVi ? "vi-VN" : "en-US");
+  const breakdown = Object.entries(PARA_SUMMARY_LABELS)
+    .filter(([kind]) => catalog.byKind[kind] > 0)
+    .map(([kind, label]) => {
+      const count = catalog.byKind[kind];
+      const name = isVi ? label[0] : count === 1 ? label[1].replace(/s$/, "") : label[1];
+      return `${number.format(count)} ${name}`;
+    });
+  const count = number.format(catalog.total);
+  const overview = catalog.total
+    ? isVi
+      ? `Bạn có thể truy cập ${count} mục trong kho PARA.`
+      : `You can access ${count} ${catalog.total === 1 ? "item" : "items"} in the PARA library.`
+    : isVi ? "Kho PARA hiện chưa có mục nào bạn có thể truy cập." : "There are no items you can access in the PARA library.";
+  const text = breakdown.length ? `${overview}\n\n${breakdown.join(", ")}.` : overview;
+  const citations = catalog.items.map((item) => ({
+    title: item.title,
+    href: paraWorkspaceHref(product, item.paraNodeId, `${item.kind}:${item.id}`),
+  }));
+  return { text, citations: citations.length ? citations : [{ title: isVi ? "Mở kho PARA" : "Open PARA library", href: paraWorkspaceHref(product) }] };
 }
 
 export const ASSISTANT_UNCONFIGURED = "ASSISTANT_UNCONFIGURED";
@@ -754,6 +815,12 @@ export function AiAssistantDock({
 
   const defaultAnswer = useCallback(
     async (input: AssistantQueryInput): Promise<AssistantAnswerValue> => {
+      const paraLanguage = paraCatalogSummaryLanguage(input.question);
+      if (paraLanguage) {
+        const catalog = await api.get<ParaCatalogSummary>("/v1/capabilities/para/tree?limit=5");
+        return buildParaCatalogSummary(catalog, product, paraLanguage);
+      }
+
       // Check loaded page widgets / selected record first for page-context intents
       // ("Summarize this page", "What is this record about?", "What should I do next?").
       const snapshots: LivePageWidgetSnapshot[] = [];
@@ -1465,7 +1532,7 @@ export function AiAssistantDock({
                                   ? `[${citation.dataset}#${citation.id}]`
                                   : citation.dataset || citation.id || "?";
                               const href =
-                                citation.dataset && citation.id
+                                citation.href ?? (citation.dataset && citation.id
                                   ? buildWorkspaceRecordHref(
                                       product,
                                       pageSlug,
@@ -1474,7 +1541,7 @@ export function AiAssistantDock({
                                         resource: citation.dataset,
                                       },
                                     )
-                                  : null;
+                                  : null);
                               return href ? (
                                 <a
                                   key={index}

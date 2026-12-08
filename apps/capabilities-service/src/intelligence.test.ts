@@ -320,6 +320,29 @@ test('rag/query supports allowChat conversational LLM fallback with pageContext 
   }
 });
 
+test('rag/query falls back to its sources when the model exceeds the inference budget', async () => {
+  const harness = await startHarness({ SYNAPSEDX_RAG_LLM_TIMEOUT_MS: '1000', FAKE_TIER1_CHAT_REPLY: 'Generated answer [1]' });
+  try {
+    const ingested = await api(harness, '/v1/capabilities/rag/documents', {
+      method: 'POST', token: 'user-token',
+      body: { title: 'Relief plan', text: 'The relief supplies are stored in the north warehouse.', acl: ['*'] },
+    });
+    assert.equal(ingested.status, 201, JSON.stringify(ingested.body));
+
+    harness.fake.chatDelayMs = 1500;
+    const result = await api(harness, '/v1/capabilities/rag/query', {
+      method: 'POST', token: 'user-token', body: { question: 'Where are the relief supplies?' },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(harness.fake.chatRequests.length, 1);
+    assert.equal(result.body.generator, 'extractive');
+    assert.match(result.body.answer, /north warehouse/);
+    assert.equal(result.body.citations.length, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('Wiki indexing uses the stored page and checks membership and revision on reads', async () => {
   const harness = await startHarness();
   try {

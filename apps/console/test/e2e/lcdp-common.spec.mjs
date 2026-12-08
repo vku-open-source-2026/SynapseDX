@@ -336,6 +336,35 @@ test("declarative assistant renders an answer and citations without exposing the
   await expect(page.getByText("queryId")).toHaveCount(0);
 });
 
+test("SOS assistant popup summarizes the accessible PARA catalog without querying the model", async ({ page }) => {
+  await setup(page);
+  const ragRequests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.endsWith("/rag/query")) ragRequests.push(request.url());
+  });
+  await page.route("**/v1/capabilities/para/tree?limit=5", route => {
+    expect(route.request().headers()["x-workspace-app"]).toBe("sos");
+    return route.fulfill({ json: {
+      total: 12,
+      byKind: { wiki: 7, file: 5 },
+      items: [{ id: "rescue-guide", kind: "wiki", title: "Hướng dẫn cứu trợ", paraNodeId: "res:library" }],
+    } });
+  });
+  await page.goto("/workspace?product=sos");
+  await page.getByRole("navigation", { name: "App navigation" }).getByRole("link", { name: "Common workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Open AI assistant (Ctrl+J)" }).click({ timeout: 10_000 });
+  const input = page.getByPlaceholder("Ask about this page…");
+  await input.fill("tóm tắt kho tài liệu para");
+  await input.press("Enter");
+
+  await expect(page.getByText("Bạn có thể truy cập 12 mục trong kho PARA.")).toBeVisible();
+  await expect(page.getByText("5 tệp, 7 trang wiki.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Hướng dẫn cứu trợ" })).toHaveAttribute(
+    "href", "/workspace?product=sos&section=drive&folder=res%3Alibrary&asset=wiki%3Arescue-guide",
+  );
+  expect(ragRequests).toEqual([]);
+});
+
 test("native file fields preview CSV and upload/download through explicitly named app actions", async ({ page }) => {
   await setup(page);
   const content = 'name,value\nĐường phố,7\n';

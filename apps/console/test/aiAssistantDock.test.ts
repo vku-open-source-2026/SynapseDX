@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildDeclaredAssistantValues,
   buildLivePageContextAnswer,
+  buildParaCatalogSummary,
+  paraCatalogSummaryLanguage,
   parseAssistantReceipt,
 } from "../src/components/workspaces/AiAssistantDock";
 import { buildQueryParamsForAction } from "../src/lib/studioActionRuntime";
@@ -250,5 +252,32 @@ describe("AiAssistantDock & Studio action payload filtering", () => {
         widgetSnapshots: [],
       }),
     ).toBeNull();
+  });
+});
+
+describe("PARA catalog questions in the workspace assistant", () => {
+  it("recognizes catalog overviews in the language of the question", () => {
+    expect(paraCatalogSummaryLanguage("tóm tắt kho tài liệu para")).toBe("vi");
+    expect(paraCatalogSummaryLanguage("TOM TAT KHO TAI LIEU P.A.R.A.!")).toBe("vi");
+    expect(paraCatalogSummaryLanguage("Summarize the PARA document library")).toBe("en");
+    expect(paraCatalogSummaryLanguage("Tóm tắt tài liệu diễn tập trong kho PARA")).toBeNull();
+    expect(paraCatalogSummaryLanguage("Summarize this page")).toBeNull();
+  });
+
+  it("uses the full visible count and links the sampled documents to SOS PARA", () => {
+    const summary = buildParaCatalogSummary({
+      total: 23,
+      byKind: { file: 15, wiki: 8 },
+      items: [{ id: "doc-1", kind: "wiki", title: "Quy trình cứu trợ", paraNodeId: "res:library" }],
+    }, "sos", "vi");
+    expect(summary.text).toContain("23 mục");
+    expect(summary.text).toContain("15 tệp, 8 trang wiki");
+    expect(summary.citations).toEqual([{
+      title: "Quy trình cứu trợ",
+      href: "/workspace?product=sos&section=drive&folder=res%3Alibrary&asset=wiki%3Adoc-1",
+    }]);
+    const empty = buildParaCatalogSummary({ total: 0, byKind: {}, items: [] }, "sos", "en");
+    expect(empty.text).toContain("no items you can access");
+    expect(empty.citations?.[0]?.href).toBe("/workspace?product=sos&section=drive");
   });
 });
