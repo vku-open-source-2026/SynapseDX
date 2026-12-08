@@ -1,0 +1,40 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 VKU.VIC -->
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#075985">
+  <title>SynapseDX · Android</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; padding:clamp(1rem,5vw,4rem); background:#f3f7f9; color:#172334; font:1rem/1.55 system-ui,sans-serif }
+    main { max-width:40rem; margin:auto; padding:clamp(1.25rem,6vw,3rem); background:white; border:1px solid #dce5ea; border-top:.4rem solid #075985; border-radius:1.15rem }
+    h1 { margin:0; line-height:1.1; letter-spacing:-.035em; font-size:clamp(2rem,7vw,3.2rem) }
+    .links { display:grid; gap:.75rem; margin:1.5rem 0 }
+    .action { display:block; width:100%; padding:.8rem 1rem; border:1px solid #075985; border-radius:.65rem; text-align:center; font:inherit; font-weight:700; text-decoration:none }
+    .web { background:#075985; color:white }
+    .download { background:white; color:#075985 }
+    .download:disabled { background:#edf1f3; color:#53616f; border-color:#a4b1ba }
+    .status { margin:0; color:#53616f }
+    figure { margin:1.5rem 0 0; padding-top:1.25rem; border-top:1px solid #dce5ea }
+    img { width:11rem; max-width:100%; height:auto; display:block }
+    :focus-visible { outline:3px solid #075985; outline-offset:4px }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SynapseDX</h1>
+    <p>Không gian làm việc và danh mục dữ liệu mở</p>
+    <div class="links">
+      <a class="action web" href="/mobile-preview/">Xem trên web</a>
+      <!-- ANDROID_DOWNLOAD -->
+    </div>
+    <figure>
+      <img src="./qr.svg" width="176" height="176" alt="Mã QR mở trang Android của SynapseDX">
+      <figcaption>Quét để mở trang này trên điện thoại.</figcaption>
+    </figure>
+  </main>
+</body>
+</html>

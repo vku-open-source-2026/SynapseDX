@@ -1,0 +1,8 @@
+{
+  "slug": "synapsedx",
+  "origin": "https://synapsedx.sbs",
+  "applicationId": "sbs.synapsedx.mobile",
+  "previewRoute": "datasets",
+  "previewHeading": "Danh mục dữ liệu",
+  "apiCheck": "https://synapsedx.sbs/v1/capabilities/datasets"
+}
