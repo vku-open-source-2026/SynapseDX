@@ -475,6 +475,7 @@ test('Monitor HPDI refreshes the organization assessment while the DSS source ch
 });
 
 test('SOS response admin edits a generated allocation before sending it for approval', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mockMember(page, ['drive'], true);
   await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
     products: ['sos'], productRoles: { sos: ['admin'] }, modules: [], organizationModules: ['drive'], isOrganizationAdmin: true,
@@ -484,6 +485,7 @@ test('SOS response admin edits a generated allocation before sending it for appr
       sourceUrl: 'https://kttv.gov.vn/' } };
   let version = 0;
   let plan;
+  const generation = Promise.withResolvers();
   await page.route('**/v1/capabilities/workspaces/sos-response?*', route => route.fulfill({ json: { events: [event], nextOffset: null } }));
   await page.route('**/v1/capabilities/workspaces/sos-response/demo-case', route => route.fulfill({ json: {
     version, event, actor: 'member-1', plan, resources: [
@@ -499,8 +501,9 @@ test('SOS response admin edits a generated allocation before sending it for appr
     event.version++;
     return route.fulfill({ json: { status: 'active' } });
   });
-  await page.route('**/sos-response/demo-case/plan/generate', route => {
+  await page.route('**/sos-response/demo-case/plan/generate', async route => {
     expect(route.request().postDataJSON().version).toBe(0);
+    await generation.promise;
     version = 1;
     plan = { phase: 'draft', author: 'member-1', model: 'fixture-ai', title: 'Kế hoạch diễn tập', summary: 'Xác minh thông tin.',
       participantIds: [], tasks: [{ id: 'action-1', title: 'Phân công trực', description: 'Kiểm tra báo cáo', capability: 'personnel',
@@ -525,6 +528,15 @@ test('SOS response admin edits a generated allocation before sending it for appr
   await page.getByRole('button', { name: 'Kích hoạt chiến dịch diễn tập' }).click();
   await expect(page.getByText('Trong thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
   await page.getByRole('button', { name: 'Soạn kế hoạch ứng phó' }).click();
+  try {
+    const loading = page.getByRole('button', { name: 'Đang soạn kế hoạch…', exact: true });
+    await expect(loading).toBeDisabled();
+    await expect(loading).toHaveAttribute('aria-busy', 'true');
+    await expect(loading).toHaveCSS('opacity', '1');
+    await expect(loading.locator('svg[aria-hidden="true"]')).toHaveCSS('animation-name', 'spin');
+  } finally {
+    generation.resolve();
+  }
   await expect(page.getByLabel('Nguồn lực trong kế hoạch')).toHaveValue('crew');
   await page.getByLabel('Nguồn lực trong kế hoạch').selectOption('backup-crew');
   await expect(page.getByText(/Nguồn lực trước khi chỉnh sửa · Tổ diễn tập/)).toBeVisible();
@@ -534,4 +546,59 @@ test('SOS response admin edits a generated allocation before sending it for appr
   await expect(page.getByText('Đang chờ một quản trị viên khác duyệt.')).toBeVisible();
   await expect(page.getByText('Tổ dự phòng', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Mở nhóm chat SOS' })).toHaveCount(0);
+});
+
+test('SOS report shows processing through failed analysis and retry', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockMember(page, ['drive'], true);
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
+    products: ['sos'], productRoles: { sos: ['admin'] }, modules: [], organizationModules: ['drive'], isOrganizationAdmin: true,
+  } }));
+  const event = { id: 'report-case', title: 'Diễn tập ngập lụt', status: 'active', training: true, version: 1 };
+  const first = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  let version = 0;
+  let report;
+  await page.route('**/v1/capabilities/workspaces/sos-response?*', route => route.fulfill({ json: { events: [event], nextOffset: null } }));
+  await page.route('**/v1/capabilities/workspaces/sos-response/report-case', route =>
+    route.fulfill({ json: { version, event, report, actor: 'member-1', resources: [], people: [] } }));
+  await page.route('**/sos-response/report-case/report/close', async route => {
+    await first.promise;
+    event.status = 'resolved';
+    version = 1;
+    report = { phase: 'awaiting_ai', author: 'member-1', summary: '', recommendations: [], damage: {},
+      sources: [], dispatch: { total: 0, complete: 0 } };
+    return route.fulfill({ status: 503, json: { error: { code: 'ai_report_pending', message: 'AI chưa trả báo cáo hợp lệ.' } } });
+  });
+  await page.route('**/sos-response/report-case/report/generate', async route => {
+    expect(route.request().postDataJSON().version).toBe(1);
+    await retry.promise;
+    version = 2;
+    report = { ...report, phase: 'draft', summary: 'Tổng kết diễn tập.' };
+    return route.fulfill({ json: { version, report } });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workspace?product=sos&section=response-ai&record=report-case');
+  await page.getByRole('button', { name: 'Kết thúc tình trạng khẩn cấp', exact: true }).click();
+  await page.getByLabel('Ghi chú kết thúc tình trạng khẩn cấp').fill('Đã kết thúc diễn tập.');
+  await page.getByRole('button', { name: 'Xác nhận kết thúc và phân tích thiệt hại' }).click();
+  const loading = page.getByRole('button', { name: 'Đang phân tích thiệt hại…', exact: true });
+  try {
+    await expect(loading).toBeDisabled();
+    await expect(loading).toHaveAttribute('aria-busy', 'true');
+    await expect(loading.locator('svg')).toHaveCSS('animation-name', 'none');
+  } finally {
+    first.resolve();
+  }
+  await expect(page.getByRole('alert')).toContainText('AI chưa trả báo cáo hợp lệ.');
+  await page.getByRole('button', { name: 'Phân tích lại', exact: true }).click();
+  try {
+    await expect(loading).toBeDisabled();
+    await expect(loading).toHaveAttribute('aria-busy', 'true');
+  } finally {
+    retry.resolve();
+  }
+  await expect(page.getByRole('textbox', { name: 'Phân tích thiệt hại', exact: true })).toHaveValue('Tổng kết diễn tập.');
+  await expect(loading).toHaveCount(0);
 });

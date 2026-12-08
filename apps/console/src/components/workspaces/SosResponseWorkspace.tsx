@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useWorkspaceText } from "../../lib/workspace-copy";
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { LoaderCircle } from 'lucide-react';
 import { api } from '../../lib/api';
 import { formatApiError, httpClient } from '../../lib/httpClient';
 import type { ChatMemberInfo } from '../../lib/chatApi';
 import { useI18n } from '../../lib/i18n-context';
+import { cn } from '../../lib/utils';
 import { Button, Card, EmptyState, Skeleton, inputClassName, selectClassName } from '../ui';
 
 const ROOT = '/v1/capabilities/workspaces/sos-response';
@@ -21,6 +23,7 @@ const METRICS: Record<string, string> = {
   destroyed_structures: 'Công trình bị phá hủy', rescued_people: 'Người được cứu', resources_deployed: 'Nguồn lực đã triển khai',
 };
 const STATUS = { draft: 'Bản nháp', review: 'Chờ duyệt', approved: 'Đã duyệt · chờ hoàn tất', complete: 'Đã hoàn tất', awaiting_ai: 'Chờ AI phân tích' };
+const REPORT_LOADING_LABEL = 'Đang phân tích thiệt hại…';
 
 type Task = { id: string; title: string; description: string; capability: keyof typeof CAPABILITIES;
   priority: keyof typeof PRIORITIES; resourceId: string | null; ownerRole: string; assigneeId: string | null };
@@ -234,7 +237,19 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
   </div>;
 }
 
-function ReportEditor({ state, report, act, busy }: { state: Response; report: Report; act: Act; busy: boolean }) {
+function AiActionButton({ loading, label, loadingLabel, disabled, className, ...props }: ComponentProps<typeof Button> & {
+  loading: boolean; label: string; loadingLabel: string;
+}) {
+  return <Button {...props} disabled={disabled || loading} aria-busy={loading || undefined}
+    className={cn(className, loading && 'disabled:cursor-wait! disabled:opacity-100!')}>
+    {loading && <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />}
+    {loading ? loadingLabel : label}
+  </Button>;
+}
+
+function ReportEditor({ state, report, act, busy, analyzing }: {
+  state: Response; report: Report; act: Act; busy: boolean; analyzing: boolean;
+}) {
   const uiCopy = useWorkspaceText();
   const [summary, setSummary] = useState(report.summary);
   const [recommendations, setRecommendations] = useState(report.recommendations.join('\n'));
@@ -250,7 +265,8 @@ function ReportEditor({ state, report, act, busy }: { state: Response; report: R
     <p className="text-sm text-dx-muted">{uiCopy(STATUS[report.phase])}{report.model && ' · ' + report.model} · {report.sources.length} {" "}{uiCopy("SITREP xác nhận ·")}{" "} {report.dispatch.complete}/{report.dispatch.total} {" "}{uiCopy("nhiệm vụ hoàn thành")}</p>
     {report.reviewNote && <p className="text-sm">{uiCopy("Ghi chú thẩm định ·")}{" "} {report.reviewNote}</p>}
     <SosDamageBreakdown damage={report.damage} />
-    {report.phase === 'awaiting_ai' ? <Button disabled={busy} onClick={() => act('report', 'generate')}>{uiCopy("Phân tích lại")}</Button> : <>
+    {report.phase === 'awaiting_ai' ? <AiActionButton disabled={busy} loading={analyzing}
+      label={uiCopy("Phân tích lại")} loadingLabel={uiCopy(REPORT_LOADING_LABEL)} onClick={() => act('report', 'generate')} /> : <>
       <label className="block text-sm font-medium">{uiCopy("Phân tích thiệt hại")}
         <textarea rows={5} className={inputClassName + ' mt-1 w-full'} readOnly={!editable} value={summary}
           maxLength={4000} onChange={event => setSummary(event.target.value)} />
@@ -310,6 +326,10 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
   </div>;
   const state = read.data;
   const act: Act = (work, command, body = {}) => action.mutate({ work, command, body });
+  const pending = action.isPending ? action.variables : undefined;
+  const draftingPlan = pending?.work === 'plan' && pending.command === 'generate';
+  const analyzingReport = pending?.work === 'report' && (pending.command === 'close' || pending.command === 'generate');
+  const reportLoadingLabel = uiCopy(REPORT_LOADING_LABEL);
   const closed = end.has(state.event.status || '');
   const phase = phaseOf(state.event.status);
   const warning = state.event.warning;
@@ -328,9 +348,9 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
     </ol>
     {state.event.training && <p role="status" className="rounded-lg border border-amber-400 px-3 py-2 text-sm">{uiCopy("Sự kiện diễn tập. Kế hoạch và báo cáo được gắn nhãn mẫu.")}</p>}
     {action.isError && <p role="alert" className="rounded-lg border border-red-400 p-3 text-sm">{formatApiError(action.error, 'Thao tác chưa hoàn tất. Kiểm tra trạng thái và thử lại.')}</p>}
-    {action.isPending && <p role="status" className="text-sm text-dx-muted">{uiCopy(
-      action.variables?.work === 'plan' && action.variables.command === 'generate' ? 'DeepSeek đang soạn kế hoạch…' : 'Đang xử lý yêu cầu…',
-    )}</p>}
+    <p role="status" className={pending && !draftingPlan && !analyzingReport ? "text-sm text-dx-muted" : "sr-only"}>
+      {draftingPlan ? uiCopy("DeepSeek đang soạn kế hoạch…") : analyzingReport ? reportLoadingLabel : pending ? uiCopy("Đang xử lý yêu cầu…") : ''}
+    </p>
     {warning && <Card className="space-y-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">{uiCopy("Bản tin gốc dùng để diễn tập")}</h2>
@@ -385,24 +405,24 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
             <textarea rows={3} className={inputClassName + ' mt-1 w-full'} maxLength={2500} value={brief} onChange={event => setBrief(event.target.value)} />
           </label>
           <p className="text-sm text-dx-muted">{uiCopy("DeepSeek soạn kế hoạch và tách nhiệm vụ. GRASP đề xuất nguồn lực để quản trị viên rà soát và điều chỉnh.")}</p>
-          <Button variant="primary" disabled={action.isPending} onClick={() => act('plan', 'generate', { brief })}>{uiCopy(
-            action.isPending && action.variables?.command === 'generate' ? "Đang soạn kế hoạch…" : "Soạn kế hoạch ứng phó",
-          )}</Button>
+          <AiActionButton variant="primary" disabled={action.isPending} loading={draftingPlan}
+            label={uiCopy("Soạn kế hoạch ứng phó")} loadingLabel={uiCopy("Đang soạn kế hoạch…")} onClick={() => act('plan', 'generate', { brief })} />
         </>}
     </Card>
     <Card className="space-y-3 p-4">
       <h2 className="text-lg font-semibold">{uiCopy("Kết thúc và thống kê thiệt hại")}</h2>
-      {state.report ? <ReportEditor key={state.version} state={state} report={state.report} busy={action.isPending} act={act} />
-        : closed ? <Button disabled={action.isPending || ['canceled', 'cancelled', 'archived'].includes(state.event.status || '')}
-          onClick={() => act('report', 'close')}>{uiCopy("Lập báo cáo từ sự kiện đã kết thúc")}</Button>
+      {state.report ? <ReportEditor key={state.version} state={state} report={state.report} busy={action.isPending} analyzing={analyzingReport} act={act} />
+        : closed ? <AiActionButton disabled={action.isPending || ['canceled', 'cancelled', 'archived'].includes(state.event.status || '')}
+          loading={analyzingReport} label={uiCopy("Lập báo cáo từ sự kiện đã kết thúc")} loadingLabel={reportLoadingLabel}
+          onClick={() => act('report', 'close')} />
         : closing ? <>
           <label className="block text-sm font-medium">{uiCopy("Ghi chú kết thúc tình trạng khẩn cấp")}
             <textarea rows={3} className={inputClassName + ' mt-1 w-full'} maxLength={2000} value={resolution} onChange={event => setResolution(event.target.value)} />
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" disabled={action.isPending || !resolution.trim()} onClick={() => act('report', 'close', { note: resolution })}>
-              {uiCopy("Xác nhận kết thúc và phân tích thiệt hại")}
-            </Button>
+            <AiActionButton variant="primary" disabled={action.isPending || !resolution.trim()} loading={analyzingReport}
+              label={uiCopy("Xác nhận kết thúc và phân tích thiệt hại")} loadingLabel={reportLoadingLabel}
+              onClick={() => act('report', 'close', { note: resolution })} />
             <Button disabled={action.isPending} onClick={() => setClosing(false)}>{uiCopy("Hủy")}</Button>
           </div>
         </> : awaitingActivation ? <p className="text-sm text-dx-muted">{uiCopy("Báo cáo thiệt hại mở sau khi kết thúc ứng phó.")}</p>
