@@ -355,7 +355,7 @@ test('DSS switches directly from demo to an authorized dataset and preserves the
   await source.selectOption('sos-emergency-events');
   await expect(page.getByText('Đang xem Sự kiện khẩn cấp · SOS')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 900 });
-  const navigation = page.getByRole('navigation', { name: 'App navigation' });
+  const navigation = page.getByRole('navigation', { name: 'Điều hướng ứng dụng' });
   await navigation.getByRole('link', { name: 'Trang chủ', exact: true }).click();
   await navigation.getByRole('link', { name: 'Điều hành DSS', exact: true }).click();
   await expect(source).toHaveValue('sos-emergency-events');
@@ -434,7 +434,7 @@ for (const admin of [false, true]) {
     await expect(entry).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tải tệp lên' })).toHaveCount(0);
     if (!admin) expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
-    const administration = page.getByRole('link', { name: 'Administration', exact: true });
+    const administration = page.getByRole('link', { name: 'Quản trị', exact: true });
     if (admin) await expect(administration).toBeVisible();
     else await expect(administration).toHaveCount(0);
     await entry.click();

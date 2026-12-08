@@ -16,9 +16,12 @@ test('City discussion uses the workspace shell and keeps posts and PARA links ou
       method: 'PUT', token: 'admin-token', body: { productRoles: { city: ['manager'], sos: ['viewer'] } },
     });
     expect(member.status).toBe(200);
-    await page.addInitScript(() => localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({
-      accessToken: 'member-token', refreshToken: '', obtainedAt: new Date().toISOString(),
-    })));
+    await page.addInitScript(() => {
+      localStorage.setItem('synapsedx.lang', 'en');
+      localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({
+        accessToken: 'member-token', refreshToken: '', obtainedAt: new Date().toISOString(),
+      }));
+    });
     await page.route('**/v1/**', async route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/v1/capabilities/workspaces/installed') {
@@ -48,13 +51,13 @@ test('City discussion uses the workspace shell and keeps posts and PARA links ou
     await page.getByRole('button', { name: /Tham chiếu PARA|PARA references/ }).click();
     await page.getByRole('link', { name: /Thư viện & Tài liệu Đào tạo/ }).click();
     await expect(page.getByRole('heading', { name: 'Đồng bộ hiện trạng' })).toBeVisible();
-    await page.getByRole('button', { name: 'Di chuyển', exact: true }).click();
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
     const move = page.getByRole('dialog', { name: 'Di chuyển tài liệu' });
     await move.getByRole('button', { name: /^Lưu trữ/ }).click();
     await move.getByRole('button', { name: 'Di chuyển tài liệu', exact: true }).click();
     await expect(page).toHaveURL(/folder=root%3Aarchive/);
     await expect(page.getByRole('heading', { name: 'Đồng bộ hiện trạng' })).toBeVisible();
-    await page.getByRole('link', { name: 'Mở thảo luận' }).click();
+    await page.getByRole('link', { name: 'Open discussion', exact: true }).click();
     await expect(page.getByText('Đã nhận kết quả.', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: /^(Thảo luận|Discussions)$/ }).click();

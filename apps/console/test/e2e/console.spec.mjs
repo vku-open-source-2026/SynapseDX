@@ -349,6 +349,7 @@ test('wide credential tables scroll inside settings on small screens', async ({ 
 });
 
 test('OCR lane uploads an image, runs the engine and lists the job', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('synapsedx.lang', 'en'));
   await openAs(page, 'admin', '/admin/modules');
   const calls = [];
   const job = {
@@ -378,7 +379,7 @@ test('OCR lane uploads an image, runs the engine and lists the job', async ({ pa
   });
   await page.click('[data-action="module-tab"][data-id="ocr"]');
   await page.getByRole('tab', { name: /Tải ảnh quét/ }).click();
-  await expect(page.getByText('Chưa có hồ sơ OCR phù hợp')).toBeVisible();
+  await expect(page.getByText('No matching OCR records')).toBeVisible();
   await page.setInputFiles('#ocr-file', { name: 'phieu.png', mimeType: 'image/png', buffer: Buffer.from('fake') });
   await page.getByRole('button', { name: 'Read image' }).click();
   await expect(page.getByText('OCR read 2 fields; 1 need review.')).toBeVisible();

@@ -429,6 +429,7 @@ test("H-D-P-I migration template builds a page with a real drag-and-drop canvas 
 test("map and record details preserve geometry, prefill contextual actions and confirm deletes", async ({
   page,
 }) => {
+  await page.addInitScript(() => localStorage.setItem("synapsedx.lang", "en"));
   await setup(page, false, ["city"]);
   const record = {
     id: "record-0001",
@@ -539,8 +540,8 @@ test("map and record details preserve geometry, prefill contextual actions and c
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
     record.name,
   );
-  await page.getByRole("button", { name: "Quay lại", exact: true }).click();
-  await page.getByText("Thao tác khác (1)").click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByText("Other actions (1)", { exact: true }).click();
   await page.getByRole("button", { name: "Delete asset", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Request deletion" }),
