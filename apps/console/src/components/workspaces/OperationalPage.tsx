@@ -369,7 +369,7 @@ function SosCampaignBanner({
             className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-orange-700 disabled:opacity-60"
           >
             <MessageSquare size={12} />
-            {creatingChat ? "Đang mở nhóm…" : "Nhóm chat ứng phó"}
+            {creatingChat ? uiCopy("Đang mở nhóm…") : uiCopy("Nhóm chat ứng phó")}
           </button>
         </div>
       ) : null}
