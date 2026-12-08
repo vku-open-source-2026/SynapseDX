@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CheckCircle2, Circle, Loader2, Search, Eye, ArrowRight, UserCheck, Sparkles, CalendarDays, Users } from 'lucide-react';
@@ -104,6 +105,7 @@ function historyLabel(entry: TaskHistoryEntry): string {
 }
 
 export function TasksModule() {
+  const uiCopy = useWorkspaceText();
   const client = useQueryClient();
   const t = useAdminT();
   const [search, setSearch] = useState('');
@@ -343,11 +345,11 @@ export function TasksModule() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-indigo-500">
-            Common workspace
+            {uiCopy("Common workspace")}
           </p>
-          <h2 className="mt-1 text-2xl font-semibold text-dx-fg">Task board</h2>
+          <h2 className="mt-1 text-2xl font-semibold text-dx-fg">{uiCopy("Task board")}</h2>
           <p className="mt-1 text-sm text-dx-muted">
-            Manager/admin quản lý từng thành viên: ai đang làm gì, lịch operator, AI gợi ý assignee. Trạng thái luôn kèm assignee, đổi assignee ghi lịch sử.
+            {uiCopy("Manager/admin quản lý từng thành viên: ai đang làm gì, lịch operator, AI gợi ý assignee. Trạng thái luôn kèm assignee, đổi assignee ghi lịch sử.")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -365,7 +367,7 @@ export function TasksModule() {
             }`}
           >
             <UserCheck size={15} />
-            My tasks
+            {uiCopy("My tasks")}
           </button>
           <button
             type="button"
@@ -378,10 +380,10 @@ export function TasksModule() {
             }`}
           >
             <Users size={15} />
-            Theo thành viên
+            {uiCopy("Theo thành viên")}
           </button>
           <select
-            aria-label="Filter by status"
+            aria-label={uiCopy("Filter by status")}
             className="rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-sm"
             value={statusFilter}
             onChange={(e) => {
@@ -389,13 +391,13 @@ export function TasksModule() {
               setOffset(0);
             }}
           >
-            <option value="all">All statuses</option>
-            <option value="todo">To do</option>
-            <option value="doing">In progress</option>
-            <option value="done">Done</option>
+            <option value="all">{uiCopy("All statuses")}</option>
+            <option value="todo">{uiCopy("To do")}</option>
+            <option value="doing">{uiCopy("In progress")}</option>
+            <option value="done">{uiCopy("Done")}</option>
           </select>
           <select
-            aria-label="Filter by member"
+            aria-label={uiCopy("Filter by member")}
             className="rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-sm"
             value={memberFilter}
             onChange={(e) => {
@@ -403,22 +405,22 @@ export function TasksModule() {
               setOffset(0);
             }}
           >
-            <option value="all">All members</option>
-            <option value="Unassigned">Unassigned</option>
+            <option value="all">{uiCopy("All members")}</option>
+            <option value="Unassigned">{uiCopy("Unassigned")}</option>
             {memberStats.map((entry) => (
               <option key={entry.value} value={entry.value}>
-                {entry.label} · {roleLabel(entry.role)} ({entry.todo + entry.doing} active)
+                {entry.label} · {roleLabel(entry.role)} ({entry.todo + entry.doing} {" "}{uiCopy("active)")}
               </option>
             ))}
           </select>
           <label className="flex items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-3 py-2">
             <Search size={16} />
             <input
-              aria-label="Search tasks"
+              aria-label={uiCopy("Search tasks")}
               className="bg-transparent text-sm outline-none"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setOffset(0); }}
-              placeholder="Search this page…"
+              placeholder={uiCopy("Search this page…")}
             />
           </label>
         </div>
@@ -458,9 +460,9 @@ export function TasksModule() {
         <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Tên công việc', 'Task title')}</span>
           <input
-            aria-label="Task title"
+            aria-label={uiCopy("Task title")}
             className={inputClassName}
-            placeholder="What needs to get done?"
+            placeholder={uiCopy("What needs to get done?")}
             required
             maxLength={240}
             value={title}
@@ -470,13 +472,13 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Dự án', 'Project')}</span>
           <select
-            aria-label="Project"
+            aria-label={uiCopy("Project")}
             className={`${inputClassName} !w-auto`}
             required
             value={project}
             onChange={(e) => setProject(e.target.value)}
           >
-            <option value="">Choose project</option>
+            <option value="">{uiCopy("Choose project")}</option>
             {projects.data?.items.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -501,9 +503,9 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Mã hồ sơ nguồn', 'Source record ID')}</span>
           <input
-            aria-label="Tham chiếu liên quan"
+            aria-label={uiCopy("Tham chiếu liên quan")}
             className={`${inputClassName} !w-48`}
-            placeholder={sourceApp ? 'Mã hồ sơ' : 'Mã tham chiếu (tuỳ chọn)'}
+            placeholder={sourceApp ? uiCopy("Mã hồ sơ") : uiCopy("Mã tham chiếu (tuỳ chọn)")}
             required={Boolean(sourceApp)}
             maxLength={128}
             value={incidentId}
@@ -513,19 +515,19 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Bộ dữ liệu / Tài sản', 'Dataset / Target')}</span>
           <input
-            aria-label="Search assets"
+            aria-label={uiCopy("Search assets")}
             className={`${inputClassName} !w-52`}
             placeholder={t('Tìm tài sản theo tên/mã…', 'Search asset by name/code…')}
             value={assetSearch}
             onChange={(e) => setAssetSearch(e.target.value)}
           />
           <select
-            aria-label="Tài sản"
+            aria-label={uiCopy("Tài sản")}
             className={`${inputClassName} !w-52`}
             value={assetId}
             onChange={(e) => setAssetId(e.target.value)}
           >
-            <option value="">Không gắn bộ dữ liệu</option>
+            <option value="">{uiCopy("Không gắn bộ dữ liệu")}</option>
             {assetOptions.map((asset) => (
               <option key={asset.id} value={asset.id}>
                 {String(asset.data.asset_code ? `${asset.data.asset_code} · ` : '')}
@@ -545,9 +547,9 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Vị trí', 'Location')}</span>
           <input
-            aria-label="Location"
+            aria-label={uiCopy("Location")}
             className={`${inputClassName} !w-52`}
-            placeholder="Địa chỉ / location (tự động từ incident)"
+            placeholder={uiCopy("Địa chỉ / location (tự động từ incident)")}
             maxLength={500}
             value={location}
             onChange={(e) => setLocation(e.target.value)}
@@ -556,7 +558,7 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Ngày bắt đầu', 'Start date')}</span>
           <input
-            aria-label="Start date"
+            aria-label={uiCopy("Start date")}
             type="date"
             className={`${inputClassName} !w-40`}
             value={startDate}
@@ -566,7 +568,7 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Hạn hoàn thành', 'Due date')}</span>
           <input
-            aria-label="Due date"
+            aria-label={uiCopy("Due date")}
             type="date"
             className={`${inputClassName} !w-40`}
             value={endDate}
@@ -576,12 +578,12 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Ước tính (giờ)', 'Est. hours')}</span>
           <input
-            aria-label="Estimate hours"
+            aria-label={uiCopy("Estimate hours")}
             type="number"
             min={0}
             max={1000}
             className={`${inputClassName} !w-24`}
-            placeholder="Hours"
+            placeholder={uiCopy("Hours")}
             value={estimateHours}
             onChange={(e) => setEstimateHours(e.target.value)}
           />
@@ -589,12 +591,12 @@ export function TasksModule() {
         <label className="flex flex-col gap-1 text-xs font-medium text-dx-muted">
           <span>{t('Người phụ trách', 'Assignee')}</span>
           <select
-            aria-label="Assignee"
+            aria-label={uiCopy("Assignee")}
             className={`${inputClassName} !w-48`}
             value={assignee}
             onChange={(e) => setAssignee(e.target.value)}
           >
-            <option value="">Unassigned</option>
+            <option value="">{uiCopy("Unassigned")}</option>
             {operatorOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label} · {roleLabel(option.role)}
@@ -603,18 +605,18 @@ export function TasksModule() {
           </select>
         </label>
         <Button type="submit" variant="primary" disabled={busy || !project}>
-          <Plus size={15} aria-hidden="true" /> Add task
+          <Plus size={15} aria-hidden="true" /> {" "}{uiCopy("Add task")}
         </Button>
         <Button type="button" variant="ghost" disabled={suggestBusy} onClick={() => { setSuggestOpen(true); void runSuggest(); }}>
-          <Sparkles size={15} /> AI gợi ý
+          <Sparkles size={15} /> {" "}{uiCopy("AI gợi ý")}
         </Button>
       </form>
       {memberView ? (
         <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
-            <Users size={15} /> Quản lý theo thành viên (manager/admin)
+            <Users size={15} /> {" "}{uiCopy("Quản lý theo thành viên (manager/admin)")}
           </h3>
-          <p className="mt-1 text-xs text-dx-muted">Ai đang làm gì, tải active, giờ ước tính và quá hạn.</p>
+          <p className="mt-1 text-xs text-dx-muted">{uiCopy("Ai đang làm gì, tải active, giờ ước tính và quá hạn.")}</p>
           <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {memberStats.map((entry) => (
               <div key={entry.value} className="rounded-xl border border-dx-line bg-dx-subtle/40 p-3">
@@ -625,7 +627,7 @@ export function TasksModule() {
                   </span>
                 </div>
                 <p className="mt-1 font-mono text-xs text-dx-muted">
-                  {entry.total} tasks · {entry.todo} todo · {entry.doing} doing · {entry.done} done · ~{entry.hours}h{entry.overdue ? ` · ${entry.overdue} quá hạn` : ''}
+                  {entry.total} {" "}{uiCopy("tasks ·")}{" "} {entry.todo} {" "}{uiCopy("todo ·")}{" "} {entry.doing} {" "}{uiCopy("doing ·")}{" "} {entry.done} {" "}{uiCopy("done · ~")}{entry.hours}h{entry.overdue ? ` · ${entry.overdue} quá hạn` : ''}
                 </p>
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-dx-line/60">
                   <div
@@ -646,17 +648,17 @@ export function TasksModule() {
                   ))}
                 </div>
                 <Button variant="ghost" onClick={() => { setMemberFilter(entry.value); setMemberView(false); setOffset(0); }}>
-                  Lọc tasks <ArrowRight size={12} />
+                  {uiCopy("Lọc tasks")}{" "} <ArrowRight size={12} />
                 </Button>
               </div>
             ))}
           </div>
-          {memberStats.length === 0 ? <p className="mt-2 text-xs text-dx-muted">Chưa có task nào.</p> : null}
+          {memberStats.length === 0 ? <p className="mt-2 text-xs text-dx-muted">{uiCopy("Chưa có task nào.")}</p> : null}
         </div>
       ) : null}
       <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <CalendarDays size={15} /> Lịch operator {memberFilter !== 'all' ? `· ${assigneeLabel(memberFilter, operatorOptions)} · ${roleLabel(roleOf(memberFilter))}` : ''}
+          <CalendarDays size={15} /> {" "}{uiCopy("Lịch operator")}{" "} {memberFilter !== 'all' ? `· ${assigneeLabel(memberFilter, operatorOptions)} · ${roleLabel(roleOf(memberFilter))}` : ''}
         </h3>
         <ScheduleTimeline
           groups={scheduleGroups}
@@ -676,13 +678,13 @@ export function TasksModule() {
                 if (projects.isError) void projects.refetch();
               }}
             >
-              Retry
+              {uiCopy("Retry")}
             </Button>
           ) : null}
         </div>
       ) : null}
       {tasks.isLoading ? (
-        <div role="status" aria-label="Loading tasks" className="grid gap-4 lg:grid-cols-3">
+        <div role="status" aria-label={uiCopy("Loading tasks")} className="grid gap-4 lg:grid-cols-3">
           <Skeleton className="h-64 w-full rounded-2xl" />
           <Skeleton className="h-64 w-full rounded-2xl" />
           <Skeleton className="h-64 w-full rounded-2xl" />
@@ -691,7 +693,7 @@ export function TasksModule() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-gradient-to-r from-amber-50/60 via-sky-50/50 to-emerald-50/60 px-4 py-2.5 dark:from-amber-950/25 dark:via-sky-950/20 dark:to-emerald-950/25">
             <span className="text-xs font-bold uppercase tracking-wider text-dx-fg">
-              Luồng xử lý Task:
+              {uiCopy("Luồng xử lý Task:")}
             </span>
             {STAGES.map(({ id, label }, idx) => {
               const count = rows.filter((t) => t.status === id).length;
@@ -776,7 +778,7 @@ export function TasksModule() {
                         </div>
 
                         <p className="mt-2.5 text-xs font-medium text-dx-fg">
-                          Trạng thái: {label} · Assignee: {assigneeLabel(task.assignee, operatorOptions)} · {roleLabel(roleOf(task.assignee))}
+                          {uiCopy("Trạng thái:")}{" "} {label} {" "}{uiCopy("· Assignee:")}{" "} {assigneeLabel(task.assignee, operatorOptions)} · {roleLabel(roleOf(task.assignee))}
                         </p>
                         <p className="mt-1 text-xs text-dx-muted">
                           {projectName(task.projectId)} · {formatDate(task.startDate)} → {formatDate(task.endDate)}
@@ -808,7 +810,7 @@ export function TasksModule() {
                             onClick={() => setSelectedTaskId(task.id)}
                             className="inline-flex items-center gap-1 rounded-md border border-dx-line px-2 py-1 text-[11px] font-medium text-dx-fg hover:bg-dx-subtle"
                           >
-                            Flow <ArrowRight size={11} />
+                            {uiCopy("Flow")}{" "} <ArrowRight size={11} />
                           </button>
                         </div>
                       </article>
@@ -825,57 +827,57 @@ export function TasksModule() {
       {!tasks.isLoading && !tasks.isError && rows.length === 0 ? (
         <EmptyState
           title="A clear board"
-          message="Create a task in an existing project to get started."
+          message={uiCopy("Create a task in an existing project to get started.")}
         />
       ) : null}
       <div className="flex items-center justify-end gap-3 text-xs text-dx-muted">
-        <span>{tasks.data?.total ?? 0} tasks</span>
+        <span>{tasks.data?.total ?? 0} {" "}{uiCopy("tasks")}</span>
         <Button
           variant="ghost"
           disabled={offset === 0 || tasks.isFetching}
           onClick={() => setOffset(Math.max(0, offset - 200))}
         >
-          Previous
+          {uiCopy("Previous")}
         </Button>
         <Button
           variant="ghost"
           disabled={offset + 200 >= (tasks.data?.total ?? 0) || tasks.isFetching}
           onClick={() => setOffset(offset + 200)}
         >
-          Next
+          {uiCopy("Next")}
         </Button>
       </div>
 
       <Modal
         open={suggestOpen}
         onClose={() => setSuggestOpen(false)}
-        title="AI gợi ý operator"
-        eyebrow="Workload heuristic"
+        title={uiCopy("AI gợi ý operator")}
+        eyebrow={uiCopy("Workload heuristic")}
       >
         <div className="space-y-3">
-          <p className="text-xs text-dx-muted">Ưu tiên người ít việc active, ít giờ ước tính, không quá hạn.</p>
-          {suggestBusy ? <p role="status" className="text-sm">Đang phân tích…</p> : null}
+          <p className="text-xs text-dx-muted">{uiCopy("Ưu tiên người ít việc active, ít giờ ước tính, không quá hạn.")}</p>
+          {suggestBusy ? <p role="status" className="text-sm">{uiCopy("Đang phân tích…")}</p> : null}
           {suggestResult ? (
             <div className="space-y-2">
               {suggestResult.suggestions.map((suggestion, index) => (
                 <div key={suggestion.assignee} className="rounded-xl border border-dx-line p-3">
                   <p className="text-sm font-semibold">#{index + 1} {suggestion.label} <span className="font-mono text-xs text-dx-muted">({suggestion.assignee})</span></p>
-                  <p className="mt-1 text-xs text-dx-muted">{suggestion.reason} · score {suggestion.score}</p>
+                  <p className="mt-1 text-xs text-dx-muted">{suggestion.reason} {" "}{uiCopy("· score")}{" "} {suggestion.score}</p>
                   <Button
                     variant={index === 0 ? 'primary' : 'ghost'}
                     disabled={busy}
                     onClick={() => { setAssignee(suggestion.assignee === 'Unassigned' ? '' : suggestion.assignee); setSuggestOpen(false); }}
                   >
-                    Chọn {suggestion.label}
+                    {uiCopy("Chọn")}{" "} {suggestion.label}
                   </Button>
                 </div>
               ))}
-              <p className="text-[11px] text-dx-muted">{suggestResult.note} · model {suggestResult.model}</p>
+              <p className="text-[11px] text-dx-muted">{suggestResult.note} {" "}{uiCopy("· model")}{" "} {suggestResult.model}</p>
             </div>
           ) : null}
           {!suggestBusy && !suggestResult ? (
             <Button variant="primary" onClick={() => void runSuggest()}>
-              <Sparkles size={14} /> Phân tích lại
+              <Sparkles size={14} /> {" "}{uiCopy("Phân tích lại")}
             </Button>
           ) : null}
         </div>
@@ -884,8 +886,8 @@ export function TasksModule() {
       <Modal
         open={Boolean(selectedTaskId)}
         onClose={() => setSelectedTaskId(null)}
-        title={detail?.title || selectedTask.data?.task.title || 'Task workflow'}
-        eyebrow={detail ? projectName(detail.projectId) : 'Task'}
+        title={detail?.title || selectedTask.data?.task.title || uiCopy("Task workflow")}
+        eyebrow={detail ? projectName(detail.projectId) : uiCopy("Task")}
         wide
         footer={
           detail ? (
@@ -923,25 +925,25 @@ export function TasksModule() {
             />
             <dl className="grid gap-4 rounded-xl border border-dx-line bg-dx-subtle/40 p-4 sm:grid-cols-2">
               <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Project</dt>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{uiCopy("Project")}</dt>
                 <dd className="mt-1 text-sm font-medium">{projectName(detail.projectId)}</dd>
               </div>
               <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Trạng thái · Assignee</dt>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{uiCopy("Trạng thái · Assignee")}</dt>
                 <dd className="mt-1 text-sm font-medium">{detail.status} · {assigneeLabel(detail.assignee, operatorOptions)} · {roleLabel(roleOf(detail.assignee))}</dd>
               </div>
               <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Start / Due</dt>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{uiCopy("Start / Due")}</dt>
                 <dd className="mt-1 font-mono text-xs">{detail.startDate || '—'} → {detail.endDate || '—'}</dd>
               </div>
               <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Estimate</dt>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{uiCopy("Estimate")}</dt>
                 <dd className="mt-1 font-mono text-xs">
                   {detail.estimateHours !== undefined ? `${detail.estimateHours}h` : '—'}
                 </dd>
               </div>
               <div className="sm:col-span-2">
-                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">Incident · Tài sản · Location</dt>
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{uiCopy("Incident · Tài sản · Location")}</dt>
                 <dd className="mt-1 text-sm font-medium">{taskContext(detail) || 'Chưa gắn'}</dd>
                 {detail.latitude !== undefined && detail.longitude !== undefined ? (
                   <dd className="mt-1 font-mono text-xs text-dx-muted">{detail.latitude}, {detail.longitude}</dd>
@@ -949,42 +951,42 @@ export function TasksModule() {
               </div>
             </dl>
             <div>
-              <label className="text-xs font-semibold">Lịch task (start / due / estimate)</label>
+              <label className="text-xs font-semibold">{uiCopy("Lịch task (start / due / estimate)")}</label>
               <div className="mt-1 flex flex-wrap items-end gap-2">
                 <input
-                  aria-label="Task start date"
+                  aria-label={uiCopy("Task start date")}
                   type="date"
                   className={`${inputClassName} !w-40`}
                   value={scheduleStart}
                   onChange={(e) => setScheduleStart(e.target.value)}
                 />
                 <input
-                  aria-label="Task due date"
+                  aria-label={uiCopy("Task due date")}
                   type="date"
                   className={`${inputClassName} !w-40`}
                   value={scheduleEnd}
                   onChange={(e) => setScheduleEnd(e.target.value)}
                 />
                 <input
-                  aria-label="Task estimate hours"
+                  aria-label={uiCopy("Task estimate hours")}
                   type="number"
                   min={0}
                   max={1000}
                   className={`${inputClassName} !w-28`}
-                  placeholder="Hours"
+                  placeholder={uiCopy("Hours")}
                   value={scheduleEstimate}
                   onChange={(e) => setScheduleEstimate(e.target.value)}
                 />
                 <Button variant="primary" onClick={() => void updateTaskSchedule(detail.id)} disabled={busy}>
-                  Lưu lịch
+                  {uiCopy("Lưu lịch")}
                 </Button>
               </div>
             </div>
             <div>
-              <label className="text-xs font-semibold">Đổi assignee (ghi lịch sử)</label>
+              <label className="text-xs font-semibold">{uiCopy("Đổi assignee (ghi lịch sử)")}</label>
               <div className="mt-1 flex gap-2">
                 <select
-                  aria-label="Change assignee"
+                  aria-label={uiCopy("Change assignee")}
                   className={selectClassName}
                   value={detail.assignee || ''}
                   onChange={(e) => void updateTaskAssignee(detail.id, e.target.value)}
@@ -993,7 +995,7 @@ export function TasksModule() {
                   {detail.assignee && !operatorOptions.some((option) => option.value === detail.assignee) ? (
                     <option value={detail.assignee}>{assigneeLabel(detail.assignee, operatorOptions)} · {roleLabel(roleOf(detail.assignee))}</option>
                   ) : null}
-                  <option value="">Unassigned</option>
+                  <option value="">{uiCopy("Unassigned")}</option>
                   {operatorOptions.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label} · {roleLabel(option.role)}
@@ -1003,15 +1005,15 @@ export function TasksModule() {
               </div>
             </div>
             <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">Lịch sử (assignee + trạng thái)</h4>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">{uiCopy("Lịch sử (assignee + trạng thái)")}</h4>
               {(detail.history || []).length === 0 ? (
-                <p className="mt-2 text-xs text-dx-muted">Chưa có lịch sử.</p>
+                <p className="mt-2 text-xs text-dx-muted">{uiCopy("Chưa có lịch sử.")}</p>
               ) : (
                 <ol className="mt-2 space-y-2">
                   {[...(detail.history || [])].reverse().map((entry, index) => (
                     <li key={`${entry.at}-${index}`} className="rounded-xl border border-dx-line p-3 text-xs">
                       <p className="font-semibold">{historyLabel(entry)}</p>
-                      <p className="mt-1 font-mono text-[11px] text-dx-muted">{entry.at} · bởi {entry.by}</p>
+                      <p className="mt-1 font-mono text-[11px] text-dx-muted">{entry.at} {" "}{uiCopy("· bởi")}{" "} {entry.by}</p>
                     </li>
                   ))}
                 </ol>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Full-page form view for wiki edit/create (and any form): large editor + back. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { ArrowLeft } from "lucide-react";
 
 export function FullPageFormView({
@@ -16,6 +17,7 @@ export function FullPageFormView({
   children: React.ReactNode;
   wide?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -26,7 +28,7 @@ export function FullPageFormView({
             className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-dx-line px-2.5 py-1.5 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
           >
             <ArrowLeft size={13} />
-            Quay lại
+            {uiCopy("Quay lại")}
           </button>
           {eyebrow ? (
             <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-teal-600">{eyebrow}</p>

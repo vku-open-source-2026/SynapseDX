@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import {
   Calendar,
   CheckCircle2,
@@ -25,6 +26,12 @@ type PaletteTone =
   | "emerald"
   | "rose"
   | "slate";
+
+const STANDARD_BADGE_VALUES = new Set([
+  "todo", "pending", "new", "draft", "active", "assigned", "reported", "open",
+  "in_progress", "approved", "rejected", "closed", "resolved", "completed",
+  "cancelled", "archived", "published", "low", "medium", "high", "critical",
+]);
 
 const TONE_CLASSES: Record<
   PaletteTone,
@@ -123,9 +130,11 @@ export function SemanticBadge({
   value: unknown;
   label?: string;
 }) {
+  const uiCopy = useWorkspaceText();
   const tone = inferSemanticTone(fieldKey, value);
   const styles = TONE_CLASSES[tone];
-  const display = label || formatEnumLabel(value);
+  const formatted = formatEnumLabel(value);
+  const display = label || (typeof value === "string" && STANDARD_BADGE_VALUES.has(value.toLowerCase()) ? uiCopy(formatted) : formatted);
   return (
     <span
       className={cn(
@@ -282,9 +291,10 @@ function LocationCard({ data }: { data: Record<string, unknown> }) {
 }
 
 function ActivityFeed({ items }: { items: Array<Record<string, unknown>> }) {
+  const uiCopy = useWorkspaceText();
   if (items.length === 0) {
     return (
-      <p className="text-xs italic text-dx-muted">Chưa có bình luận / nhật ký nào.</p>
+      <p className="text-xs italic text-dx-muted">{uiCopy("Chưa có bình luận / nhật ký nào.")}</p>
     );
   }
   return (
@@ -325,11 +335,12 @@ function ActivityFeed({ items }: { items: Array<Record<string, unknown>> }) {
 }
 
 function NestedObjectCard({ data }: { data: Record<string, unknown> }) {
+  const uiCopy = useWorkspaceText();
   const entries = Object.entries(data).filter(
     ([, val]) => val !== undefined && val !== null && val !== "",
   );
   if (entries.length === 0) {
-    return <span className="text-xs italic text-dx-muted">Không có dữ liệu</span>;
+    return <span className="text-xs italic text-dx-muted">{uiCopy("Không có dữ liệu")}</span>;
   }
   return (
     <div className="grid gap-2.5 rounded-xl border border-dx-line bg-dx-subtle/50 p-3 sm:grid-cols-2">
@@ -342,7 +353,7 @@ function NestedObjectCard({ data }: { data: Record<string, unknown> }) {
           )}
         >
           <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-            {formatFieldLabel(subKey)}
+            {uiCopy(formatFieldLabel(subKey))}
           </p>
           <div className="mt-1 text-xs text-dx-fg">
             <StructuredValue fieldKey={subKey} value={subVal} depth={1} />
@@ -362,12 +373,13 @@ export function StructuredValue({
   value: unknown;
   depth?: number;
 }) {
+  const uiCopy = useWorkspaceText();
   const key = fieldKey.toLowerCase();
 
   if (value === null || value === undefined || value === "") {
     return (
       <span className="rounded-md border border-dashed border-dx-line bg-dx-subtle/50 px-2 py-0.5 text-xs italic text-dx-muted">
-        Trống
+        {uiCopy("Trống")}
       </span>
     );
   }
@@ -462,7 +474,7 @@ export function StructuredValue({
 
   if (Array.isArray(value)) {
     if (value.length === 0) {
-      return <span className="text-xs italic text-dx-muted">Chưa có mục nào</span>;
+      return <span className="text-xs italic text-dx-muted">{uiCopy("Chưa có mục nào")}</span>;
     }
     if (/comment|history|activity|note|timeline|log|audit/.test(key) && isPlainObject(value[0])) {
       return <ActivityFeed items={value.filter(isPlainObject)} />;
@@ -525,7 +537,7 @@ export function StructuredValue({
           </div>
         ))}
         {value.length > 8 ? (
-          <p className="text-xs text-dx-muted">+{value.length - 8} mục khác</p>
+          <p className="text-xs text-dx-muted">+{value.length - 8} {" "}{uiCopy("mục khác")}</p>
         ) : null}
       </div>
     );
@@ -576,10 +588,11 @@ export function StructuredRecordView({
   hiddenKeys?: string[];
   showRawToggle?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   if (!record || Object.keys(record).length === 0) {
     return (
       <p className="rounded-xl border border-dashed border-dx-line p-4 text-center text-xs text-dx-muted">
-        Không có dữ liệu chi tiết.
+        {uiCopy("Không có dữ liệu chi tiết.")}
       </p>
     );
   }
@@ -623,7 +636,7 @@ export function StructuredRecordView({
           {badges.map(([key, val]) => (
             <div key={key} className="space-y-1">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-                {formatFieldLabel(key)}
+                {uiCopy(formatFieldLabel(key))}
               </p>
               <StructuredValue fieldKey={key} value={val} />
             </div>
@@ -646,7 +659,7 @@ export function StructuredRecordView({
               )}
             >
               <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-                {formatFieldLabel(key)}
+                {uiCopy(formatFieldLabel(key))}
               </dt>
               <dd className="mt-1.5">
                 <StructuredValue fieldKey={key} value={val} />
@@ -664,7 +677,7 @@ export function StructuredRecordView({
               className="transition group-open:rotate-90"
             />
             <Code2 size={13} />
-            <span>Xem dữ liệu JSON gốc (dành cho kỹ thuật)</span>
+            <span>{uiCopy("Xem dữ liệu JSON gốc (dành cho kỹ thuật)")}</span>
           </summary>
           <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-dx-line bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
             {JSON.stringify(record, null, 2)}

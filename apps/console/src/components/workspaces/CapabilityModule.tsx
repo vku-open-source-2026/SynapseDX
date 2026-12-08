@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMemo, type ComponentType } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatWorkspace } from './ChatWorkspace';
@@ -36,9 +37,10 @@ const COMPONENTS = {
 } satisfies Record<(typeof MODULE_CATALOG)[number]['id'], unknown>;
 
 export function CapabilityModule({ module, product = 'city' }: { module: string; product?: string }) {
+  const uiCopy = useWorkspaceText();
   const client = useMemo(() => new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}}), [product]);
   const entry = MODULE_CATALOG.find((item) => item.id === module);
-  if (!entry) return <p role="alert">This capability is unavailable.</p>;
+  if (!entry) return <p role="alert">{uiCopy("This capability is unavailable.")}</p>;
   const Component = COMPONENTS[entry.id] as ComponentType<{ product?: string }>;
   return <QueryClientProvider client={client}><Component product={product} /></QueryClientProvider>;
 }

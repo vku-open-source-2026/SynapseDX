@@ -111,3 +111,13 @@ export function formatWorkspaceNavLabel(name: string): string {
   if (!stripped) return '';
   return stripped.charAt(0).toUpperCase() + stripped.slice(1);
 }
+
+export function workspaceRoleLabel(role: string, lang: 'vi' | 'en'): string {
+  const roles: Record<string, string> = {
+    admin: 'Quản trị viên', manager: 'Quản lý', operator: 'Điều hành viên',
+    technician: 'Kỹ thuật viên', responder: 'Lực lượng ứng cứu', volunteer: 'Tình nguyện viên',
+    viewer: 'Người xem', member: 'Thành viên', owner: 'Chủ sở hữu', moderator: 'Điều phối viên',
+  };
+  return lang === 'vi' && Object.hasOwn(roles, role.toLowerCase())
+    ? roles[role.toLowerCase()] : formatEnumLabel(role);
+}

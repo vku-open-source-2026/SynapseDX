@@ -10,6 +10,7 @@
  *    - Bảng kê mua sắm -> Register City Infrastructure Assets (prefill asset-create)
  *    - Biên bản sự cố -> Redact PII, open City Incident/Maintenance & index into RAG
  */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -110,6 +111,7 @@ function openWorkspaceWithPrefill(
 }
 
 export function OcrModule({ product = 'city', embedded = false }: { product?: string; embedded?: boolean }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
 
@@ -451,21 +453,21 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-            I-LAYER · OCR BUSINESS PIPELINE
+            {uiCopy("I-LAYER · OCR BUSINESS PIPELINE")}
           </p>
           <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
-            OCR thông minh: Phân loại &amp; Điều phối nghiệp vụ
+            {uiCopy("OCR thông minh: Phân loại & Điều phối nghiệp vụ")}
           </h2>
           <p className="text-sm text-slate-500 dark:text-dx-muted">
-            Bóc tách văn bản tiếng Việt/Anh, duyệt trường mờ (HITL), ẩn PII và chuyển thẳng thành Công việc, Đề nghị duyệt Ngân sách, Tài sản hạ tầng hoặc Tri thức RAG.
+            {uiCopy("Bóc tách văn bản tiếng Việt/Anh, duyệt trường mờ (HITL), ẩn PII và chuyển thẳng thành Công việc, Đề nghị duyệt Ngân sách, Tài sản hạ tầng hoặc Tri thức RAG.")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200">
-            {items.length} hồ sơ OCR
+            {items.length} {" "}{uiCopy("hồ sơ OCR")}
           </span>
           <span className="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
-            {items.filter((j) => (j.fields ?? []).some((f) => f.status === 'pending')).length} cần duyệt tay
+            {items.filter((j) => (j.fields ?? []).some((f) => f.status === 'pending')).length} {" "}{uiCopy("cần duyệt tay")}
           </span>
         </div>
       </div>
@@ -473,7 +475,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
       {/* Multi-mode Ingestion Panel */}
       <Card className="p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dx-line pb-3">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Nguồn tiếp nhận tài liệu OCR">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={uiCopy("Nguồn tiếp nhận tài liệu OCR")}>
             {(
               [
                 { id: 'presets', label: '1. Kịch bản mẫu nghiệp vụ (1-click)' },
@@ -510,7 +512,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
             ))}
           </div>
           <span className="text-[11px] text-dx-muted">
-            Hỗ trợ khóa <code className="font-mono">Nhãn: Giá trị</code> &amp; bảng Markdown <code className="font-mono">| Hạng mục | SL | Đơn giá |</code>
+            {uiCopy("Hỗ trợ khóa")}{" "} <code className="font-mono">{uiCopy("Nhãn: Giá trị")}</code> {" "}{uiCopy("& bảng Markdown")}{" "} <code className="font-mono">{uiCopy("| Hạng mục | SL | Đơn giá |")}</code>
           </span>
         </div>
 
@@ -540,7 +542,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                     ) : (
                       <ScanText size={14} />
                     )}
-                    Nạp &amp; phân tích ngay
+                    {uiCopy("Nạp & phân tích ngay")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -550,7 +552,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                       setIngestTab('text');
                     }}
                   >
-                    Chỉnh sửa trước
+                    {uiCopy("Chỉnh sửa trước")}
                   </Button>
                 </div>
               </div>
@@ -559,22 +561,22 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
         ) : ingestTab === 'text' ? (
           <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Tên hồ sơ / Mã văn bản">
+              <Field label={uiCopy("Tên hồ sơ / Mã văn bản")}>
                 <input
                   className={inputClassName}
                   value={textDocName}
                   onChange={(e) => setTextDocName(e.target.value)}
-                  placeholder="vd: hoa-don-vat-tu-01.txt"
+                  placeholder={uiCopy("vd: hoa-don-vat-tu-01.txt")}
                 />
               </Field>
             </div>
-            <Field label="Nội dung văn bản / Bảng kê (Label: value và bảng | Cột | ... |)">
+            <Field label={uiCopy("Nội dung văn bản / Bảng kê (Label: value và bảng | Cột | ... |)")}>
               <textarea
                 rows={7}
                 className={`${inputClassName} font-mono text-xs`}
                 value={textDocBody}
                 onChange={(e) => setTextDocBody(e.target.value)}
-                placeholder={'Loại văn bản: Hóa đơn sửa chữa\nTiêu đề: Sửa chữa bơm thoát nước\nNhà cung cấp: Công ty ABC\n| STT | Hạng mục | SL | Đơn giá | Thành tiền |\n| 1 | Bơm chìm | 2 | 12.000.000 | 24.000.000 |\nTổng cộng: 24.000.000 VNĐ'}
+                placeholder={uiCopy("Loại văn bản: Hóa đơn sửa chữa Tiêu đề: Sửa chữa bơm thoát nước Nhà cung cấp: Công ty ABC | STT | Hạng mục | SL | Đơn giá | Thành tiền | | 1 | Bơm chìm | 2 | 12.000.000 | 24.000.000 | Tổng cộng: 24.000.000 VNĐ")}
               />
             </Field>
             <div className="flex justify-end">
@@ -584,7 +586,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                 onClick={() => void submitTextOcr(textDocName, textDocBody)}
               >
                 {scanBusy ? <Loader2 size={15} className="animate-spin" /> : <ScanText size={15} />}
-                Phân tích &amp; bóc tách OCR
+                {uiCopy("Phân tích & bóc tách OCR")}
               </Button>
             </div>
           </div>
@@ -602,23 +604,23 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
               id="ocr-file"
               type="file"
               accept={OCR_ACCEPT}
-              aria-label="Scanned image"
+              aria-label={uiCopy("Scanned image")}
               className={`${inputClassName} min-w-0 flex-1 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1 file:text-xs file:font-semibold`}
               onChange={(event) => setScan(event.target.files?.[0] ?? null)}
             />
             <Button variant="primary" type="submit" disabled={!scan || scanBusy}>
-              {scanBusy ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} Read image
+              {scanBusy ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} {" "}{uiCopy("Read image")}
             </Button>
           </div>
           <p className="text-xs text-dx-muted">
-            PNG, JPEG, TIFF, BMP, WebP or GIF. Lines shaped like “Label: value” become fields (Vietnamese and English).
+            {uiCopy("PNG, JPEG, TIFF, BMP, WebP or GIF. Lines shaped like “Label: value” become fields (Vietnamese and English).")}
           </p>
         </form>
         </div>
       </Card>
 
       {/* Filter Bar */}
-      <div role="group" aria-label="Lọc hồ sơ OCR" className="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label={uiCopy("Lọc hồ sơ OCR")} className="flex flex-wrap items-center gap-1.5">
         {(
           [
             { id: 'all', label: `Tất cả (${analyzedItems.length})` },
@@ -649,15 +651,15 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
         <Skeleton className="h-32 w-full rounded-2xl" />
       ) : jobs.isError ? (
         <EmptyState
-          title="OCR jobs could not be loaded"
+          title={uiCopy("OCR jobs could not be loaded")}
           message={(jobs.error as Error)?.message}
-          action={<Button variant="primary" onClick={() => void jobs.refetch()}>Retry</Button>}
+          action={<Button variant="primary" onClick={() => void jobs.refetch()}>{uiCopy("Retry")}</Button>}
         />
       ) : visibleItems.length === 0 ? (
         <EmptyState
           icon={<ScanText size={26} />}
-          title="Chưa có hồ sơ OCR phù hợp"
-          message="Chọn một kịch bản mẫu ở trên, dán văn bản hoặc tải ảnh quét để bắt đầu quy trình."
+          title={uiCopy("Chưa có hồ sơ OCR phù hợp")}
+          message={uiCopy("Chọn một kịch bản mẫu ở trên, dán văn bản hoặc tải ảnh quét để bắt đầu quy trình.")}
         />
       ) : (
         visibleItems.map(({ job, resolvedName, analysis }) => {
@@ -683,7 +685,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         disabled={batchApproveJobId === job.id}
                         onClick={() => void approveAllPending(job)}
                       >
-                        <CheckCheck size={14} /> Duyệt nhanh ({pendingCount})
+                        <CheckCheck size={14} /> {" "}{uiCopy("Duyệt nhanh (")}{pendingCount})
                       </Button>
                     ) : null}
                     <Button
@@ -694,7 +696,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         setPendingRedactJob(job);
                       }}
                     >
-                      <ShieldCheck size={15} aria-hidden="true" /> {job.redacted ? 'PII redacted' : 'Redact PII'}
+                      <ShieldCheck size={15} aria-hidden="true" /> {job.redacted ? 'PII redacted' : uiCopy("Redact PII")}
                     </Button>
                   </div>
                 }
@@ -706,7 +708,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                   {analysis.piiFindings.length > 0 && !job.redacted ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
                       <AlertTriangle size={13} />
-                      Phát hiện {analysis.piiFindings.length} thông tin PII ({analysis.piiFindings.map((p) => p.kind).filter((v, i, a) => a.indexOf(v) === i).join(', ')}) — Nên bấm Redact PII trước khi chia sẻ
+                      {uiCopy("Phát hiện")}{" "} {analysis.piiFindings.length} {" "}{uiCopy("thông tin PII (")}{analysis.piiFindings.map((p) => p.kind).filter((v, i, a) => a.indexOf(v) === i).join(', ')}{uiCopy(") — Nên bấm Redact PII trước khi chia sẻ")}
                     </span>
                   ) : null}
                   {badges.map((b) => (
@@ -723,10 +725,10 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
               {/* Step 2: Key/Value Fields Review Table */}
               <TableShell>
                 <Thead>
-                  <Th>Trường dữ liệu</Th>
-                  <Th>Giá trị bóc tách</Th>
-                  <Th>Độ tin cậy</Th>
-                  <Th>Trạng thái</Th>
+                  <Th>{uiCopy("Trường dữ liệu")}</Th>
+                  <Th>{uiCopy("Giá trị bóc tách")}</Th>
+                  <Th>{uiCopy("Độ tin cậy")}</Th>
+                  <Th>{uiCopy("Trạng thái")}</Th>
                   <Th />
                 </Thead>
                 <tbody>
@@ -753,7 +755,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                                 })
                               }
                             >
-                              <Check size={12} /> Approve
+                              <Check size={12} /> {" "}{uiCopy("Approve")}
                             </button>
                             <button
                               type="button"
@@ -761,11 +763,11 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                               className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
                               onClick={() => setReject({ jobId: job.id, fieldName: field.name })}
                             >
-                              <X size={12} /> Reject
+                              <X size={12} /> {" "}{uiCopy("Reject")}
                             </button>
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-400">Decided</span>
+                          <span className="text-xs text-slate-400">{uiCopy("Decided")}</span>
                         )}
                       </Td>
                     </Tr>
@@ -777,7 +779,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
               <div className="space-y-3 border-t border-dx-line bg-slate-50/70 p-4 dark:bg-dx-subtle/30">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                    Đầu ra nghiệp vụ từ OCR ({analysis.summary})
+                    {uiCopy("Đầu ra nghiệp vụ từ OCR (")}{analysis.summary})
                   </p>
                 </div>
 
@@ -787,11 +789,11 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
                         <ClipboardList size={14} className="text-amber-600" />
-                        Bóc tách được {analysis.parsedTasks.length} đầu việc thực thi
+                        {uiCopy("Bóc tách được")}{" "} {analysis.parsedTasks.length} {" "}{uiCopy("đầu việc thực thi")}
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="flex items-center gap-1.5 text-xs text-dx-muted">
-                          Dự án đích:
+                          {uiCopy("Dự án đích:")}
                           <select
                             className={`${selectClassName} py-1 text-xs`}
                             value={targetProjectByJob[job.id] ?? projects[0]?.id ?? ''}
@@ -806,7 +808,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                                 </option>
                               ))
                             ) : (
-                              <option value="">Tự tạo dự án “Điều hành từ Văn bản OCR”</option>
+                              <option value="">{uiCopy("Tự tạo dự án “Điều hành từ Văn bản OCR”")}</option>
                             )}
                           </select>
                         </label>
@@ -861,9 +863,9 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         ) : (
                           <ClipboardList size={14} />
                         )}
-                        Tạo{' '}
+                        {uiCopy("Tạo")}{' '}
                         {analysis.parsedTasks.filter((t) => selectedTasksByJob[job.id]?.[t.id] !== false).length || 1}{' '}
-                        Công việc vào Dự án
+                        {uiCopy("Công việc vào Dự án")}
                       </Button>
                       <a
                         href={
@@ -873,7 +875,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         }
                         className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-dx-subtle"
                       >
-                        Mở bảng Công việc (Kanban) <ArrowUpRight size={13} />
+                        {uiCopy("Mở bảng Công việc (Kanban)")}{" "} <ArrowUpRight size={13} />
                       </a>
                     </div>
                   </div>
@@ -885,17 +887,17 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
                         <Receipt size={14} className="text-emerald-600" />
-                        Chi tiết Hóa đơn {analysis.invoiceSummary.invoiceNumber || ''} · NCC:{' '}
+                        {uiCopy("Chi tiết Hóa đơn")}{" "} {analysis.invoiceSummary.invoiceNumber || ''} {" "}{uiCopy("· NCC:")}{' '}
                         {analysis.invoiceSummary.vendor || 'Chưa rõ'}
                       </span>
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-mono font-semibold text-dx-fg">
-                          Tính từ dòng: {formatVnd(analysis.invoiceSummary.computedTotal)}
+                          {uiCopy("Tính từ dòng:")}{" "} {formatVnd(analysis.invoiceSummary.computedTotal)}
                         </span>
                         {analysis.invoiceSummary.reconciled === true ? (
-                          <Pill tone="ok">Khớp tổng hóa đơn ✓</Pill>
+                          <Pill tone="ok">{uiCopy("Khớp tổng hóa đơn ✓")}</Pill>
                         ) : analysis.invoiceSummary.reconciled === false ? (
-                          <Pill tone="warn">Lệch {formatVnd(Math.abs(analysis.invoiceSummary.delta))} ⚠</Pill>
+                          <Pill tone="warn">{uiCopy("Lệch")}{" "} {formatVnd(Math.abs(analysis.invoiceSummary.delta))} ⚠</Pill>
                         ) : null}
                       </div>
                     </div>
@@ -903,11 +905,11 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                     {analysis.lineItems.length > 0 ? (
                       <TableShell>
                         <Thead>
-                          <Th>Hạng mục</Th>
-                          <Th>ĐVT</Th>
+                          <Th>{uiCopy("Hạng mục")}</Th>
+                          <Th>{uiCopy("ĐVT")}</Th>
                           <Th>SL</Th>
-                          <Th>Đơn giá</Th>
-                          <Th>Thành tiền</Th>
+                          <Th>{uiCopy("Đơn giá")}</Th>
+                          <Th>{uiCopy("Thành tiền")}</Th>
                         </Thead>
                         <tbody>
                           {analysis.lineItems.map((item, idx) => (
@@ -934,7 +936,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         ) : (
                           <ShieldCheck size={14} />
                         )}
-                        Gửi Phê duyệt Chi phí (HITL 4 mắt)
+                        {uiCopy("Gửi Phê duyệt Chi phí (HITL 4 mắt)")}
                       </Button>
                       <Button
                         variant="ghost"
@@ -947,14 +949,14 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                           )
                         }
                       >
-                        Mở Sổ Ngân sách City ↗
+                        {uiCopy("Mở Sổ Ngân sách City ↗")}
                       </Button>
                       <Link
                         to="/workspace"
                         search={{ product, page: `${product}-common-workspace`, section: 'forms' } as never}
                         className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-dx-subtle dark:text-indigo-400"
                       >
-                        Xem Cổng duyệt HITL <ArrowUpRight size={13} aria-hidden="true" />
+                        {uiCopy("Xem Cổng duyệt HITL")}{" "} <ArrowUpRight size={13} aria-hidden="true" />
                       </Link>
                     </div>
                   </div>
@@ -966,11 +968,11 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
                         <PackagePlus size={14} className="text-teal-600" />
-                        Danh sách {analysis.parsedAssets.length} thiết bị bóc tách sẵn sàng duyệt nhập kho
+                        {uiCopy("Danh sách")}{" "} {analysis.parsedAssets.length} {" "}{uiCopy("thiết bị bóc tách sẵn sàng duyệt nhập kho")}
                       </span>
                       {analysis.invoiceSummary.grandTotal > 0 ? (
                         <span className="font-mono text-xs font-semibold text-dx-fg">
-                          Tổng giá trị: {formatVnd(analysis.invoiceSummary.grandTotal)}
+                          {uiCopy("Tổng giá trị:")}{" "} {formatVnd(analysis.invoiceSummary.grandTotal)}
                         </span>
                       ) : null}
                     </div>
@@ -978,11 +980,11 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                     {analysis.parsedAssets.length > 0 ? (
                       <TableShell>
                         <Thead>
-                          <Th>Mã TS</Th>
-                          <Th>Tên thiết bị / Tài sản</Th>
-                          <Th>Loại</Th>
+                          <Th>{uiCopy("Mã TS")}</Th>
+                          <Th>{uiCopy("Tên thiết bị / Tài sản")}</Th>
+                          <Th>{uiCopy("Loại")}</Th>
                           <Th>SL</Th>
-                          <Th>Vị trí lắp đặt</Th>
+                          <Th>{uiCopy("Vị trí lắp đặt")}</Th>
                           <Th />
                         </Thead>
                         <tbody>
@@ -1014,7 +1016,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                                   }
                                   className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
                                 >
-                                  <PackagePlus size={12} /> Đăng ký Tài sản ↗
+                                  <PackagePlus size={12} /> {" "}{uiCopy("Đăng ký Tài sản ↗")}
                                 </button>
                               </Td>
                             </Tr>
@@ -1029,7 +1031,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         disabled={actionBusyKey === `approval:${job.id}`}
                         onClick={() => void handleSendHitlApproval(job, analysis)}
                       >
-                        <ShieldCheck size={14} /> Gửi Duyệt Nhập Tài sản (HITL)
+                        <ShieldCheck size={14} /> {" "}{uiCopy("Gửi Duyệt Nhập Tài sản (HITL)")}
                       </Button>
                       <Button
                         variant="ghost"
@@ -1042,7 +1044,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                           )
                         }
                       >
-                        Ghi nhận Chi phí Ngân sách ↗
+                        {uiCopy("Ghi nhận Chi phí Ngân sách ↗")}
                       </Button>
                     </div>
                   </div>
@@ -1062,7 +1064,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         )
                       }
                     >
-                      <Siren size={14} /> Mở Sự cố Hạ tầng City ↗
+                      <Siren size={14} /> {" "}{uiCopy("Mở Sự cố Hạ tầng City ↗")}
                     </Button>
                     <Button
                       variant="ghost"
@@ -1075,7 +1077,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         )
                       }
                     >
-                      <Wrench size={14} /> Mở Lệnh Bảo trì ↗
+                      <Wrench size={14} /> {" "}{uiCopy("Mở Lệnh Bảo trì ↗")}
                     </Button>
                   </div>
                 ) : null}
@@ -1093,7 +1095,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                       ) : (
                         <Database size={14} />
                       )}
-                      Nạp Kho tri thức AI (RAG)
+                      {uiCopy("Nạp Kho tri thức AI (RAG)")}
                     </Button>
                     {analysis.kind !== 'directive_tasks' ? (
                       <Button
@@ -1101,7 +1103,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         disabled={actionBusyKey === `tasks:${job.id}`}
                         onClick={() => void handleCreateTasksFromOcr(job, analysis)}
                       >
-                        <ClipboardList size={14} /> Tạo Task xử lý
+                        <ClipboardList size={14} /> {" "}{uiCopy("Tạo Task xử lý")}
                       </Button>
                     ) : null}
                     {embedded ? (
@@ -1110,7 +1112,7 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         search={{ product, page: `${product}-common-workspace`, section: 'assistant' } as never}
                         className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
                       >
-                        <Sparkles size={13} className="text-indigo-500" aria-hidden="true" /> Hỏi Trợ lý AI
+                        <Sparkles size={13} className="text-indigo-500" aria-hidden="true" /> {" "}{uiCopy("Hỏi Trợ lý AI")}
                       </Link>
                     ) : (
                       <Link
@@ -1119,14 +1121,14 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
                         hash="assistant"
                         className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
                       >
-                        <Sparkles size={13} className="text-indigo-500" aria-hidden="true" /> Hỏi Trợ lý AI
+                        <Sparkles size={13} className="text-indigo-500" aria-hidden="true" /> {" "}{uiCopy("Hỏi Trợ lý AI")}
                       </Link>
                     )}
                   </div>
 
                   <details className="text-xs text-dx-muted">
                     <summary className="cursor-pointer inline-flex items-center gap-1 font-medium hover:text-dx-fg">
-                      <FileText size={13} /> Xem văn bản OCR gốc
+                      <FileText size={13} /> {" "}{uiCopy("Xem văn bản OCR gốc")}
                     </summary>
                     <pre className="mt-2 max-h-56 w-full max-w-2xl overflow-auto whitespace-pre-wrap rounded-lg border border-dx-line bg-dx-surface p-3 font-mono text-[11px] text-dx-fg">
                       {analysis.rawText || '(trống)'}
@@ -1143,12 +1145,12 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
         open={Boolean(approve)}
         onClose={() => setApprove(null)}
         dismissible={!approveBusy}
-        title={approve ? `Approve ${approve.fieldName}` : 'Approve field'}
+        title={approve ? `Approve ${approve.fieldName}` : uiCopy("Approve field")}
         eyebrow="OCR"
         footer={
           <>
             <Button type="button" variant="ghost" onClick={() => setApprove(null)} disabled={approveBusy}>
-              Cancel
+              {uiCopy("Cancel")}
             </Button>
             <Button
               type="button"
@@ -1156,12 +1158,12 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
               onClick={() => void submitApprove()}
               disabled={approveBusy || !approveValue.trim()}
             >
-              {approveBusy ? 'Saving…' : 'Approve field'}
+              {approveBusy ? 'Saving…' : uiCopy("Approve field")}
             </Button>
           </>
         }
       >
-        <Field label="Corrected value" required>
+        <Field label={uiCopy("Corrected value")} required>
           <input
             className={inputClassName}
             value={approveValue}
@@ -1174,9 +1176,9 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
 
       <ConfirmDialog
         open={Boolean(pendingRedactJob)}
-        title="Ẩn toàn bộ dữ liệu PII trong hồ sơ OCR?"
-        message="Thao tác này thay thế vĩnh viễn SĐT, CCCD và Email trên mọi trang và trường dữ liệu đã bóc tách, không thể hoàn tác."
-        label="Redact PII"
+        title={uiCopy("Ẩn toàn bộ dữ liệu PII trong hồ sơ OCR?")}
+        message={uiCopy("Thao tác này thay thế vĩnh viễn SĐT, CCCD và Email trên mọi trang và trường dữ liệu đã bóc tách, không thể hoàn tác.")}
+        label={uiCopy("Redact PII")}
         danger
         busy={redact.isPending}
         onCancel={() => setPendingRedactJob(null)}
@@ -1190,13 +1192,13 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
 
       <ConfirmDialog
         open={Boolean(pendingRagConfirm)}
-        title="Phát hiện thông tin nhạy cảm (PII) chưa ẩn"
+        title={uiCopy("Phát hiện thông tin nhạy cảm (PII) chưa ẩn")}
         message={
           pendingRagConfirm
             ? `Tài liệu "${pendingRagConfirm.analysis.documentTitle}" chứa ${pendingRagConfirm.analysis.piiFindings.length} trường PII (SĐT/CCCD/Email). Nên bấm "Redact PII" trước, hoặc xác nhận để nạp trực tiếp vào kho tri thức RAG.`
             : ''
         }
-        label="Vẫn nạp vào RAG"
+        label={uiCopy("Vẫn nạp vào RAG")}
         danger
         busy={Boolean(pendingRagConfirm && actionBusyKey === `rag:${pendingRagConfirm.job.id}`)}
         onCancel={() => setPendingRagConfirm(null)}
@@ -1210,9 +1212,9 @@ export function OcrModule({ product = 'city', embedded = false }: { product?: st
 
       <ConfirmDialog
         open={Boolean(reject)}
-        title={reject ? `Reject ${reject.fieldName}?` : 'Reject field'}
-        message="The field stays out of the generated record and remains in the audit trail."
-        label="Reject field"
+        title={reject ? `Reject ${reject.fieldName}?` : uiCopy("Reject field")}
+        message={uiCopy("The field stays out of the generated record and remains in the audit trail.")}
+        label={uiCopy("Reject field")}
         danger
         busy={rejectBusy}
         onCancel={() => setReject(null)}

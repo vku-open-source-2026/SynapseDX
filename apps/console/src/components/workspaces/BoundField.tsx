@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
+import { useI18n } from "../../lib/i18n-context";
+import { workspaceOptionLabel } from "../../lib/workspace-copy";
 import { FileField } from "./FileField";
 import { StructuredJsonField } from "./StructuredJsonField";
 import { MarkdownView } from "./CollectionViews";
@@ -47,6 +50,7 @@ function MarkdownEditor({
   onChange: (v: string) => void;
   disabled?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const ref = useRef<HTMLTextAreaElement | null>(null);
   return (
     <div className="space-y-2">
@@ -54,7 +58,7 @@ function MarkdownEditor({
       <div className="grid gap-3 lg:grid-cols-2">
         <textarea
           id={id}
-          aria-label="Nội dung markdown"
+          aria-label={uiCopy("Nội dung markdown")}
           rows={16}
           maxLength={50000}
           value={value}
@@ -66,12 +70,12 @@ function MarkdownEditor({
         />
         <div className="rounded-xl border border-dx-line bg-dx-subtle/40 p-4">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
-            Xem trước
+            {uiCopy("Xem trước")}
           </p>
           {value.trim() ? (
             <MarkdownPreview text={value} />
           ) : (
-            <p className="text-xs italic text-dx-muted">Nhập markdown bên trái để xem preview trực tiếp.</p>
+            <p className="text-xs italic text-dx-muted">{uiCopy("Nhập markdown bên trái để xem preview trực tiếp.")}</p>
           )}
         </div>
       </div>
@@ -88,6 +92,7 @@ function MarkdownToolbar({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const apply = (before: string, after = "", placeholder = "", newLine = false) => {
     const el = textareaRef.current;
     if (!el) {
@@ -126,19 +131,19 @@ function MarkdownToolbar({
     "inline-flex items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle";
   return (
     <div className="flex flex-wrap gap-1.5 rounded-lg border border-dx-line bg-dx-subtle/50 p-2">
-      <button type="button" className={btn} title="Tiêu đề 1 (# )" onClick={() => linePrefix("#")}><Heading1 size={13} /> H1</button>
-      <button type="button" className={btn} title="Tiêu đề 2 (## )" onClick={() => linePrefix("##")}><Heading2 size={13} /> H2</button>
-      <button type="button" className={btn} title="Tiêu đề 3 (### )" onClick={() => linePrefix("###")}><Heading3 size={13} /> H3</button>
-      <button type="button" className={btn} title="In đậm (**text**)" onClick={() => apply("**", "**", "in đậm")}><Bold size={13} /> Đậm</button>
-      <button type="button" className={btn} title="In nghiêng (*text*)" onClick={() => apply("*", "*", "nghiêng")}><Italic size={13} /> Nghiêng</button>
-      <button type="button" className={btn} title="Danh sách (- )" onClick={() => linePrefix("-")}><List size={13} /> List</button>
-      <button type="button" className={btn} title="Danh sách số (1. )" onClick={() => linePrefix("1.")}><ListOrdered size={13} /> 1.</button>
-      <button type="button" className={btn} title="Trích dẫn (> )" onClick={() => linePrefix(">")}><Quote size={13} /> Quote</button>
-      <button type="button" className={btn} title="Code (`code`)" onClick={() => apply("`", "`", "code")}><Code size={13} /> Code</button>
-      <button type="button" className={btn} title="Liên kết [text](url)" onClick={() => apply("[", "](https://)", "mô tả")}><LinkIcon size={13} /> Link</button>
-      <button type="button" className={btn} title="Ảnh ![mô tả](url)" onClick={() => apply("![", "](https://)", "mô tả ảnh")}><ImageIcon size={13} /> Ảnh</button>
-      <button type="button" className={btn} title="Chèn bảng" onClick={() => apply("\n| Cột 1 | Cột 2 |\n| --- | --- |\n| ", " |  |\n", "Nội dung", true)}><TableIcon size={13} /> Bảng</button>
-      <button type="button" className={btn} title="Chèn sơ đồ workflow (cú pháp riêng, render thành diagram)" onClick={() => apply('\n```workflow\ntitle: Quy trình xử lý\nsteps:\n  - label: Bắt đầu\n  - label: Xử lý\n```\n', "", "", true)}><WorkflowIcon size={13} /> Workflow</button>
+      <button type="button" className={btn} title={uiCopy("Tiêu đề 1 (# )")} onClick={() => linePrefix("#")}><Heading1 size={13} /> H1</button>
+      <button type="button" className={btn} title={uiCopy("Tiêu đề 2 (## )")} onClick={() => linePrefix("##")}><Heading2 size={13} /> H2</button>
+      <button type="button" className={btn} title={uiCopy("Tiêu đề 3 (### )")} onClick={() => linePrefix("###")}><Heading3 size={13} /> H3</button>
+      <button type="button" className={btn} title={uiCopy("In đậm (**text**)")} onClick={() => apply("**", "**", "in đậm")}><Bold size={13} /> {" "}{uiCopy("Đậm")}</button>
+      <button type="button" className={btn} title={uiCopy("In nghiêng (*text*)")} onClick={() => apply("*", "*", "nghiêng")}><Italic size={13} /> {" "}{uiCopy("Nghiêng")}</button>
+      <button type="button" className={btn} title={uiCopy("Danh sách (- )")} onClick={() => linePrefix("-")}><List size={13} /> {" "}{uiCopy("List")}</button>
+      <button type="button" className={btn} title={uiCopy("Danh sách số (1. )")} onClick={() => linePrefix("1.")}><ListOrdered size={13} /> 1.</button>
+      <button type="button" className={btn} title={uiCopy("Trích dẫn (> )")} onClick={() => linePrefix(">")}><Quote size={13} /> {" "}{uiCopy("Quote")}</button>
+      <button type="button" className={btn} title={uiCopy("Code (`code`)")} onClick={() => apply("`", "`", "code")}><Code size={13} /> {" "}{uiCopy("Code")}</button>
+      <button type="button" className={btn} title={uiCopy("Liên kết [text](url)")} onClick={() => apply("[", "](https://)", "mô tả")}><LinkIcon size={13} /> {" "}{uiCopy("Link")}</button>
+      <button type="button" className={btn} title={uiCopy("Ảnh ![mô tả](url)")} onClick={() => apply("![", "](https://)", "mô tả ảnh")}><ImageIcon size={13} /> {" "}{uiCopy("Ảnh")}</button>
+      <button type="button" className={btn} title={uiCopy("Chèn bảng")} onClick={() => apply("\n| Cột 1 | Cột 2 |\n| --- | --- |\n| ", " |  |\n", "Nội dung", true)}><TableIcon size={13} /> {" "}{uiCopy("Bảng")}</button>
+      <button type="button" className={btn} title={uiCopy("Chèn sơ đồ workflow (cú pháp riêng, render thành diagram)")} onClick={() => apply('\n```workflow\ntitle: Quy trình xử lý\nsteps:\n  - label: Bắt đầu\n  - label: Xử lý\n```\n', "", "", true)}><WorkflowIcon size={13} /> {" "}{uiCopy("Workflow")}</button>
     </div>
   );
 }
@@ -179,6 +184,7 @@ function SmartReferenceField({
   onChange: (value: string) => void;
   activeSosEvent: { id?: string; label?: string } | null;
 }) {
+  const uiCopy = useWorkspaceText();
   const cfg = REFERENCE_LOOKUP_CONFIG[field.name];
   const installed = useInstalledPlugins();
   const [manual, setManual] = useState(false);
@@ -258,7 +264,7 @@ function SmartReferenceField({
               onClick={() => onChange(activeSosEvent.id!)}
               className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
             >
-              Dùng sự kiện đang xem: {activeSosEvent.label || activeSosEvent.id}
+              {uiCopy("Dùng sự kiện đang xem:")}{" "} {activeSosEvent.label || activeSosEvent.id}
             </button>
           ) : null}
           {cfg && sourcePlugin && sourceWidget && manual ? (
@@ -267,7 +273,7 @@ function SmartReferenceField({
               onClick={() => setManual(false)}
               className="text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300"
             >
-              Chọn từ danh sách
+              {uiCopy("Chọn từ danh sách")}
             </button>
           ) : null}
         </div>
@@ -318,7 +324,7 @@ function SmartReferenceField({
             onClick={() => onChange(activeSosEvent.id!)}
             className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
           >
-            Dùng sự kiện đang xem: {activeSosEvent.label || activeSosEvent.id}
+            {uiCopy("Dùng sự kiện đang xem:")}{" "} {activeSosEvent.label || activeSosEvent.id}
           </button>
         ) : <span />}
         {!field.readOnly ? (
@@ -327,7 +333,7 @@ function SmartReferenceField({
             onClick={() => setManual(true)}
             className="text-[11px] font-medium text-dx-muted hover:text-dx-fg hover:underline"
           >
-            Nhập ID thủ công
+            {uiCopy("Nhập ID thủ công")}
           </button>
         ) : null}
       </div>
@@ -348,6 +354,7 @@ function VisualJsonCardEditor({
   onChange: (value: string) => void;
   disabled?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const isArrayField = /objectives|phases|actions|lessons|recommendations|items|tags/.test(field.name);
   const [rawMode, setRawMode] = useState(false);
 
@@ -399,7 +406,7 @@ function VisualJsonCardEditor({
       return (
         <div className="space-y-2">
           {arr.length === 0 ? (
-            <p className="text-xs italic text-dx-muted">Chưa có mục nào. Nhấn "+ Thêm mục" hoặc chèn mẫu.</p>
+            <p className="text-xs italic text-dx-muted">{uiCopy("Chưa có mục nào. Nhấn \"+ Thêm mục\" hoặc chèn mẫu.")}</p>
           ) : (
             arr.map((item, idx) => (
               <div key={idx} className="flex items-center gap-2">
@@ -414,7 +421,7 @@ function VisualJsonCardEditor({
                 {!disabled ? (
                   <button
                     type="button"
-                    aria-label="Xóa mục"
+                    aria-label={uiCopy("Xóa mục")}
                     onClick={() => removeItem(idx)}
                     className="rounded-lg p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                   >
@@ -431,7 +438,7 @@ function VisualJsonCardEditor({
                 onClick={() => onChange(JSON.stringify([...arr, ""], null, 2))}
                 className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
               >
-                <Plus size={12} /> Thêm mục
+                <Plus size={12} /> {" "}{uiCopy("Thêm mục")}
               </button>
               {arr.length === 0 ? (
                 <button
@@ -439,7 +446,7 @@ function VisualJsonCardEditor({
                   onClick={() => onChange(samplePayload())}
                   className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
                 >
-                  Chèn mẫu chuẩn
+                  {uiCopy("Chèn mẫu chuẩn")}
                 </button>
               ) : null}
             </div>
@@ -472,7 +479,7 @@ function VisualJsonCardEditor({
     return (
       <div className="space-y-2">
         {entries.length === 0 ? (
-          <p className="text-xs italic text-dx-muted">Chưa có thuộc tính nào.</p>
+          <p className="text-xs italic text-dx-muted">{uiCopy("Chưa có thuộc tính nào.")}</p>
         ) : (
           entries.map(([k, v], idx) => (
             <div key={idx} className="grid grid-cols-[minmax(0,0.4fr)_minmax(0,0.6fr)_auto] items-center gap-2">
@@ -482,7 +489,7 @@ function VisualJsonCardEditor({
                 value={k}
                 onChange={(e) => updateEntry(k, e.target.value, typeof v === "string" ? v : JSON.stringify(v))}
                 className={inputClassName + " font-mono text-xs"}
-                placeholder="khóa"
+                placeholder={uiCopy("khóa")}
               />
               <input
                 type="text"
@@ -490,12 +497,12 @@ function VisualJsonCardEditor({
                 value={typeof v === "string" ? v : JSON.stringify(v)}
                 onChange={(e) => updateEntry(k, k, e.target.value)}
                 className={inputClassName + " text-xs"}
-                placeholder="giá trị"
+                placeholder={uiCopy("giá trị")}
               />
               {!disabled ? (
                 <button
                   type="button"
-                  aria-label="Xóa thuộc tính"
+                  aria-label={uiCopy("Xóa thuộc tính")}
                   onClick={() => removeKey(k)}
                   className="rounded-lg p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                 >
@@ -516,7 +523,7 @@ function VisualJsonCardEditor({
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
             >
-              <Plus size={12} /> Thêm thuộc tính
+              <Plus size={12} /> {" "}{uiCopy("Thêm thuộc tính")}
             </button>
             {entries.length === 0 ? (
               <button
@@ -524,7 +531,7 @@ function VisualJsonCardEditor({
                 onClick={() => onChange(samplePayload())}
                 className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
               >
-                Chèn mẫu chuẩn
+                {uiCopy("Chèn mẫu chuẩn")}
               </button>
             ) : null}
           </div>
@@ -546,14 +553,14 @@ function VisualJsonCardEditor({
             disabled={Boolean(parseError)}
             className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${!effectiveRaw ? "bg-dx-surface font-semibold shadow-2xs text-dx-fg" : "text-dx-muted"}`}
           >
-            <ListTree size={12} /> Thẻ trực quan
+            <ListTree size={12} /> {" "}{uiCopy("Thẻ trực quan")}
           </button>
           <button
             type="button"
             onClick={() => setRawMode(true)}
             className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${effectiveRaw ? "bg-dx-surface font-semibold shadow-2xs text-dx-fg" : "text-dx-muted"}`}
           >
-            <Braces size={12} /> JSON thô
+            <Braces size={12} /> {" "}{uiCopy("JSON thô")}
           </button>
         </div>
       </div>
@@ -597,6 +604,8 @@ export function BoundField({
   installedId?: string;
   widgetId: string;
 }) {
+  const uiCopy = useWorkspaceText();
+  const { lang } = useI18n();
   const actions = useContext(WorkspaceActions);
   const options = useQuery({
     queryKey: ["workspace-reference", installedId, widgetId, field.name, field.optionsAction, actions?.queryKey(field.optionsAction || "")],
@@ -623,11 +632,11 @@ export function BoundField({
           onChange={(event) => onChange(event.target.value)}
         >
           <option value="">
-            {options.isLoading ? "Loading options…" : "Choose an option"}
+            {options.isLoading ? (lang === "vi" ? "Đang tải lựa chọn…" : "Loading options…") : (lang === "vi" ? "Chọn một phương án" : "Choose an option")}
           </option>
           {(field.options || []).map((option) => (
             <option key={option} value={option}>
-              {formatEnumLabel(option)}
+              {workspaceOptionLabel(option, lang)}
             </option>
           ))}
           {options.data?.items.map((option) => (
@@ -638,11 +647,11 @@ export function BoundField({
         </select>
         {options.isError ? (
           <p role="alert" className="mt-1 text-xs text-rose-600">
-            Reference options unavailable.
+            {uiCopy("Reference options unavailable.")}
           </p>
         ) : null}
         {options.data && options.data.total > options.data.items.length ? (
-          <p className="mt-1 text-xs text-dx-muted">Showing {options.data.items.length} of {options.data.total} options. Adjust the query filter in Studio.</p>
+          <p className="mt-1 text-xs text-dx-muted">{uiCopy("Showing")}{" "} {options.data.items.length} {" "}{uiCopy("of")}{" "} {options.data.total} {" "}{uiCopy("options. Adjust the query filter in Studio.")}</p>
         ) : null}
       </>
     );
@@ -666,11 +675,11 @@ export function BoundField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">Choose an option</option>
+        <option value="">{uiCopy("Choose an option")}</option>
         {hasCustom ? <option value={value}>{formatEnumLabel(value)}</option> : null}
         {presets.map((option) => (
           <option key={option} value={option}>
-            {formatEnumLabel(option)}
+            {workspaceOptionLabel(option, lang)}
           </option>
         ))}
       </select>
@@ -761,7 +770,7 @@ export function BoundField({
           onClick={() => onChange(activeSosEvent.id!)}
           className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
         >
-          Dùng sự kiện đang xem: {activeSosEvent.label || activeSosEvent.id}
+          {uiCopy("Dùng sự kiện đang xem:")}{" "} {activeSosEvent.label || activeSosEvent.id}
         </button>
       ) : null}
       {isPeriodField && !field.readOnly ? (

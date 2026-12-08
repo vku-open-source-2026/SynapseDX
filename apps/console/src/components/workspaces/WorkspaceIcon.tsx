@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Workspace icon renderer, per-user preference hook and accessible picker. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import {
   useCallback,
   useEffect,
@@ -116,6 +117,7 @@ export function WorkspaceIconDialog({
   onSelect: (icon: WorkspaceIconName) => void;
   onReset: () => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const [query, setQuery] = useState("");
   useEffect(() => {
     if (open) setQuery("");
@@ -133,16 +135,16 @@ export function WorkspaceIconDialog({
     <Modal
       open={open}
       onClose={onClose}
-      title="Change icon"
-      eyebrow={itemLabel ?? "Workspace navigation"}
+      title={uiCopy("Change icon")}
+      eyebrow={itemLabel ?? uiCopy("Workspace navigation")}
     >
       <div className="space-y-4">
         <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-500 dark:border-[#26354d] dark:bg-[#101a2a] dark:text-slate-400">
           <Search size={15} aria-hidden="true" />
           <input
-            aria-label="Search icons"
+            aria-label={uiCopy("Search icons")}
             className="w-full bg-transparent text-sm text-dx-fg outline-none"
-            placeholder="Search icons…"
+            placeholder={uiCopy("Search icons…")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -150,7 +152,7 @@ export function WorkspaceIconDialog({
 
         <div
           role="group"
-          aria-label="Available icons"
+          aria-label={uiCopy("Available icons")}
           className="grid grid-cols-6 gap-2 sm:grid-cols-8 md:grid-cols-10"
         >
           {options.map((option) => {
@@ -177,14 +179,14 @@ export function WorkspaceIconDialog({
         </div>
         {options.length === 0 ? (
           <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-dx-muted dark:border-[#2a3a52]">
-            No icon matches “{query.trim()}”.
+            {uiCopy("No icon matches “")}{query.trim()}”.
           </p>
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-[#1f2c40]">
           <span className="flex items-center gap-2 text-xs text-dx-muted">
             <WorkspaceIcon name={fallback} size={14} />
-            Default: {workspaceIconLabel(fallback)}
+            {uiCopy("Default:")}{" "} {workspaceIconLabel(fallback)}
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -194,10 +196,10 @@ export function WorkspaceIconDialog({
               disabled={value === fallback}
             >
               <RotateCcw size={14} />
-              Reset to default
+              {uiCopy("Reset to default")}
             </Button>
             <Button type="button" variant="primary" onClick={onClose}>
-              Close
+              {uiCopy("Close")}
             </Button>
           </div>
         </div>

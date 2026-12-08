@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
@@ -47,15 +48,16 @@ const display = (member: ChatMemberInfo) =>
 const sitrepHref = (id: string) => '/workspace?product=sos&page=sos-sitrep-desk&resource=sitrep&widget=sitrep-table&record=' + encodeURIComponent(id);
 
 export function SosDamageBreakdown({ damage }: { damage: Damage }) {
+  const uiCopy = useWorkspaceText();
   return <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
     {Object.entries(METRICS).map(([key, label]) => {
       const metric = damage[key];
       return <div key={key} className="rounded-lg border border-dx-line p-3 text-sm">
         <dt className="text-dx-muted">{label}</dt>
         <dd className="mt-1 font-semibold">{metric?.value ?? 'Chưa xác minh'}</dd>
-        {metric?.correction && <dd className="break-words text-xs text-dx-muted">Hiệu chỉnh · {metric.correction}</dd>}
+        {metric?.correction && <dd className="break-words text-xs text-dx-muted">{uiCopy("Hiệu chỉnh ·")}{" "} {metric.correction}</dd>}
         {metric?.source && <dd><a className="break-all text-xs text-dx-accent underline" href={sitrepHref(metric.source.id)}>
-          SITREP {metric.source.id} · bản {metric.source.version}
+          SITREP {metric.source.id} {" "}{uiCopy("· bản")}{" "} {metric.source.version}
         </a></dd>}
       </div>;
     })}
@@ -65,22 +67,24 @@ export function SosDamageBreakdown({ damage }: { damage: Damage }) {
 function ReviewButtons({ review, actor, busy, action, archive }: {
   review: Review; actor: string; busy: boolean; action: (command: string, body?: Record<string, unknown>) => void; archive?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const [note, setNote] = useState('');
-  if (review.phase === 'approved') return <Button disabled={busy} onClick={() => action('finish')}>Thử hoàn tất {archive ? 'lưu trữ' : 'kế hoạch và nhóm chat'}</Button>;
+  if (review.phase === 'approved') return <Button disabled={busy} onClick={() => action('finish')}>{uiCopy("Thử hoàn tất")}{" "} {archive ? 'lưu trữ' : 'kế hoạch và nhóm chat'}</Button>;
   if (review.phase !== 'review') return null;
-  if (actor === review.author) return <p role="status" className="text-sm text-dx-muted">Đang chờ một quản trị viên khác duyệt.</p>;
+  if (actor === review.author) return <p role="status" className="text-sm text-dx-muted">{uiCopy("Đang chờ một quản trị viên khác duyệt.")}</p>;
   return <div className="space-y-2 border-t border-dx-line pt-3">
-    <label className="block text-sm font-medium">Ghi chú thẩm định
+    <label className="block text-sm font-medium">{uiCopy("Ghi chú thẩm định")}
       <textarea className={inputClassName + ' mt-1 w-full'} value={note} onChange={event => setNote(event.target.value)} maxLength={2000} />
     </label>
     <div className="flex flex-wrap gap-2">
       <Button variant="primary" disabled={busy} onClick={() => action('approve', { note })}>{archive ? 'Duyệt và lưu trữ PARA' : 'Duyệt và tạo kế hoạch cùng nhóm chat'}</Button>
-      <Button disabled={busy || !note.trim()} onClick={() => action('reject', { note })}>Trả lại bản nháp</Button>
+      <Button disabled={busy || !note.trim()} onClick={() => action('reject', { note })}>{uiCopy("Trả lại bản nháp")}</Button>
     </div>
   </div>;
 }
 
 function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; act: Act; busy: boolean }) {
+  const uiCopy = useWorkspaceText();
   const [draft, edit] = useState(plan);
   const editable = plan.phase === 'draft' && !end.has(state.event.status || '');
   const toggle = (id: string, enabled: boolean) => edit({ ...draft, participantIds: enabled ?
@@ -91,69 +95,69 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
   const valid = Boolean(draft.title.trim() && draft.summary.trim() && draft.tasks.every(task => task.title.trim() && task.description.trim()));
   return <div className="space-y-4">
     <p className="text-sm text-dx-muted">{STATUS[plan.phase]} · {plan.model}</p>
-    {plan.reviewNote && <p className="text-sm">Ghi chú thẩm định · {plan.reviewNote}</p>}
-    <label className="block text-sm font-medium">Tên kế hoạch
+    {plan.reviewNote && <p className="text-sm">{uiCopy("Ghi chú thẩm định ·")}{" "} {plan.reviewNote}</p>}
+    <label className="block text-sm font-medium">{uiCopy("Tên kế hoạch")}
       <input className={inputClassName + ' mt-1 w-full'} value={draft.title} maxLength={180} readOnly={!editable}
         onChange={event => edit({ ...draft, title: event.target.value })} />
     </label>
-    <label className="block text-sm font-medium">Nội dung kế hoạch
+    <label className="block text-sm font-medium">{uiCopy("Nội dung kế hoạch")}
       <textarea rows={5} className={inputClassName + ' mt-1 w-full'} value={draft.summary} maxLength={6000} readOnly={!editable}
         onChange={event => edit({ ...draft, summary: event.target.value })} />
     </label>
     <fieldset className="space-y-3">
-      <legend className="mb-2 font-semibold">Nhiệm vụ và nguồn lực đề xuất</legend>
+      <legend className="mb-2 font-semibold">{uiCopy("Nhiệm vụ và nguồn lực đề xuất")}</legend>
       {draft.tasks.map((task, index) => <div key={task.id} className="grid gap-2 rounded-lg border border-dx-line p-3 sm:grid-cols-3">
-        <label className="text-sm sm:col-span-3">Tên nhiệm vụ
+        <label className="text-sm sm:col-span-3">{uiCopy("Tên nhiệm vụ")}
           <input className={inputClassName + ' mt-1 w-full'} value={task.title} maxLength={160} readOnly={!editable}
             onChange={event => updateTask(index, { title: event.target.value })} />
         </label>
-        <label className="text-sm sm:col-span-3">Mô tả
+        <label className="text-sm sm:col-span-3">{uiCopy("Mô tả")}
           <textarea className={inputClassName + ' mt-1 w-full'} value={task.description} maxLength={1000} readOnly={!editable}
             onChange={event => updateTask(index, { description: event.target.value })} />
         </label>
-        <label className="text-sm">Ưu tiên
+        <label className="text-sm">{uiCopy("Ưu tiên")}
           <select className={selectClassName + ' mt-1 w-full'} disabled={!editable} value={task.priority}
             onChange={event => updateTask(index, { priority: event.target.value as Task['priority'] })}>
             {Object.entries(PRIORITIES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select>
         </label>
-        <label className="text-sm">Loại nguồn lực
+        <label className="text-sm">{uiCopy("Loại nguồn lực")}
           <select className={selectClassName + ' mt-1 w-full'} disabled={!editable} value={task.capability}
             onChange={event => updateTask(index, { capability: event.target.value as Task['capability'], resourceId: null })}>
             {Object.entries(CAPABILITIES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select>
         </label>
-        <label className="text-sm">Nguồn lực đề xuất
+        <label className="text-sm">{uiCopy("Nguồn lực đề xuất")}
           <select className={selectClassName + ' mt-1 w-full'} disabled={!editable} value={task.resourceId ?? ''}
             onChange={event => updateTask(index, { resourceId: event.target.value || null })}>
-            <option value="">Chưa phân bổ</option>
+            <option value="">{uiCopy("Chưa phân bổ")}</option>
             {task.resourceId && !state.resources.some(item => item.id === task.resourceId) && <option value={task.resourceId}>{task.resourceId}</option>}
             {state.resources.filter(resource => resource.kind === task.capability).map(item => <option key={item.id} value={item.id}
               disabled={draft.tasks.some(other => other.id !== task.id && other.resourceId === item.id)}>{item.name}</option>)}
           </select>
         </label>
-        <label className="text-sm">Vai trò chịu trách nhiệm
+        <label className="text-sm">{uiCopy("Vai trò chịu trách nhiệm")}
           <input className={inputClassName + ' mt-1 w-full'} readOnly={!editable} value={task.ownerRole || ''} maxLength={120}
             onChange={event => updateTask(index, { ownerRole: event.target.value })} />
         </label>
-        <label className="text-sm sm:col-span-2">Đầu mối theo username
+        <label className="text-sm sm:col-span-2">{uiCopy("Đầu mối theo username")}
           <select className={selectClassName + ' mt-1 w-full'} disabled={!editable} value={task.assigneeId ?? ''}
             onChange={event => updateTask(index, { assigneeId: event.target.value || null })}>
-            <option value="">Chưa chọn đầu mối</option>
+            <option value="">{uiCopy("Chưa chọn đầu mối")}</option>
             {task.assigneeId && !state.people.some(person => person.subject === task.assigneeId) && <option value={task.assigneeId}>{task.assigneeId}</option>}
             {state.people.map(person => <option key={person.subject} value={person.subject}>{display(person)}</option>)}
           </select>
         </label>
         {editable && draft.tasks.length > 1 && <Button type="button" onClick={() =>
-          edit({ ...draft, tasks: draft.tasks.filter(item => item.id !== task.id) })}>Bỏ nhiệm vụ</Button>}
+          edit({ ...draft, tasks: draft.tasks.filter(item => item.id !== task.id) })}>{uiCopy("Bỏ nhiệm vụ")}</Button>}
       </div>)}
       {editable && draft.tasks.length < 12 && <Button onClick={() => edit({ ...draft, tasks: [...draft.tasks, {
         id: crypto.randomUUID(), title: '', description: '', capability: 'personnel', priority: 'medium', resourceId: null, ownerRole: '', assigneeId: null,
-      }] })}>Thêm nhiệm vụ</Button>}
+      }] })}>{uiCopy("Thêm nhiệm vụ")}</Button>}
     </fieldset>
     <fieldset>
-      <legend className="mb-2 font-semibold">Thành viên nhóm chat</legend>
-      {editable && draft.tasks.some(task => task.assigneeId) && <p className="mb-2 text-xs text-dx-muted">Các đầu mối nhiệm vụ cũng sẽ được thêm vào nhóm.</p>}
+      <legend className="mb-2 font-semibold">{uiCopy("Thành viên nhóm chat")}</legend>
+      {editable && draft.tasks.some(task => task.assigneeId) && <p className="mb-2 text-xs text-dx-muted">{uiCopy("Các đầu mối nhiệm vụ cũng sẽ được thêm vào nhóm.")}</p>}
       <div className="grid max-h-44 gap-2 overflow-auto sm:grid-cols-2">
         {state.people.filter(person => editable || draft.participantIds.includes(person.subject)).map(person => <label key={person.subject}
           className="flex min-h-9 items-center gap-2 break-all text-sm">
@@ -163,18 +167,19 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
       </div>
     </fieldset>
     {editable && <div className="flex flex-wrap gap-2">
-      <Button disabled={busy || !valid} onClick={() => act('plan', 'save', edited())}>Lưu bản nháp</Button>
-      <Button variant="primary" disabled={busy || !valid} onClick={() => act('plan', 'submit', edited())}>Gửi duyệt kế hoạch</Button>
+      <Button disabled={busy || !valid} onClick={() => act('plan', 'save', edited())}>{uiCopy("Lưu bản nháp")}</Button>
+      <Button variant="primary" disabled={busy || !valid} onClick={() => act('plan', 'submit', edited())}>{uiCopy("Gửi duyệt kế hoạch")}</Button>
     </div>}
     {!end.has(state.event.status || '') && <ReviewButtons review={plan} actor={state.actor} busy={busy} action={(command, body) => act('plan', command, body)} />}
     <div className="flex flex-wrap gap-3 text-sm font-medium text-dx-accent">
-      {state.planHref && <a href={state.planHref} className="underline">Mở kế hoạch EOP</a>}
-      {plan.roomId && <a href={'/workspace?product=sos&section=chat&room=' + encodeURIComponent(plan.roomId)} className="underline">Mở nhóm chat SOS</a>}
+      {state.planHref && <a href={state.planHref} className="underline">{uiCopy("Mở kế hoạch EOP")}</a>}
+      {plan.roomId && <a href={'/workspace?product=sos&section=chat&room=' + encodeURIComponent(plan.roomId)} className="underline">{uiCopy("Mở nhóm chat SOS")}</a>}
     </div>
   </div>;
 }
 
 function ReportEditor({ state, report, act, busy }: { state: Response; report: Report; act: Act; busy: boolean }) {
+  const uiCopy = useWorkspaceText();
   const [summary, setSummary] = useState(report.summary);
   const [recommendations, setRecommendations] = useState(report.recommendations.join('\n'));
   const [changes, setChanges] = useState<Record<string, { value: string; reason: string }>>({});
@@ -186,43 +191,44 @@ function ReportEditor({ state, report, act, busy }: { state: Response; report: R
   const save = (command: string) => act('report', command, { summary, recommendations: recommendations.split('\n').map(line => line.trim()).filter(Boolean),
     corrections: Object.fromEntries(Object.entries(changes).map(([key, { value, reason }]) => [key, { value: value === '' ? null : Number(value), reason }])) });
   return <div className="space-y-4">
-    <p className="text-sm text-dx-muted">{STATUS[report.phase]}{report.model && ' · ' + report.model} · {report.sources.length} SITREP xác nhận · {report.dispatch.complete}/{report.dispatch.total} nhiệm vụ hoàn thành</p>
-    {report.reviewNote && <p className="text-sm">Ghi chú thẩm định · {report.reviewNote}</p>}
+    <p className="text-sm text-dx-muted">{STATUS[report.phase]}{report.model && ' · ' + report.model} · {report.sources.length} {" "}{uiCopy("SITREP xác nhận ·")}{" "} {report.dispatch.complete}/{report.dispatch.total} {" "}{uiCopy("nhiệm vụ hoàn thành")}</p>
+    {report.reviewNote && <p className="text-sm">{uiCopy("Ghi chú thẩm định ·")}{" "} {report.reviewNote}</p>}
     <SosDamageBreakdown damage={report.damage} />
-    {report.phase === 'awaiting_ai' ? <Button disabled={busy} onClick={() => act('report', 'generate')}>Phân tích lại</Button> : <>
-      <label className="block text-sm font-medium">Phân tích thiệt hại
+    {report.phase === 'awaiting_ai' ? <Button disabled={busy} onClick={() => act('report', 'generate')}>{uiCopy("Phân tích lại")}</Button> : <>
+      <label className="block text-sm font-medium">{uiCopy("Phân tích thiệt hại")}
         <textarea rows={5} className={inputClassName + ' mt-1 w-full'} readOnly={!editable} value={summary}
           maxLength={4000} onChange={event => setSummary(event.target.value)} />
       </label>
-      <label className="block text-sm font-medium">Khuyến nghị · mỗi dòng một mục
+      <label className="block text-sm font-medium">{uiCopy("Khuyến nghị · mỗi dòng một mục")}
         <textarea rows={3} className={inputClassName + ' mt-1 w-full'} readOnly={!editable} value={recommendations}
           maxLength={3000} onChange={event => setRecommendations(event.target.value)} />
       </label>
       {editable && <details className="space-y-2">
-        <summary className="cursor-pointer text-sm font-semibold">Hiệu chỉnh số liệu đã xác minh</summary>
+        <summary className="cursor-pointer text-sm font-semibold">{uiCopy("Hiệu chỉnh số liệu đã xác minh")}</summary>
         {Object.entries(METRICS).map(([key, label]) => <div className="grid gap-2 sm:grid-cols-2" key={key}>
           <label className="text-sm">{label}
             <input className={inputClassName + ' mt-1 w-full'} type="number" min={0} step={1}
               value={changes[key]?.value ?? report.damage[key]?.value ?? ''}
               onChange={event => edit(key, { value: event.target.value })} />
           </label>
-          {changes[key] && <label className="text-sm">Nguồn hoặc lý do hiệu chỉnh
+          {changes[key] && <label className="text-sm">{uiCopy("Nguồn hoặc lý do hiệu chỉnh")}
             <input className={inputClassName + ' mt-1 w-full'} value={changes[key].reason} maxLength={500}
               onChange={event => edit(key, { reason: event.target.value })} />
           </label>}
         </div>)}
       </details>}
       {editable && <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || !summary.trim() || Object.values(changes).some(item => !item.reason.trim())} onClick={() => save('save')}>Lưu bản nháp báo cáo</Button>
-        <Button variant="primary" disabled={busy || !summary.trim() || Object.values(changes).some(item => !item.reason.trim())} onClick={() => save('submit')}>Gửi duyệt thống kê</Button>
+        <Button disabled={busy || !summary.trim() || Object.values(changes).some(item => !item.reason.trim())} onClick={() => save('save')}>{uiCopy("Lưu bản nháp báo cáo")}</Button>
+        <Button variant="primary" disabled={busy || !summary.trim() || Object.values(changes).some(item => !item.reason.trim())} onClick={() => save('submit')}>{uiCopy("Gửi duyệt thống kê")}</Button>
       </div>}
       <ReviewButtons review={report} actor={state.actor} busy={busy} archive action={(command, body) => act('report', command, body)} />
-      {state.reportHref && <a href={state.reportHref} className="text-sm font-medium text-dx-accent underline">Mở báo cáo trong PARA</a>}
+      {state.reportHref && <a href={state.reportHref} className="text-sm font-medium text-dx-accent underline">{uiCopy("Mở báo cáo trong PARA")}</a>}
     </>}
   </div>;
 }
 
 function ResponseCase({ id, scope }: { id: string; scope: string }) {
+  const uiCopy = useWorkspaceText();
   const [brief, setBrief] = useState('');
   const [closing, setClosing] = useState(false);
   const [resolution, setResolution] = useState('');
@@ -240,46 +246,47 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
   if (read.isPending) return <Skeleton className="h-36" />;
   if (read.isError) return <div className="space-y-2">
     <p role="alert">{formatApiError(read.error, 'Không mở được sự kiện SOS.')}</p>
-    <Button onClick={() => void read.refetch()} disabled={read.isFetching}>Thử tải lại sự kiện</Button>
+    <Button onClick={() => void read.refetch()} disabled={read.isFetching}>{uiCopy("Thử tải lại sự kiện")}</Button>
   </div>;
   const state = read.data;
   const act: Act = (work, command, body = {}) => action.mutate({ work, command, body });
   const closed = end.has(state.event.status || '');
   return <div className="space-y-4">
-    {state.event.training && <p role="status" className="rounded-lg border border-amber-400 px-3 py-2 text-sm">Sự kiện diễn tập. Kế hoạch và báo cáo được gắn nhãn mẫu.</p>}
+    {state.event.training && <p role="status" className="rounded-lg border border-amber-400 px-3 py-2 text-sm">{uiCopy("Sự kiện diễn tập. Kế hoạch và báo cáo được gắn nhãn mẫu.")}</p>}
     {action.isError && <p role="alert" className="rounded-lg border border-red-400 p-3 text-sm">{formatApiError(action.error, 'Thao tác chưa hoàn tất. Kiểm tra trạng thái và thử lại.')}</p>}
-    {action.isPending && <p role="status" className="text-sm text-dx-muted">Đang xử lý yêu cầu…</p>}
+    {action.isPending && <p role="status" className="text-sm text-dx-muted">{uiCopy("Đang xử lý yêu cầu…")}</p>}
     <Card className="space-y-3 p-4">
-      <h2 className="text-lg font-semibold">Kế hoạch ứng phó</h2>
+      <h2 className="text-lg font-semibold">{uiCopy("Kế hoạch ứng phó")}</h2>
       {state.plan ? <PlanEditor key={state.version} state={state} plan={state.plan} busy={action.isPending} act={act} />
-        : closed ? <p className="text-sm text-dx-muted">Sự kiện đã kết thúc.</p> : <>
-          <label className="block text-sm font-medium">Thông tin bổ sung cho bản nháp
+        : closed ? <p className="text-sm text-dx-muted">{uiCopy("Sự kiện đã kết thúc.")}</p> : <>
+          <label className="block text-sm font-medium">{uiCopy("Thông tin bổ sung cho bản nháp")}
             <textarea rows={3} className={inputClassName + ' mt-1 w-full'} maxLength={2500} value={brief} onChange={event => setBrief(event.target.value)} />
           </label>
-          <Button variant="primary" disabled={action.isPending} onClick={() => act('plan', 'generate', { brief })}>Soạn kế hoạch và gợi ý phân bổ bằng AI</Button>
+          <Button variant="primary" disabled={action.isPending} onClick={() => act('plan', 'generate', { brief })}>{uiCopy("Soạn kế hoạch và gợi ý phân bổ bằng AI")}</Button>
         </>}
     </Card>
     <Card className="space-y-3 p-4">
-      <h2 className="text-lg font-semibold">Kết thúc và thống kê thiệt hại</h2>
+      <h2 className="text-lg font-semibold">{uiCopy("Kết thúc và thống kê thiệt hại")}</h2>
       {state.report ? <ReportEditor key={state.version} state={state} report={state.report} busy={action.isPending} act={act} />
         : closed ? <Button disabled={action.isPending || ['canceled', 'cancelled', 'archived'].includes(state.event.status || '')}
-          onClick={() => act('report', 'close')}>Lập báo cáo từ sự kiện đã kết thúc</Button>
+          onClick={() => act('report', 'close')}>{uiCopy("Lập báo cáo từ sự kiện đã kết thúc")}</Button>
         : closing ? <>
-          <label className="block text-sm font-medium">Ghi chú kết thúc tình trạng khẩn cấp
+          <label className="block text-sm font-medium">{uiCopy("Ghi chú kết thúc tình trạng khẩn cấp")}
             <textarea rows={3} className={inputClassName + ' mt-1 w-full'} maxLength={2000} value={resolution} onChange={event => setResolution(event.target.value)} />
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" disabled={action.isPending || !resolution.trim()} onClick={() => act('report', 'close', { note: resolution })}>
-              Xác nhận kết thúc và phân tích thiệt hại
+              {uiCopy("Xác nhận kết thúc và phân tích thiệt hại")}
             </Button>
-            <Button disabled={action.isPending} onClick={() => setClosing(false)}>Hủy</Button>
+            <Button disabled={action.isPending} onClick={() => setClosing(false)}>{uiCopy("Hủy")}</Button>
           </div>
-        </> : <Button onClick={() => setClosing(true)}>Kết thúc tình trạng khẩn cấp</Button>}
+        </> : <Button onClick={() => setClosing(true)}>{uiCopy("Kết thúc tình trạng khẩn cấp")}</Button>}
     </Card>
   </div>;
 }
 
 export function SosResponseWorkspace({ eventId, scope, onChange }: { eventId?: string; scope: string; onChange: (id?: string) => void }) {
+  const uiCopy = useWorkspaceText();
   const events = useInfiniteQuery({
     queryKey: ['sos-response-events', scope], initialPageParam: 0,
     queryFn: ({ pageParam }) => api.get<{ events: EventItem[]; nextOffset: number | null }>(ROOT + '?offset=' + pageParam),
@@ -287,22 +294,22 @@ export function SosResponseWorkspace({ eventId, scope, onChange }: { eventId?: s
   });
   const loaded = events.data?.pages.flatMap(page => page.events) ?? [];
   return <div className="space-y-4">
-    <h1 className="text-2xl font-semibold">Quy trình ứng phó SOS</h1>
+    <h1 className="text-2xl font-semibold">{uiCopy("Quy trình ứng phó SOS")}</h1>
     <div className="flex flex-wrap items-end gap-2">
-      <label className="text-sm font-medium">Sự kiện khẩn cấp
+      <label className="text-sm font-medium">{uiCopy("Sự kiện khẩn cấp")}
         <select className={selectClassName + ' mt-1 block max-w-full'} value={eventId ?? ''} onChange={event => onChange(event.target.value || undefined)}>
-          <option value="">Chọn sự kiện</option>
+          <option value="">{uiCopy("Chọn sự kiện")}</option>
           {eventId && !loaded.some(event => event.id === eventId) && <option value={eventId}>{eventId}</option>}
           {loaded.map(event => <option key={event.id} value={event.id}>{event.training ? 'Diễn tập · ' : ''}{event.title}</option>)}
         </select>
       </label>
-      {events.hasNextPage && <Button disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>Tải thêm sự kiện</Button>}
+      {events.hasNextPage && <Button disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>{uiCopy("Tải thêm sự kiện")}</Button>}
     </div>
     {events.isError && <div className="space-y-2">
       <p role="alert">{formatApiError(events.error, 'Không tải được danh sách sự kiện.')}</p>
-      <Button onClick={() => void events.refetch()} disabled={events.isFetching}>Thử tải lại danh sách</Button>
+      <Button onClick={() => void events.refetch()} disabled={events.isFetching}>{uiCopy("Thử tải lại danh sách")}</Button>
     </div>}
     {eventId ? <ResponseCase key={eventId} id={eventId} scope={scope} />
-      : events.isPending ? <Skeleton className="h-28" /> : <EmptyState title="Chọn một sự kiện" message="Soạn kế hoạch hoặc xem báo cáo thiệt hại của sự kiện." />}
+      : events.isPending ? <Skeleton className="h-28" /> : <EmptyState title={uiCopy("Chọn một sự kiện")} message={uiCopy("Soạn kế hoạch hoặc xem báo cáo thiệt hại của sự kiện.")} />}
   </div>;
 }

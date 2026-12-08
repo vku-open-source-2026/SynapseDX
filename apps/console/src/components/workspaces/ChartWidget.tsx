@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import {
   safeCellText,
   type RuntimeWidget,
@@ -66,6 +67,7 @@ export function ChartWidget({
   data?: WidgetData;
   preview?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const { points, series } = chartSeries(
     widget,
     preview
@@ -84,7 +86,7 @@ export function ChartWidget({
   if (!points.length)
     return (
       <p className="py-12 text-center text-sm text-dx-muted">
-        No data returned by the assigned query.
+        {uiCopy("No data returned by the assigned query.")}
       </p>
     );
   const values = points.flatMap((p) => p.values),
@@ -103,7 +105,7 @@ export function ChartWidget({
         className="w-full rounded-xl bg-dx-subtle/40"
       >
         <title>
-          {widget.title} · {type} chart · {points.length} categories
+          {widget.title} · {type} {" "}{uiCopy("chart ·")}{" "} {points.length} {" "}{uiCopy("categories")}
         </title>
         {type === "pie" || type === "donut" ? (
           total ? (
@@ -152,7 +154,7 @@ export function ChartWidget({
             })
           ) : (
             <text x={400} y={130} textAnchor="middle" fill="currentColor">
-              No positive values
+              {uiCopy("No positive values")}
             </text>
           )
         ) : (
@@ -266,7 +268,7 @@ export function ChartWidget({
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-dx-muted">
         {(type === "pie" || type === "donut"
           ? points.map((p) => formatEnumLabel(p.label))
-          : series.map((s) => formatFieldLabel(s))
+          : series.map((s) => uiCopy(formatFieldLabel(s)))
         ).map((label, i) => (
           <span key={`${label}-${i}`} className="flex items-center gap-1.5">
             <span
@@ -279,18 +281,17 @@ export function ChartWidget({
       </div>
       <p className="text-[10px] text-dx-muted">
         {formatEnumLabel(widget.aggregation || "raw")} ·{" "}
-        {data?.rows.length || points.length} loaded records · up to 50
-        categories
+        {data?.rows.length || points.length} {" "}{uiCopy("loaded records · up to 50 categories")}
       </p>
       <details className="text-xs text-dx-muted">
-        <summary className="cursor-pointer">View chart data</summary>
+        <summary className="cursor-pointer">{uiCopy("View chart data")}</summary>
         <div className="max-h-48 overflow-auto">
           <table className="w-full text-left">
             <thead>
               <tr>
-                <th>Category</th>
+                <th>{uiCopy("Category")}</th>
                 {series.map((s) => (
-                  <th key={s}>{formatFieldLabel(s)}</th>
+                  <th key={s}>{uiCopy(formatFieldLabel(s))}</th>
                 ))}
               </tr>
             </thead>

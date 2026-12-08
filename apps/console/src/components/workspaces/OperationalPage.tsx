@@ -1,3 +1,4 @@
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { WorkspaceActions, WorkspaceActionProvider } from "./WorkspaceActions";
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
@@ -56,7 +57,7 @@ import { RecordSelection, type SelectedRecord } from "./RecordSelection";
 import { WorkspaceModules, WorkspaceSectionSelect } from "./WorkspaceNavigation";
 import { fieldLabel } from "./RecordTable";
 import { useI18n, fill } from "../../lib/i18n-context";
-import { formatEnumLabel, formatFieldLabel } from "../../lib/lcdpFormat";
+import { workspaceFieldLabel, workspaceOptionLabel } from "../../lib/workspace-copy";
 import {
   DecisionPreReviewCard,
   TicketWorkflowStepper,
@@ -83,6 +84,7 @@ function SectionTabButton({
   sectionId: string;
   userKey: string;
 }) {
+  const { lang } = useI18n();
   const itemKey = `section:${sectionId}`;
   const fallback = defaultWorkspaceIcon(itemKey, product);
   const { icon } = useWorkspaceIconPreference(
@@ -113,7 +115,7 @@ function SectionTabButton({
       }
     >
       <WorkspaceIcon name={icon} size={13} className="shrink-0" />
-      {formatFieldLabel(sectionId)}
+      {workspaceFieldLabel(sectionId, lang)}
     </Link>
   );
 }
@@ -127,6 +129,7 @@ function SosCampaignBanner({
   cacheScope: string;
   onJump: (slug: string, formId?: string, prefill?: Record<string, unknown>) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const navigate = useNavigate();
   const pushToast = useToastStore((s) => s.push);
   const [creatingChat, setCreatingChat] = useState(false);
@@ -229,11 +232,11 @@ function SosCampaignBanner({
       <div className="flex min-w-0 flex-wrap items-center gap-2.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
           <Siren size={11} />
-          Chiến dịch ghim
+          {uiCopy("Chiến dịch ghim")}
         </span>
         {rows.length > 0 ? (
           <select
-            aria-label="Chọn sự kiện khẩn cấp đang ghim"
+            aria-label={uiCopy("Chọn sự kiện khẩn cấp đang ghim")}
             value={activeId}
             onChange={(e) => {
               const nextId = e.target.value;
@@ -281,7 +284,7 @@ function SosCampaignBanner({
                   : "rounded-full px-2.5 py-0.5 text-[11px] font-medium text-dx-muted hover:bg-dx-surface hover:text-dx-fg"
               }
             >
-              {phase.label}
+              {uiCopy(phase.label)}
             </button>
           ))}
         </div>
@@ -311,7 +314,7 @@ function SosCampaignBanner({
             }
             className="rounded-lg border border-orange-200 bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-50 dark:border-orange-800 dark:text-orange-200"
           >
-            + Điều phối ↗
+            {uiCopy("+ Điều phối ↗")}
           </button>
           <button
             type="button"
@@ -389,9 +392,10 @@ export function OperationalPage({
   section?: string;
   onSelectSection?: (section: string) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const iconUserKey = useWorkspaceIconUserKey();
   const installedPlugins = useInstalledPlugins();
-  const { m } = useI18n();
+  const { m, lang } = useI18n();
   const navigate = useNavigate();
   const routeSearch = useSearch({ from: "/workspace" }) as unknown as {
     product?: string;
@@ -676,13 +680,13 @@ export function OperationalPage({
     if (!currentFlow?.supported || !currentFlow.recommendedFormKeywords.length) {
       return false;
     }
-    const hay = `${widget.id} ${widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
+    const hay = `${widget.id} ${widget.sourceTitle ?? widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
     return currentFlow.recommendedFormKeywords.some((kw) => hay.includes(kw));
   };
   const isAiSuggestedButton = (widget: RuntimeWidget) => {
     const suggestion = currentFlow?.aiTriage?.suggestedAction;
     if (!suggestion) return false;
-    const hay = `${widget.id} ${widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
+    const hay = `${widget.id} ${widget.sourceTitle ?? widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
     if (suggestion === "reject") return /reject/.test(hay);
     return /verify|acknowledge|approve/.test(hay);
   };
@@ -713,7 +717,7 @@ export function OperationalPage({
   const handleApplyAiSuggestion = (suggestion: "approve" | "reject") => {
     const match =
       recordActions.find((widget) => {
-        const hay = `${widget.id} ${widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
+        const hay = `${widget.id} ${widget.sourceTitle ?? widget.title} ${widget.workflowRef?.name || ""}`.toLowerCase();
         return suggestion === "reject"
           ? /reject|decision|decide/.test(hay)
           : /verify|acknowledge|approve|decision|decide/.test(hay);
@@ -1204,7 +1208,7 @@ export function OperationalPage({
                   }}
                 >
                   <summary className="cursor-pointer text-xs font-semibold text-dx-muted hover:text-dx-fg">
-                    Xem dữ liệu LCDP gốc ({active})
+                    {uiCopy("Xem dữ liệu LCDP gốc (")}{active})
                   </summary>
                   <div className="mt-4 grid grid-cols-12 gap-4">
                     {content
@@ -1270,7 +1274,7 @@ export function OperationalPage({
                       {widget.title}
                     </span>
                     <span className="mt-1 block text-xs opacity-80">
-                      {formatEnumLabel(widget.action || "execute")} ·{" "}
+                      {workspaceOptionLabel(widget.action || "execute", lang)} ·{" "}
                       {fieldLabel(widget.resource || m.workspace.defaultActionTitle)}
                     </span>
                   </span>

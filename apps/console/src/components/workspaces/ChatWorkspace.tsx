@@ -3,6 +3,7 @@
 /**
  * Org-internal Common Workspace Chat & Inbox (Microsoft Teams layout) backed by Tier-1 SynapseBase + SynapseStream.
  */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -291,6 +292,7 @@ function ChatAttachmentCard({
   onExpandTable: (item: ChatAttachment, data: Partial<UnfurlResult>) => void;
   onSwitchTab?: (tab: TeamsTab) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const { hasInlineTable, unfurl, data } = useResolvedAttachmentData(item);
 
   if (item.kind === 'file') {
@@ -313,7 +315,7 @@ function ChatAttachmentCard({
             onClick={() => void downloadChatAttachmentFile(item.fileId!, item.filename || item.title)}
             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2.5 py-1 text-[11px] font-semibold text-dx-fg hover:bg-dx-subtle"
           >
-            <Download size={12} /> Tải về
+            <Download size={12} /> {" "}{uiCopy("Tải về")}
           </button>
         ) : null}
       </div>
@@ -373,7 +375,7 @@ function ChatAttachmentCard({
           <Table2 size={14} className="shrink-0 text-[#5B5FC7]" />
           <p className="truncate text-xs font-semibold text-dx-fg">{data?.title || item.title}</p>
           <span className="shrink-0 rounded-full bg-[#5B5FC7]/10 px-2 py-0.5 text-[10px] font-semibold text-[#5B5FC7] dark:text-[#a8acf5]">
-            {totalCount} bản ghi
+            {totalCount} {" "}{uiCopy("bản ghi")}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -383,7 +385,7 @@ function ChatAttachmentCard({
               onClick={handleOpenFull}
               className="inline-flex items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2 py-0.5 text-[11px] font-semibold text-[#5B5FC7] hover:bg-[#5B5FC7]/10 dark:text-[#a8acf5]"
             >
-              <Maximize2 size={11} /> Xem đầy đủ
+              <Maximize2 size={11} /> {" "}{uiCopy("Xem đầy đủ")}
             </button>
           ) : null}
           {href ? (
@@ -391,16 +393,16 @@ function ChatAttachmentCard({
               href={href}
               className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
             >
-              Mở <ArrowUpRight size={11} />
+              {uiCopy("Mở")}{" "} <ArrowUpRight size={11} />
             </a>
           ) : null}
         </div>
       </div>
 
       {unfurl.isLoading && !hasInlineTable ? (
-        <div className="px-3 py-2.5 text-[11px] text-dx-muted">Đang tải bản xem trước…</div>
+        <div className="px-3 py-2.5 text-[11px] text-dx-muted">{uiCopy("Đang tải bản xem trước…")}</div>
       ) : previewRows.length === 0 ? (
-        <div className="px-3 py-2.5 text-[11px] text-dx-muted">Chưa có bản ghi nào.</div>
+        <div className="px-3 py-2.5 text-[11px] text-dx-muted">{uiCopy("Chưa có bản ghi nào.")}</div>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-[11px]">
@@ -443,6 +445,7 @@ function ChatAttachmentCard({
 }
 
 function FullWidthResourceTable({ item }: { item: ChatAttachment }) {
+  const uiCopy = useWorkspaceText();
   const { hasInlineTable, unfurl, data } = useResolvedAttachmentData(item);
   const [tableFilter, setTableFilter] = useState('');
 
@@ -466,7 +469,7 @@ function FullWidthResourceTable({ item }: { item: ChatAttachment }) {
             <Table2 size={16} className="shrink-0 text-[#5B5FC7]" />
             <h3 className="truncate text-sm font-semibold text-dx-fg">{data?.title || item.title}</h3>
             <span className="rounded-full bg-[#5B5FC7]/10 px-2 py-0.5 text-[11px] font-semibold text-[#5B5FC7] dark:text-[#a8acf5]">
-              {data?.total ?? rawRows.length} bản ghi
+              {data?.total ?? rawRows.length} {" "}{uiCopy("bản ghi")}
             </span>
           </div>
           {data?.subtitle ? (
@@ -480,7 +483,7 @@ function FullWidthResourceTable({ item }: { item: ChatAttachment }) {
             <input
               value={tableFilter}
               onChange={(e) => setTableFilter(e.target.value)}
-              placeholder="Lọc trong bảng…"
+              placeholder={uiCopy("Lọc trong bảng…")}
               className="h-7 w-44 rounded-md border border-dx-line bg-dx-surface pl-8 pr-2.5 text-xs text-dx-fg placeholder:text-dx-muted focus:border-[#5B5FC7] focus:outline-none"
             />
           </div>
@@ -490,7 +493,7 @@ function FullWidthResourceTable({ item }: { item: ChatAttachment }) {
               onClick={() => void unfurl.refetch()}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-dx-line bg-dx-surface px-2.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
             >
-              <RefreshCw size={12} className={unfurl.isFetching ? 'animate-spin' : ''} /> Làm mới
+              <RefreshCw size={12} className={unfurl.isFetching ? 'animate-spin' : ''} /> {" "}{uiCopy("Làm mới")}
             </button>
           ) : null}
           {href ? (
@@ -498,14 +501,14 @@ function FullWidthResourceTable({ item }: { item: ChatAttachment }) {
               href={href}
               className="inline-flex h-7 items-center gap-1 rounded-md bg-[#5B5FC7] px-2.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
             >
-              Mở trang nguồn <ArrowUpRight size={12} />
+              {uiCopy("Mở trang nguồn")}{" "} <ArrowUpRight size={12} />
             </a>
           ) : null}
         </div>
       </div>
 
       {unfurl.isLoading && !hasInlineTable ? (
-        <div className="p-6 text-xs text-dx-muted">Đang tải dữ liệu trực tiếp từ SynapseDX…</div>
+        <div className="p-6 text-xs text-dx-muted">{uiCopy("Đang tải dữ liệu trực tiếp từ SynapseDX…")}</div>
       ) : filteredRows.length === 0 ? (
         <div className="p-6 text-center text-xs text-dx-muted">
           {rawRows.length === 0 ? 'Chưa có bản ghi nào trong bảng này.' : 'Không có dòng nào khớp bộ lọc.'}
@@ -550,6 +553,7 @@ export function ChatWorkspace({
   product?: 'dx' | 'city' | 'sos';
   initialRoomId?: string;
 }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
@@ -1083,9 +1087,9 @@ export function ChatWorkspace({
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-dx-line px-4">
           <div className="flex items-center gap-2">
-            <h1 className="text-[17px] font-bold tracking-tight text-dx-fg">Chat</h1>
+            <h1 className="text-[17px] font-bold tracking-tight text-dx-fg">{uiCopy("Chat")}</h1>
             <span
-              title={streamConnected ? 'Kênh thời gian thực · Đang kết nối' : 'Đang đồng bộ kênh thời gian thực…'}
+              title={streamConnected ? uiCopy("Kênh thời gian thực · Đang kết nối") : uiCopy("Đang đồng bộ kênh thời gian thực…")}
               className={cn(
                 'h-2 w-2 rounded-full',
                 streamConnected ? 'animate-pulse bg-emerald-500' : 'bg-amber-400',
@@ -1095,8 +1099,8 @@ export function ChatWorkspace({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              aria-label="Nhắn riêng"
-              title="Tin nhắn mới (1-1)"
+              aria-label={uiCopy("Nhắn riêng")}
+              title={uiCopy("Tin nhắn mới (1-1)")}
               onClick={() => setDmModalOpen(true)}
               className="flex h-8 w-8 items-center justify-center rounded-md text-dx-muted transition hover:bg-black/5 hover:text-dx-fg dark:hover:bg-white/10"
             >
@@ -1104,8 +1108,8 @@ export function ChatWorkspace({
             </button>
             <button
               type="button"
-              aria-label="Tạo nhóm"
-              title="Tạo nhóm chat mới"
+              aria-label={uiCopy("Tạo nhóm")}
+              title={uiCopy("Tạo nhóm chat mới")}
               onClick={() => {
                 setSelectedSubs([]);
                 setGroupModalOpen(true);
@@ -1123,7 +1127,7 @@ export function ChatWorkspace({
             <input
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Tìm kiếm nhóm hoặc thành viên…"
+              placeholder={uiCopy("Tìm kiếm nhóm hoặc thành viên…")}
               className="h-8 w-full rounded-md border border-dx-line bg-dx-surface pl-8 pr-3 text-xs text-dx-fg placeholder:text-dx-muted focus:border-[#5B5FC7] focus:outline-none"
             />
           </div>
@@ -1162,7 +1166,7 @@ export function ChatWorkspace({
             </div>
           ) : filteredRooms.length === 0 ? (
             <div className="p-4 text-center text-xs text-dx-muted">
-              Chưa có cuộc hội thoại nào. Bấm biểu tượng góc trên để bắt đầu!
+              {uiCopy("Chưa có cuộc hội thoại nào. Bấm biểu tượng góc trên để bắt đầu!")}
             </div>
           ) : (
             renderGroupedRail()
@@ -1181,11 +1185,11 @@ export function ChatWorkspace({
           <div className="flex flex-1 items-center justify-center p-8">
             <EmptyState
               icon={<MessageSquare size={28} />}
-              title="Chọn hoặc tạo một cuộc trò chuyện"
-              message="Nhắn tin 1-1 trong tổ chức hoặc mở phòng điều phối SOS kèm bảng tài nguyên & công việc."
+              title={uiCopy("Chọn hoặc tạo một cuộc trò chuyện")}
+              message={uiCopy("Nhắn tin 1-1 trong tổ chức hoặc mở phòng điều phối SOS kèm bảng tài nguyên & công việc.")}
               action={
                 <Button variant="primary" onClick={() => setGroupModalOpen(true)}>
-                  <Plus size={14} /> Tạo nhóm chat mới
+                  <Plus size={14} /> {" "}{uiCopy("Tạo nhóm chat mới")}
                 </Button>
               }
             />
@@ -1198,7 +1202,7 @@ export function ChatWorkspace({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <button
                     type="button"
-                    aria-label="Quay lại danh sách"
+                    aria-label={uiCopy("Quay lại danh sách")}
                     onClick={() => setMobileShowRoom(false)}
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-dx-muted hover:bg-dx-subtle md:hidden"
                   >
@@ -1244,7 +1248,7 @@ export function ChatWorkspace({
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   <span
-                    title={streamConnected ? 'SynapseStream · Live' : 'Đang đồng bộ SynapseStream…'}
+                    title={streamConnected ? uiCopy("SynapseStream · Live") : uiCopy("Đang đồng bộ SynapseStream…")}
                     className="hidden items-center gap-1.5 rounded-full border border-dx-line px-2.5 py-1 text-[11px] font-medium text-dx-muted sm:inline-flex"
                   >
                     <span
@@ -1258,11 +1262,11 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => setLinkModalOpen(true)}
-                    title="Ghim liên kết hoặc tài nguyên SynapseDX"
+                    title={uiCopy("Ghim liên kết hoặc tài nguyên SynapseDX")}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md border border-dx-line bg-dx-surface px-2.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                   >
                     <Pin size={13} />
-                    <span className="hidden sm:inline">Ghim</span>
+                    <span className="hidden sm:inline">{uiCopy("Ghim")}</span>
                   </button>
                   <button
                     type="button"
@@ -1276,13 +1280,13 @@ export function ChatWorkspace({
                     )}
                   >
                     <Users size={13} />
-                    <span>Thành viên ({activeRoom.memberSubjects.length})</span>
+                    <span>{uiCopy("Thành viên (")}{activeRoom.memberSubjects.length})</span>
                   </button>
                 </div>
               </div>
 
               {/* MS Teams Top Tabs */}
-              <nav aria-label="Chat room tabs" className="-mb-px flex items-center gap-6 overflow-x-auto">
+              <nav aria-label={uiCopy("Chat room tabs")} className="-mb-px flex items-center gap-6 overflow-x-auto">
                 <button
                   type="button"
                   role="tab"
@@ -1295,7 +1299,7 @@ export function ChatWorkspace({
                       : 'border-transparent text-dx-muted hover:text-dx-fg',
                   )}
                 >
-                  Trò chuyện
+                  {uiCopy("Trò chuyện")}
                 </button>
                 {showSosTabs ? (
                   <>
@@ -1311,7 +1315,7 @@ export function ChatWorkspace({
                           : 'border-transparent text-dx-muted hover:text-dx-fg',
                       )}
                     >
-                      Tài nguyên phân bổ
+                      {uiCopy("Tài nguyên phân bổ")}
                     </button>
                     <button
                       type="button"
@@ -1325,7 +1329,7 @@ export function ChatWorkspace({
                           : 'border-transparent text-dx-muted hover:text-dx-fg',
                       )}
                     >
-                      Công việc &amp; EOP
+                      {uiCopy("Công việc & EOP")}
                     </button>
                   </>
                 ) : null}
@@ -1341,7 +1345,7 @@ export function ChatWorkspace({
                       : 'border-transparent text-dx-muted hover:text-dx-fg',
                   )}
                 >
-                  Tệp &amp; Chia sẻ ({sharedResources.length})
+                  {uiCopy("Tệp & Chia sẻ (")}{sharedResources.length})
                 </button>
               </nav>
             </header>
@@ -1352,12 +1356,12 @@ export function ChatWorkspace({
                 <div ref={timelineRef} className="flex-1 overflow-y-auto px-6 py-4">
                   {messagesQuery.isLoading ? (
                     <p className="py-8 text-center text-xs text-dx-muted">
-                      Đang tải lịch sử tin nhắn…
+                      {uiCopy("Đang tải lịch sử tin nhắn…")}
                     </p>
                   ) : messages.length === 0 ? (
                     <div className="flex h-full items-center justify-center">
                       <p className="text-center text-xs text-dx-muted">
-                        Chưa có tin nhắn nào. Gõ <span className="font-semibold">@</span> để tag đồng đội hoặc dán link SynapseDX!
+                        {uiCopy("Chưa có tin nhắn nào. Gõ")}{" "} <span className="font-semibold">@</span> {" "}{uiCopy("để tag đồng đội hoặc dán link SynapseDX!")}
                       </p>
                     </div>
                   ) : (
@@ -1424,7 +1428,7 @@ export function ChatWorkspace({
                                 <button
                                   type="button"
                                   onClick={() => setReplyTo(msg)}
-                                  title="Trả lời"
+                                  title={uiCopy("Trả lời")}
                                   className="rounded-full p-1 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
                                 >
                                   <Reply size={12} />
@@ -1466,7 +1470,7 @@ export function ChatWorkspace({
                                           title={`SynapseStream ${msg.streamEventId}`}
                                           className="font-mono text-[10px] text-[#5B5FC7] dark:text-[#a8acf5]"
                                         >
-                                          ⚡ stream
+                                          {uiCopy("⚡ stream")}
                                         </span>
                                       ) : null}
                                     </div>
@@ -1547,11 +1551,11 @@ export function ChatWorkspace({
                   {mentionCandidates.length > 0 ? (
                     <div
                       role="listbox"
-                      aria-label="Chọn thành viên để tag"
+                      aria-label={uiCopy("Chọn thành viên để tag")}
                       className="absolute bottom-full left-6 z-20 mb-2 w-72 overflow-hidden rounded-lg border border-dx-line bg-dx-surface shadow-lg"
                     >
                       <p className="border-b border-dx-line bg-dx-subtle/40 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-dx-muted">
-                        Tag thành viên cùng tổ chức
+                        {uiCopy("Tag thành viên cùng tổ chức")}
                       </p>
                       {mentionCandidates.map((m) => (
                         <button
@@ -1574,7 +1578,7 @@ export function ChatWorkspace({
                   {replyTo ? (
                     <div className="mb-2 flex items-center justify-between rounded-md border-l-2 border-[#5B5FC7] bg-dx-subtle/60 px-3 py-1.5 text-xs">
                       <span className="truncate text-dx-muted">
-                        Đang trả lời <strong>{replyTo.senderName}</strong>:{' '}
+                        {uiCopy("Đang trả lời")}{" "} <strong>{replyTo.senderName}</strong>:{' '}
                         {stripMarkdownPreview(replyTo.body).slice(0, 80)}
                       </span>
                       <button
@@ -1612,7 +1616,7 @@ export function ChatWorkspace({
                           checked={pinStaged}
                           onChange={(e) => setPinStaged(e.target.checked)}
                         />
-                        Ghim vào Tệp &amp; Chia sẻ
+                        {uiCopy("Ghim vào Tệp & Chia sẻ")}
                       </label>
                     </div>
                   ) : null}
@@ -1620,14 +1624,14 @@ export function ChatWorkspace({
                   {linkPreview ? (
                     <div className="mb-2 flex items-center justify-between rounded-md border border-[#5B5FC7]/30 bg-[#5B5FC7]/5 px-3 py-1.5 text-xs">
                       <span className="font-medium text-[#5B5FC7] dark:text-[#a8acf5]">
-                        Link Preview: {linkPreview.title} ({linkPreview.total ?? 0} bản ghi live)
+                        {uiCopy("Link Preview:")}{" "} {linkPreview.title} ({linkPreview.total ?? 0} {" "}{uiCopy("bản ghi live)")}
                       </span>
                       <button
                         type="button"
                         onClick={() => setLinkPreview(null)}
                         className="text-[11px] text-dx-muted hover:text-dx-fg"
                       >
-                        Ẩn
+                        {uiCopy("Ẩn")}
                       </button>
                     </div>
                   ) : null}
@@ -1648,7 +1652,7 @@ export function ChatWorkspace({
                           }
                         }
                       }}
-                      placeholder="Nhập tin nhắn… Gõ @ để tag đồng đội hoặc dán link SynapseDX để tải bảng live"
+                      placeholder={uiCopy("Nhập tin nhắn… Gõ @ để tag đồng đội hoặc dán link SynapseDX để tải bảng live")}
                       className="block w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13px] text-dx-fg placeholder:text-dx-muted focus:outline-none"
                     />
 
@@ -1669,21 +1673,21 @@ export function ChatWorkspace({
                           onClick={() => fileInputRef.current?.click()}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
                         >
-                          <Paperclip size={13} /> Tệp
+                          <Paperclip size={13} /> {" "}{uiCopy("Tệp")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setLinkModalOpen(true)}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
                         >
-                          <Link2 size={13} /> Link / DX
+                          <Link2 size={13} /> {" "}{uiCopy("Link / DX")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setTableModalOpen(true)}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
                         >
-                          <Table2 size={13} /> Bảng biểu
+                          <Table2 size={13} /> {" "}{uiCopy("Bảng biểu")}
                         </button>
                         <button
                           type="button"
@@ -1693,7 +1697,7 @@ export function ChatWorkspace({
                           }}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
                         >
-                          <AtSign size={13} /> Tag
+                          <AtSign size={13} /> {" "}{uiCopy("Tag")}
                         </button>
                       </div>
 
@@ -1703,10 +1707,10 @@ export function ChatWorkspace({
                           sendMut.isPending || (!draftBody.trim() && stagedAttachments.length === 0)
                         }
                         onClick={() => sendMut.mutate()}
-                        aria-label="Gửi tin nhắn"
+                        aria-label={uiCopy("Gửi tin nhắn")}
                         className="inline-flex items-center gap-1.5 rounded-md bg-[#5B5FC7] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#4F52B2] disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        <Send size={13} /> Gửi
+                        <Send size={13} /> {" "}{uiCopy("Gửi")}
                       </button>
                     </div>
                   </div>
@@ -1720,10 +1724,10 @@ export function ChatWorkspace({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-base font-semibold text-dx-fg">
-                      Bảng tài nguyên được phân bổ
+                      {uiCopy("Bảng tài nguyên được phân bổ")}
                     </h3>
                     <p className="text-xs text-dx-muted">
-                      Nguồn lực, đội cơ động và điểm trú ẩn gắn trực tiếp với chiến dịch.
+                      {uiCopy("Nguồn lực, đội cơ động và điểm trú ẩn gắn trực tiếp với chiến dịch.")}
                     </p>
                   </div>
                   <button
@@ -1731,7 +1735,7 @@ export function ChatWorkspace({
                     onClick={() => setActiveTab('chat')}
                     className="rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                   >
-                    Quay lại Trò chuyện
+                    {uiCopy("Quay lại Trò chuyện")}
                   </button>
                 </div>
                 {sosResourceItems.map((item) => (
@@ -1746,10 +1750,10 @@ export function ChatWorkspace({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-base font-semibold text-dx-fg">
-                      Bảng công việc, EOP &amp; Điều phối liên quan
+                      {uiCopy("Bảng công việc, EOP & Điều phối liên quan")}
                     </h3>
                     <p className="text-xs text-dx-muted">
-                      Kế hoạch EOP, lệnh điều phối 4 mắt (HITL), SITREP và công việc hiện trường.
+                      {uiCopy("Kế hoạch EOP, lệnh điều phối 4 mắt (HITL), SITREP và công việc hiện trường.")}
                     </p>
                   </div>
                   <button
@@ -1757,7 +1761,7 @@ export function ChatWorkspace({
                     onClick={() => setActiveTab('chat')}
                     className="rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                   >
-                    Quay lại Trò chuyện
+                    {uiCopy("Quay lại Trò chuyện")}
                   </button>
                 </div>
                 {sosTaskItems.map((item) => (
@@ -1772,10 +1776,10 @@ export function ChatWorkspace({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-base font-semibold text-dx-fg">
-                      Tệp, Liên kết &amp; Bảng biểu đã chia sẻ
+                      {uiCopy("Tệp, Liên kết & Bảng biểu đã chia sẻ")}
                     </h3>
                     <p className="text-xs text-dx-muted">
-                      Mọi tài liệu được ghim trong cuộc trò chuyện này được đồng bộ trực tiếp qua SynapseDX.
+                      {uiCopy("Mọi tài liệu được ghim trong cuộc trò chuyện này được đồng bộ trực tiếp qua SynapseDX.")}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1784,35 +1788,35 @@ export function ChatWorkspace({
                       onClick={() => fileInputRef.current?.click()}
                       className="inline-flex items-center gap-1.5 rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                     >
-                      <Paperclip size={13} /> Tải tệp lên
+                      <Paperclip size={13} /> {" "}{uiCopy("Tải tệp lên")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setLinkModalOpen(true)}
                       className="inline-flex items-center gap-1.5 rounded-md border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                     >
-                      <Link2 size={13} /> Chia sẻ Link / DX
+                      <Link2 size={13} /> {" "}{uiCopy("Chia sẻ Link / DX")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setTableModalOpen(true)}
                       className="inline-flex items-center gap-1.5 rounded-md bg-[#5B5FC7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
                     >
-                      <Table2 size={13} /> Tạo bảng biểu
+                      <Table2 size={13} /> {" "}{uiCopy("Tạo bảng biểu")}
                     </button>
                   </div>
                 </div>
 
                 {sharedResources.length === 0 ? (
                   <div className="rounded-xl border border-dx-line bg-dx-surface p-8 text-center text-xs text-dx-muted">
-                    Chưa có tài nguyên nào được ghim trong nhóm. Bấm các nút ở trên để ghim tệp, link SynapseDX hoặc bảng biểu.
+                    {uiCopy("Chưa có tài nguyên nào được ghim trong nhóm. Bấm các nút ở trên để ghim tệp, link SynapseDX hoặc bảng biểu.")}
                   </div>
                 ) : (
                   <>
                     {sharedFiles.length > 0 ? (
                       <div className="space-y-2">
                         <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">
-                          Tệp đính kèm ({sharedFiles.length})
+                          {uiCopy("Tệp đính kèm (")}{sharedFiles.length})
                         </h4>
                         <div className="grid gap-2 md:grid-cols-2">
                           {sharedFiles.map((f) => (
@@ -1829,7 +1833,7 @@ export function ChatWorkspace({
                     {sharedLinks.length > 0 ? (
                       <div className="space-y-2">
                         <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">
-                          Liên kết nhanh ({sharedLinks.length})
+                          {uiCopy("Liên kết nhanh (")}{sharedLinks.length})
                         </h4>
                         <div className="grid gap-2 md:grid-cols-2">
                           {sharedLinks.map((l) => (
@@ -1857,7 +1861,7 @@ export function ChatWorkspace({
                     {sharedTables.length > 0 ? (
                       <div className="space-y-4">
                         <h4 className="text-xs font-semibold uppercase tracking-wider text-dx-muted">
-                          Bảng dữ liệu chia sẻ ({sharedTables.length})
+                          {uiCopy("Bảng dữ liệu chia sẻ (")}{sharedTables.length})
                         </h4>
                         {sharedTables.map((t) => (
                           <FullWidthResourceTable key={t.id} item={t} />
@@ -1877,11 +1881,11 @@ export function ChatWorkspace({
         <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[300px] shrink-0 flex-col border-l border-dx-line bg-dx-surface xl:static xl:z-auto xl:w-[300px]">
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-dx-line px-4">
             <span className="text-xs font-bold text-dx-fg">
-              Thành viên ({activeRoom.memberSubjects.length})
+              {uiCopy("Thành viên (")}{activeRoom.memberSubjects.length})
             </span>
             <button
               type="button"
-              aria-label="Đóng danh sách thành viên"
+              aria-label={uiCopy("Đóng danh sách thành viên")}
               onClick={() => setMembersPanelOpen(false)}
               className="rounded p-1 text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
             >
@@ -1899,7 +1903,7 @@ export function ChatWorkspace({
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#5B5FC7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
               >
-                <UserPlus size={13} /> Thêm thành viên
+                <UserPlus size={13} /> {" "}{uiCopy("Thêm thành viên")}
               </button>
             </div>
           ) : null}
@@ -1954,7 +1958,7 @@ export function ChatWorkspace({
       <Modal
         open={Boolean(expandedTable)}
         onClose={() => setExpandedTable(null)}
-        title={expandedTable?.title || 'Bảng dữ liệu'}
+        title={expandedTable?.title || uiCopy("Bảng dữ liệu")}
         wide
       >
         {expandedTable ? (
@@ -1992,7 +1996,7 @@ export function ChatWorkspace({
                   href={expandedTable.href}
                   className="inline-flex items-center gap-1 rounded-md bg-[#5B5FC7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F52B2]"
                 >
-                  Mở trang nguồn <ArrowUpRight size={13} />
+                  {uiCopy("Mở trang nguồn")}{" "} <ArrowUpRight size={13} />
                 </a>
               </div>
             ) : null}
@@ -2004,11 +2008,11 @@ export function ChatWorkspace({
       <Modal
         open={dmModalOpen}
         onClose={() => setDmModalOpen(false)}
-        title="Bắt đầu trò chuyện nội bộ (1-1)"
+        title={uiCopy("Bắt đầu trò chuyện nội bộ (1-1)")}
       >
         <div className="space-y-2">
           <p className="text-xs text-dx-muted">
-            Chọn đồng nghiệp trong cùng tổ chức để mở cuộc trò chuyện:
+            {uiCopy("Chọn đồng nghiệp trong cùng tổ chức để mở cuộc trò chuyện:")}
           </p>
           <div className="max-h-72 space-y-1.5 overflow-y-auto">
             {members.map((m) => (
@@ -2032,28 +2036,28 @@ export function ChatWorkspace({
       </Modal>
 
       {/* Modal: New Group Chat */}
-      <Modal open={groupModalOpen} onClose={() => setGroupModalOpen(false)} title="Tạo nhóm chat mới">
+      <Modal open={groupModalOpen} onClose={() => setGroupModalOpen(false)} title={uiCopy("Tạo nhóm chat mới")}>
         <div className="space-y-3">
           <div>
-            <label className="text-xs font-semibold text-dx-fg">Tên nhóm chat *</label>
+            <label className="text-xs font-semibold text-dx-fg">{uiCopy("Tên nhóm chat *")}</label>
             <input
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="Ví dụ: Tổ trực chiến hạ tầng Hải Châu"
+              placeholder={uiCopy("Ví dụ: Tổ trực chiến hạ tầng Hải Châu")}
               className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-dx-fg">Mô tả ngắn</label>
+            <label className="text-xs font-semibold text-dx-fg">{uiCopy("Mô tả ngắn")}</label>
             <input
               value={newGroupDesc}
               onChange={(e) => setNewGroupDesc(e.target.value)}
-              placeholder="Điều phối hiện trường & chia sẻ dữ liệu trực tiếp"
+              placeholder={uiCopy("Điều phối hiện trường & chia sẻ dữ liệu trực tiếp")}
               className="mt-1 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-dx-fg">Thành viên tham gia</label>
+            <label className="text-xs font-semibold text-dx-fg">{uiCopy("Thành viên tham gia")}</label>
             <div className="mt-1 max-h-48 space-y-1 overflow-y-auto rounded-lg border border-dx-line p-2">
               {members.map((m) => (
                 <label
@@ -2078,7 +2082,7 @@ export function ChatWorkspace({
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setGroupModalOpen(false)}>
-              Hủy
+              {uiCopy("Hủy")}
             </Button>
             <Button
               variant="primary"
@@ -2092,7 +2096,7 @@ export function ChatWorkspace({
                 })
               }
             >
-              Tạo nhóm
+              {uiCopy("Tạo nhóm")}
             </Button>
           </div>
         </div>
@@ -2102,7 +2106,7 @@ export function ChatWorkspace({
       <Modal
         open={addMemberOpen}
         onClose={() => setAddMemberOpen(false)}
-        title="Thêm thành viên vào nhóm"
+        title={uiCopy("Thêm thành viên vào nhóm")}
       >
         <div className="space-y-3">
           <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-dx-line p-2">
@@ -2125,21 +2129,21 @@ export function ChatWorkspace({
                   />
                   <span>{friendlyDisplayName(m, m.subject)}</span>
                   {m.email ? <span className="text-[10px] text-dx-muted">({m.email})</span> : null}
-                  {already ? <span className="text-[10px] text-dx-muted">(Đã trong nhóm)</span> : null}
+                  {already ? <span className="text-[10px] text-dx-muted">{uiCopy("(Đã trong nhóm)")}</span> : null}
                 </label>
               );
             })}
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setAddMemberOpen(false)}>
-              Đóng
+              {uiCopy("Đóng")}
             </Button>
             <Button
               variant="primary"
               disabled={selectedSubs.length === 0 || addMembersMut.isPending}
               onClick={() => addMembersMut.mutate()}
             >
-              Thêm thành viên
+              {uiCopy("Thêm thành viên")}
             </Button>
           </div>
         </div>
@@ -2149,12 +2153,12 @@ export function ChatWorkspace({
       <Modal
         open={linkModalOpen}
         onClose={() => setLinkModalOpen(false)}
-        title="Chia sẻ Link hoặc Tài nguyên SynapseDX"
+        title={uiCopy("Chia sẻ Link hoặc Tài nguyên SynapseDX")}
       >
         <div className="space-y-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
-              Chọn nhanh bảng tài nguyên sống
+              {uiCopy("Chọn nhanh bảng tài nguyên sống")}
             </p>
             <div className="mt-1.5 grid gap-1.5">
               {LINK_PRESETS.map((p) => (
@@ -2165,14 +2169,14 @@ export function ChatWorkspace({
                   className="flex items-center justify-between rounded-lg border border-dx-line px-3 py-2 text-left text-xs font-medium text-dx-fg hover:bg-dx-subtle"
                 >
                   <span>{p.label}</span>
-                  <span className="text-[10px] text-[#5B5FC7]">+ Đính kèm &amp; Tải live</span>
+                  <span className="text-[10px] text-[#5B5FC7]">{uiCopy("+ Đính kèm & Tải live")}</span>
                 </button>
               ))}
             </div>
           </div>
           <div className="border-t border-dx-line pt-3">
             <label className="text-xs font-semibold text-dx-fg">
-              Hoặc dán link SynapseDX / link ngoài
+              {uiCopy("Hoặc dán link SynapseDX / link ngoài")}
             </label>
             <input
               value={linkUrlInput}
@@ -2183,15 +2187,15 @@ export function ChatWorkspace({
             <input
               value={linkTitleInput}
               onChange={(e) => setLinkTitleInput(e.target.value)}
-              placeholder="Tiêu đề hiển thị (tùy chọn)"
+              placeholder={uiCopy("Tiêu đề hiển thị (tùy chọn)")}
               className="mt-2 w-full rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs text-dx-fg"
             />
             <div className="mt-3 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => void handleConfirmLinkShare(true)}>
-                Ghim vào Tệp &amp; Chia sẻ
+                {uiCopy("Ghim vào Tệp & Chia sẻ")}
               </Button>
               <Button variant="primary" onClick={() => void handleConfirmLinkShare(false)}>
-                Đính kèm vào tin nhắn
+                {uiCopy("Đính kèm vào tin nhắn")}
               </Button>
             </div>
           </div>
@@ -2199,10 +2203,10 @@ export function ChatWorkspace({
       </Modal>
 
       {/* Modal: Share Custom Table */}
-      <Modal open={tableModalOpen} onClose={() => setTableModalOpen(false)} title="Chèn & chia sẻ Bảng biểu">
+      <Modal open={tableModalOpen} onClose={() => setTableModalOpen(false)} title={uiCopy("Chèn & chia sẻ Bảng biểu")}>
         <div className="space-y-3">
           <div>
-            <label className="text-xs font-semibold text-dx-fg">Tiêu đề bảng</label>
+            <label className="text-xs font-semibold text-dx-fg">{uiCopy("Tiêu đề bảng")}</label>
             <input
               value={tableTitleInput}
               onChange={(e) => setTableTitleInput(e.target.value)}
@@ -2211,7 +2215,7 @@ export function ChatWorkspace({
           </div>
           <div>
             <label className="text-xs font-semibold text-dx-fg">
-              Dữ liệu CSV (dòng đầu là tên cột)
+              {uiCopy("Dữ liệu CSV (dòng đầu là tên cột)")}
             </label>
             <textarea
               rows={5}
@@ -2222,10 +2226,10 @@ export function ChatWorkspace({
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setTableModalOpen(false)}>
-              Hủy
+              {uiCopy("Hủy")}
             </Button>
             <Button variant="primary" onClick={handleConfirmTableShare}>
-              Chèn bảng &amp; Ghim
+              {uiCopy("Chèn bảng & Ghim")}
             </Button>
           </div>
         </div>

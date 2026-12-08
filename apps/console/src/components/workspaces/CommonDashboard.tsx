@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Common workspace dashboard: pure automation metrics, task/HITL execution, and H-P-D-I workflow graph. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -122,6 +123,7 @@ function Stat({
 }
 
 export function CommonDashboard({ product }: { product?: string }) {
+  const uiCopy = useWorkspaceText();
   const { lang } = useI18n();
   const isVi = lang === "vi";
   const navigate = useNavigate();
@@ -252,13 +254,13 @@ export function CommonDashboard({ product }: { product?: string }) {
     data.projects.total === 0;
 
   return (
-    <section aria-label="Common workspace dashboard" className="space-y-4">
+    <section aria-label={uiCopy("Common workspace dashboard")} className="space-y-4">
       <Card className="overflow-hidden p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.16em] text-teal-600">
               <Sparkles size={12} />
-              Common workspace · Mô hình H-P-D-I
+              {uiCopy("Common workspace · Mô hình H-P-D-I")}
             </p>
             <h2 className="mt-1.5 text-xl font-semibold tracking-tight">
               {isVi
@@ -277,13 +279,13 @@ export function CommonDashboard({ product }: { product?: string }) {
               variant="ghost"
               disabled={overview.isFetching}
               onClick={() => void overview.refetch()}
-              aria-label="Refresh dashboard"
+              aria-label={uiCopy("Refresh dashboard")}
             >
               <RefreshCw
                 size={14}
                 className={overview.isFetching ? "animate-spin" : ""}
               />
-              {isVi ? "Làm mới" : "Refresh"}
+              {isVi ? uiCopy("Làm mới") : uiCopy("Refresh")}
             </Button>
             {isEmpty ? (
               <Button
@@ -331,7 +333,7 @@ export function CommonDashboard({ product }: { product?: string }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-2 text-sm font-semibold text-teal-900 dark:text-teal-100">
                     <Bot size={16} />
-                    <span>[I] Tự động hoá Quy trình & AI</span>
+                    <span>{uiCopy("[I] Tự động hoá Quy trình & AI")}</span>
                   </p>
                   <p className="text-2xl font-bold tabular-nums text-teal-700 dark:text-teal-300">
                     {pureAutomationPct}%
@@ -339,9 +341,9 @@ export function CommonDashboard({ product }: { product?: string }) {
                 </div>
                 <Bar value={pureAutomationPct} tone="bg-teal-500" />
                 <p className="mt-2 text-xs text-teal-800 dark:text-teal-200">
-                  {data.processes.completed}/{data.processes.instances} quy trình tự động hoàn tất ·{" "}
-                  {data.ocr.autoFields}/{data.ocr.fields} trường OCR tự động{" "}
-                  <span className="opacity-80">(không gộp công việc thủ công)</span>
+                  {data.processes.completed}/{data.processes.instances} {" "}{uiCopy("quy trình tự động hoàn tất ·")}{" "}
+                  {data.ocr.autoFields}/{data.ocr.fields} {" "}{uiCopy("trường OCR tự động")}{" "}
+                  <span className="opacity-80">{uiCopy("(không gộp công việc thủ công)")}</span>
                 </p>
               </div>
 
@@ -349,7 +351,7 @@ export function CommonDashboard({ product }: { product?: string }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-2 text-sm font-semibold text-indigo-950 dark:text-indigo-100">
                     <CheckCircle2 size={16} />
-                    <span>[H] Tiến độ Công việc & Phê duyệt HITL</span>
+                    <span>{uiCopy("[H] Tiến độ Công việc & Phê duyệt HITL")}</span>
                   </p>
                   <p className="text-2xl font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
                     {data.tasks.completionPct}%
@@ -357,9 +359,9 @@ export function CommonDashboard({ product }: { product?: string }) {
                 </div>
                 <Bar value={data.tasks.completionPct} tone="bg-indigo-500" />
                 <p className="mt-2 text-xs text-indigo-900 dark:text-indigo-200">
-                  {data.tasks.done}/{data.tasks.total} công việc hoàn thành ·{" "}
-                  {data.tasks.doing} đang xử lý ·{" "}
-                  {data.approvals.decided}/{data.approvals.total} phê duyệt 4 mắt đã xử lý
+                  {data.tasks.done}/{data.tasks.total} {" "}{uiCopy("công việc hoàn thành ·")}{" "}
+                  {data.tasks.doing} {" "}{uiCopy("đang xử lý ·")}{" "}
+                  {data.approvals.decided}/{data.approvals.total} {" "}{uiCopy("phê duyệt 4 mắt đã xử lý")}
                 </p>
               </div>
             </div>
@@ -368,7 +370,7 @@ export function CommonDashboard({ product }: { product?: string }) {
               <Stat
                 icon={CheckCircle2}
                 lane="H"
-                label={isVi ? "Công việc (Thủ công)" : "Tasks (Human)"}
+                label={isVi ? uiCopy("Công việc (Thủ công)") : uiCopy("Tasks (Human)")}
                 value={`${data.tasks.done}/${data.tasks.total}`}
                 sub={`${data.tasks.mine} việc của bạn · ${data.tasks.doing} đang làm`}
                 pct={data.automation.taskCompletionPct}
@@ -378,7 +380,7 @@ export function CommonDashboard({ product }: { product?: string }) {
               <Stat
                 icon={BarChart3}
                 lane="P"
-                label={isVi ? "Quy trình số" : "Workflow Runs"}
+                label={isVi ? uiCopy("Quy trình số") : uiCopy("Workflow Runs")}
                 value={`${data.processes.completed}/${data.processes.instances}`}
                 sub={`${data.processes.running} đang chạy · ${data.projects.total} dự án`}
                 pct={data.automation.processCompletionPct}
@@ -388,7 +390,7 @@ export function CommonDashboard({ product }: { product?: string }) {
               <Stat
                 icon={FileCheck}
                 lane="P"
-                label={isVi ? "Phê duyệt HITL" : "HITL Approvals"}
+                label={isVi ? uiCopy("Phê duyệt HITL") : uiCopy("HITL Approvals")}
                 value={`${data.approvals.decided}/${data.approvals.total}`}
                 sub={`${data.approvals.pending} hồ sơ đang chờ duyệt 4 mắt`}
                 pct={data.automation.approvalThroughputPct}
@@ -398,7 +400,7 @@ export function CommonDashboard({ product }: { product?: string }) {
               <Stat
                 icon={ScanText}
                 lane="I"
-                label={isVi ? "OCR Tự động" : "Automated OCR"}
+                label={isVi ? uiCopy("OCR Tự động") : uiCopy("Automated OCR")}
                 value={`${data.ocr.autoFields}/${data.ocr.fields}`}
                 sub={`${data.ocr.jobs} jobs trích xuất · ${data.inbox.unread} tin chưa đọc`}
                 pct={data.automation.ocrAutoPct}
@@ -423,10 +425,10 @@ export function CommonDashboard({ product }: { product?: string }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
                   <GitBranch size={14} className="text-teal-600" />
-                  Đồ thị Vận hành Vòng kín H-P-D-I (Phi tuyến · Điều phối · Phê duyệt · AI Feedback)
+                  {uiCopy("Đồ thị Vận hành Vòng kín H-P-D-I (Phi tuyến · Điều phối · Phê duyệt · AI Feedback)")}
                 </span>
                 <span className="text-[11px] text-dx-muted">
-                  Nhấp từng khối để mở đúng phân hệ · Không còn điểm nghẽn Inbox
+                  {uiCopy("Nhấp từng khối để mở đúng phân hệ · Không còn điểm nghẽn Inbox")}
                 </span>
               </div>
               <div className="mt-3 overflow-x-auto">
@@ -518,7 +520,7 @@ export function CommonDashboard({ product }: { product?: string }) {
                     })}
                     <rect x={486} y={230} width={224} height={20} rx={10} fill="#f5f3ff" stroke="#c4b5fd" />
                     <text x={598} y={244} textAnchor="middle" fontSize={10} fontWeight={700} fill="#6d28d9">
-                      ↺ AI gợi ý duyệt &amp; tự động hoá quy trình
+                      {uiCopy("↺ AI gợi ý duyệt & tự động hoá quy trình")}
                     </text>
                   </svg>
 

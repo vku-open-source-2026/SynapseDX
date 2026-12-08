@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../lib/workspace-copy";
 import { ThreadWorkspace } from "../components/workspaces/ThreadWorkspace";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearch, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -53,55 +54,58 @@ import { Card, EmptyState, Skeleton } from "../components/ui";
 import { useAuthStore } from "../stores/authStore";
 import { useToastStore } from "../stores/toastStore";
 import { fetchInstalled, fetchWorkspaceAccess } from "../lib/workspacesApi";
-import { formatEnumLabel, formatWorkspaceNavLabel } from "../lib/lcdpFormat";
+import { formatWorkspaceNavLabel } from "../lib/lcdpFormat";
 import { cn } from "../lib/utils";
 import { useI18n, useAdminT } from "../lib/i18n-context";
 import { hasManagementAccess } from "../lib/landing";
+import { localizeProductWorkspace, workspaceText } from "../lib/workspace-copy";
+import { workspaceRoleLabel } from "../lib/lcdpFormat";
 import { useOverlayFocus } from "../lib/useOverlayFocus";
 
 const APPS: Record<
   "city" | "sos",
   {
     name: string;
-    label: string;
+    label: readonly [string, string];
     icon: WorkspaceIconName;
     color: string;
     ink: string;
-    intro: string;
-    description: string;
+    intro: readonly [string, string];
+    description: readonly [string, string];
   }
 > = {
   city: {
     name: "SynapseCity",
-    label: "Infrastructure operations",
+    label: ["Vận hành hạ tầng đô thị", "Infrastructure operations"] as const,
     icon: APP_WORKSPACE_ICONS.city,
     color: "bg-teal-500",
     ink: "text-teal-600",
-    intro: "A city that keeps moving.",
+    intro: ["Vận hành hạ tầng đô thị", "A city that keeps moving."] as const,
     description:
-      "Infrastructure, field work and the people who keep it running.",
+      ["Theo dõi tài sản, xử lý sự cố và phối hợp công việc hiện trường.", "Infrastructure, field work and the people who keep it running."] as const,
   },
   sos: {
     name: "SynapseCity SOS",
-    label: "Emergency operations",
+    label: ["Vận hành ứng phó khẩn cấp", "Emergency operations"] as const,
     icon: APP_WORKSPACE_ICONS.sos,
     color: "bg-orange-500",
     ink: "text-orange-600",
-    intro: "Every decision, coordinated.",
+    intro: ["Điều phối ứng phó khẩn cấp", "Every decision, coordinated."] as const,
     description:
-      "A shared operational picture for your emergency response team.",
+      ["Theo dõi tình hình chung và phối hợp các đội ứng phó.", "A shared operational picture for your emergency response team."] as const,
   },
 };
 
 const ORGANIZATION_THEME = {
   name: "Workspace",
-  label: "Không gian tổ chức",
+  label: ["Không gian tổ chức", "Organization workspace"] as const,
   icon: "layers" as WorkspaceIconName,
   color: "bg-indigo-600",
   ink: "text-indigo-600",
 };
 export function WorkspacePage() {
-  const { m } = useI18n();
+  const uiCopy = useWorkspaceText();
+  const { m, lang } = useI18n();
   const t = useAdminT();
   const navigate = useNavigate(),
     search = useSearch({ from: "/workspace" });
@@ -167,7 +171,11 @@ export function WorkspacePage() {
     staleTime: 15_000,
   });
   const chatUnread = chatSummary.data?.totalUnread || 0;
-  const pages = (installed.data || []).filter((page) => page.product === app);
+  const localizedPages = useMemo(
+    () => (installed.data || []).map(page => localizeProductWorkspace(page, lang)),
+    [installed.data, lang],
+  );
+  const pages = localizedPages.filter((page) => page.product === app);
   const common = pages.find((page) => page.slug === `${app}-common-workspace`);
   const page = search.page
     ? pages.find((page) => page.slug === search.page)
@@ -204,10 +212,10 @@ export function WorkspacePage() {
   const isDssView = currentSection === "dss" && !search.page;
   const dssHref = activeApp ? `/workspace?product=${activeApp}&section=dss` : "/workspace?section=dss";
   const organizationTools = [
-    { id: "chat", label: "Chat nhóm", icon: "message-square", permission: "chat" },
-    { id: "drive", label: "Kho tài liệu P.A.R.A", icon: "folder-open", permission: "drive" },
-    { id: "multitask", label: "Bảng công việc theo dataset", icon: "clipboard-check", permission: "tasks" },
-    { id: "dss", label: "Điều hành DSS", icon: "bar-chart", permission: "reports" },
+    { id: "chat", label: t("Chat nhóm", "Team chat"), icon: "message-square", permission: "chat" },
+    { id: "drive", label: t("Kho tài liệu P.A.R.A", "P.A.R.A library"), icon: "folder-open", permission: "drive" },
+    { id: "multitask", label: t("Bảng công việc theo dataset", "Dataset task board"), icon: "clipboard-check", permission: "tasks" },
+    { id: "dss", label: t("Điều hành DSS", "DSS overview"), icon: "bar-chart", permission: "reports" },
   ] as const;
   const organizationCatalog = MODULE_CATALOG.filter(module => module.id !== "chat" && module.id !== "drive");
   const organizationTool = organizationTools.find(tool =>
@@ -220,8 +228,8 @@ export function WorkspacePage() {
   );
   const theme = activeApp ? APPS[activeApp] : ORGANIZATION_THEME;
   const sectionLabel = isOrganizationView
-    ? organizationTool?.label || selectedModule?.label || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
-    : isThreadView ? threadsLabel : isDssView ? "Điều hành DSS" : isChatView ? "Chat & Hộp thư" : isDriveView ? "Kho tài liệu P.A.R.A" : isMultitaskView ? "Bảng công việc theo dataset" : selectedModule?.label || page?.name || "Overview";
+    ? organizationTool?.label || (selectedModule ? workspaceText(selectedModule.label, lang) : undefined) || (search.page || currentSection ? "Trang không khả dụng" : "Trang chủ")
+    : isThreadView ? threadsLabel : isDssView ? t("Điều hành DSS", "DSS overview") : isChatView ? t("Trò chuyện và hộp thư", "Chat & inbox") : isDriveView ? t("Kho tài liệu P.A.R.A", "P.A.R.A library") : isMultitaskView ? t("Bảng công việc theo dataset", "Dataset task board") : (selectedModule ? workspaceText(selectedModule.label, lang) : undefined) || page?.name || t("Tổng quan", "Overview");
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [activeApp, search.page, currentSection]);
@@ -277,13 +285,13 @@ export function WorkspacePage() {
     return (
       <main className="mx-auto max-w-2xl p-8">
         <EmptyState
-          title="Workspace unavailable"
+          title={t("Không thể mở không gian làm việc", "Workspace unavailable")}
           message={access.error.message}
         />
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-          <button className="text-teal-600" onClick={() => void access.refetch()}>Try again</button>
-          <button className="text-teal-600" onClick={() => void logout()}>Sign in again</button>
-          <a className="text-dx-muted" href="/">Back to catalog</a>
+          <button className="text-teal-600" onClick={() => void access.refetch()}>{t("Thử lại", "Try again")}</button>
+          <button className="text-teal-600" onClick={() => void logout()}>{t("Đăng nhập lại", "Sign in again")}</button>
+          <a className="text-dx-muted" href="/">{t("Về danh mục", "Back to catalog")}</a>
         </div>
       </main>
     );
@@ -291,11 +299,13 @@ export function WorkspacePage() {
     return (
       <main className="mx-auto mt-20 max-w-xl p-8">
         <ShieldCheck className="mb-4 text-teal-600" size={30} />
-        <h1 className="text-2xl font-semibold">App access required</h1>
+        <h1 className="text-2xl font-semibold">{t("Cần quyền truy cập ứng dụng", "App access required")}</h1>
         <p className="mt-3 text-sm leading-6 text-dx-muted">
-          Your account has no membership in this app. Ask your organization
-          administrator to grant access to the correct app.
+          {t("Tài khoản của bạn chưa là thành viên của ứng dụng này. Nhờ quản trị viên tổ chức cấp quyền cho đúng ứng dụng.", "Your account has no membership in this app. Ask your organization administrator to grant access.")}
         </p>
+        {activeApp && <Link className="mt-4 inline-block text-dx-accent underline" to="/wiki/$product" params={{ product: activeApp }}>
+          {t("Đọc wiki hướng dẫn", "Read the user guide wiki")}
+        </Link>}
         <div className="mt-5 flex gap-3">
           {apps.map((item) => (
             <button
@@ -303,14 +313,14 @@ export function WorkspacePage() {
               onClick={() => go(item)}
               className="rounded-lg border border-dx-line px-4 py-2 text-sm"
             >
-              Open {APPS[item].name}
+              {t(`Mở ${APPS[item].name}`, `Open ${APPS[item].name}`)}
             </button>
           ))}
           <button
             onClick={() => void logout()}
             className="text-sm text-dx-muted"
           >
-            Sign out
+            {t("Đăng xuất", "Sign out")}
           </button>
         </div>
       </main>
@@ -354,7 +364,7 @@ export function WorkspacePage() {
               onClick={() => go(undefined)}
               className="flex w-full items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1.5 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
             >
-              <ChevronLeft size={13} /> Về không gian tổ chức
+              <ChevronLeft size={13} /> {" "}{uiCopy("Về không gian tổ chức")}
             </button>
           ) : null}
           {activeApp ? (
@@ -375,7 +385,7 @@ export function WorkspacePage() {
                 <span className="min-w-0 flex-1">
                   <span className="block text-xs font-semibold">{theme.name}</span>
                   <span className="mt-1 block text-[10px] text-dx-muted">
-                    {theme.label}
+                    {t(theme.label[0], theme.label[1])}
                   </span>
                 </span>
                 {apps.length > 1 ? <ChevronDown size={14} /> : null}
@@ -402,20 +412,20 @@ export function WorkspacePage() {
           ) : null}
         </div>
         <nav
-          aria-label="App navigation"
+          aria-label={t("Điều hướng ứng dụng", "App navigation")}
           className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-2.5"
         >
           {isOrganizationView ? (
             <>
               <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Không gian tổ chức
+                {uiCopy("Không gian tổ chức")}
               </p>
               <WorkspaceSidebarItem
                 active={!currentSection && !search.page}
                 href="/workspace"
                 icon="layout-dashboard"
                 itemKey="view:overview"
-                label="Trang chủ"
+                label={uiCopy("Trang chủ")}
                 onEditIcon={(target) => setIconEditor(target)}
                 onSelect={() => go(undefined)}
                 product="dx"
@@ -439,7 +449,7 @@ export function WorkspacePage() {
               ))}
               <div className="mx-2.5 my-1.5 border-t border-dx-line" />
               <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Năng lực H-P-D-I
+                {uiCopy("Năng lực H-P-D-I")}
               </p>
               {organizationCatalog.map(mod => (
                 <WorkspaceSidebarItem
@@ -449,7 +459,7 @@ export function WorkspacePage() {
                   href={`/workspace?section=${encodeURIComponent(mod.id)}`}
                   icon={mod.icon}
                   itemKey={`section:${mod.id}`}
-                  label={mod.label}
+                  label={workspaceText(mod.label, lang)}
                   onEditIcon={setIconEditor}
                   onSelect={() => go(undefined, undefined, mod.id)}
                   product="dx"
@@ -460,7 +470,7 @@ export function WorkspacePage() {
                 <>
                   <div className="mx-2.5 my-1.5 border-t border-dx-line" />
                   <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                    Ứng dụng Tầng 3
+                    {uiCopy("Ứng dụng Tầng 3")}
                   </p>
                   {apps.map((tier3) => (
                     <WorkspaceSidebarItem
@@ -482,14 +492,14 @@ export function WorkspacePage() {
           ) : (
             <>
               <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Operations
+                {t("Vận hành", "Operations")}
               </p>
               <WorkspaceSidebarItem
                 active={!search.page && !currentSection}
                 href={`/workspace?product=${encodeURIComponent(activeApp!)}`}
                 icon={defaultWorkspaceIcon("view:overview", activeApp!)}
                 itemKey="view:overview"
-                label="Overview"
+                label={t("Tổng quan", "Overview")}
                 onEditIcon={(target) => setIconEditor(target)}
                 onSelect={() => go(activeApp)}
                 product={activeApp!}
@@ -543,7 +553,7 @@ export function WorkspacePage() {
                       <>
                         <div className="mx-2.5 my-1.5 border-t border-dx-line" />
                         <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                          {activeApp === "sos" ? "Hậu cần & Tương trợ" : "Tài sản & Dữ liệu"}
+                          {activeApp === "sos" ? t("Hậu cần và tương trợ", "Logistics & mutual aid") : t("Tài sản và dữ liệu", "Assets & data")}
                         </p>
                         {secondaryPages.map(renderPageItem)}
                       </>
@@ -553,7 +563,7 @@ export function WorkspacePage() {
               })()}
               <div className="mx-2.5 my-1.5 border-t border-dx-line" />
               <p className="px-2.5 pb-1 text-[9px] font-semibold uppercase tracking-[.18em] text-dx-muted">
-                Không gian chung (H-P-D-I)
+                {t("Không gian chung (H-P-D-I)", "Shared workspace (H-P-D-I)")}
               </p>
               <WorkspaceSidebarItem
                 active={isChatView}
@@ -561,7 +571,7 @@ export function WorkspacePage() {
                 href={`/workspace?product=${encodeURIComponent(activeApp!)}&section=chat`}
                 icon={defaultWorkspaceIcon("section:chat", activeApp!)}
                 itemKey="section:chat"
-                label="Chat & Hộp thư"
+                label={t("Trò chuyện và hộp thư", "Chat & inbox")}
                 onEditIcon={(target) => setIconEditor(target)}
                 onSelect={() => go(activeApp, undefined, "chat")}
                 product={activeApp!}
@@ -572,7 +582,7 @@ export function WorkspacePage() {
                 href={`/workspace?product=${encodeURIComponent(activeApp!)}&section=drive`}
                 icon={defaultWorkspaceIcon("section:drive", activeApp!)}
                 itemKey="section:drive"
-                label="Kho tài liệu P.A.R.A"
+                label={t("Kho tài liệu P.A.R.A", "P.A.R.A library")}
                 onEditIcon={(target) => setIconEditor(target)}
                 onSelect={() => go(activeApp, undefined, "drive")}
                 product={activeApp!}
@@ -588,7 +598,7 @@ export function WorkspacePage() {
                 href={dssHref}
                 icon="bar-chart"
                 itemKey="section:dss"
-                label="Điều hành DSS"
+                label={t("Điều hành DSS", "DSS overview")}
                 onEditIcon={setIconEditor}
                 onSelect={() => go(activeApp, undefined, "dss")}
                 product={activeApp!}
@@ -601,7 +611,7 @@ export function WorkspacePage() {
                     href={`/workspace?product=${encodeURIComponent(activeApp!)}&page=${encodeURIComponent(common.slug)}`}
                     icon={defaultWorkspaceIcon(`page:${common.slug}`, activeApp!)}
                     itemKey={`page:${common.slug}`}
-                    label="Common workspace"
+                    label={t("Không gian chung", "Common workspace")}
                     onEditIcon={(target) => setIconEditor(target)}
                     onSelect={() => go(activeApp, common.slug)}
                     product={activeApp!}
@@ -629,7 +639,7 @@ export function WorkspacePage() {
                       icon={defaultWorkspaceIcon(`section:${module.id}`, activeApp!)}
                       indent
                       itemKey={`section:${module.id}`}
-                      label={module.label}
+                      label={workspaceText(module.label, lang)}
                       onEditIcon={(target) => setIconEditor(target)}
                       onSelect={() => go(activeApp, common.slug, module.id)}
                       product={activeApp!}
@@ -641,7 +651,7 @@ export function WorkspacePage() {
                 <>
                   <WorkspaceSidebarItem active={false} href={'/workspace?product=' + app + '&page=' + commonSlug + '&section=threads'}
                     icon={defaultWorkspaceIcon('page:' + commonSlug, app)} itemKey={'page:' + commonSlug}
-                    label="Common workspace" onEditIcon={setIconEditor} onSelect={() => go(activeApp, commonSlug, "threads")} product={activeApp!} userKey={iconUserKey} />
+                    label={t("Không gian chung", "Common workspace")} onEditIcon={setIconEditor} onSelect={() => go(activeApp, commonSlug, "threads")} product={activeApp!} userKey={iconUserKey} />
                   <WorkspaceSidebarItem active={isThreadView} href={'/workspace?product=' + app + '&page=' + commonSlug + '&section=threads'}
                     icon="message-square" indent itemKey="section:threads" label={threadsLabel} onEditIcon={setIconEditor}
                     onSelect={() => go(activeApp, commonSlug, "threads")} product={activeApp!} userKey={iconUserKey} />
@@ -655,7 +665,7 @@ export function WorkspacePage() {
             <>
               <a href="/admin" className="workspace-nav-item">
                 <ShieldCheck size={15} />
-                Administration
+                {t("Quản trị", "Administration")}
                 <ArrowUpRight size={12} className="ml-auto" />
               </a>
               {page ? (
@@ -665,15 +675,20 @@ export function WorkspacePage() {
                   className="workspace-nav-item"
                 >
                   <ArrowUpRight size={15} />
-                  Edit in Studio
+                  {t("Chỉnh sửa trong Studio", "Edit in Studio")}
                 </Link>
               ) : null}
             </>
           ) : null}
-          <Link to="/docs" className="workspace-nav-item">
-            <CircleHelp size={15} />
-            Help & documentation
-          </Link>
+          {activeApp ? (
+            <Link to="/wiki/$product" params={{ product: activeApp }} className="workspace-nav-item">
+              <CircleHelp size={15} /> {t("Wiki hướng dẫn", "User guide wiki")}
+            </Link>
+          ) : (
+            <Link to="/docs" className="workspace-nav-item">
+              <CircleHelp size={15} /> {t("Trợ giúp và tài liệu", "Help & documentation")}
+            </Link>
+          )}
           <div className="mt-2 flex items-center gap-2 rounded-xl bg-dx-subtle/70 p-3">
             <span
               className={cn(
@@ -687,16 +702,16 @@ export function WorkspacePage() {
               <p className="truncate text-[11px] font-semibold">
                 {context?.user?.displayName ||
                   context?.user?.email ||
-                  "Your account"}
+                  t("Tài khoản của bạn", "Your account")}
               </p>
               <p className="mt-0.5 text-[9px] text-dx-muted">
                 {(access.data?.productRoles[app] || [])
-                  .map(formatEnumLabel)
+                  .map(role => workspaceRoleLabel(role, lang))
                   .join(" · ")}
               </p>
             </div>
             <button
-              aria-label="Sign out"
+              aria-label={t("Đăng xuất", "Sign out")}
               onClick={() => void logout()}
             >
               <LogOut size={14} className="text-dx-muted" />
@@ -738,13 +753,13 @@ export function WorkspacePage() {
                 )}
               />
               {installed.isError
-                ? "Connection issue"
+                ? t("Lỗi kết nối", "Connection issue")
                 : installed.isFetching
-                  ? "Updating"
-                  : "Workspace ready"}
+                  ? t("Đang cập nhật", "Updating")
+                  : t("Không gian làm việc đã sẵn sàng", "Workspace ready")}
             </span>
             <button
-              aria-label="Refresh workspace"
+              aria-label={t("Làm mới không gian làm việc", "Refresh workspace")}
               onClick={() => {
                 void installed.refetch();
                 void access.refetch();
@@ -778,15 +793,15 @@ export function WorkspacePage() {
               <Card className="p-6">
                 <p role="alert">{installed.error.message}</p>
                 <button onClick={() => void installed.refetch()}>
-                  Try again
+                  {t("Thử lại", "Try again")}
                 </button>
               </Card>
             </div>
           ) : unavailableOrganizationSection || (isDssView && !canOpenDss) ? (
             <EmptyState
-              title="Không thể mở mục này"
-              message="Trang này không tồn tại hoặc tài khoản của bạn chưa có quyền truy cập."
-              action={<button type="button" className="font-semibold text-indigo-600 dark:text-indigo-400" onClick={() => go()}>Về trang chủ</button>}
+              title={uiCopy("Không thể mở mục này")}
+              message={uiCopy("Trang này không tồn tại hoặc tài khoản của bạn chưa có quyền truy cập.")}
+              action={<button type="button" className="font-semibold text-indigo-600 dark:text-indigo-400" onClick={() => go()}>{uiCopy("Về trang chủ")}</button>}
             />
           ) : isThreadView && threadsEnabled && activeApp ? (
             <ThreadWorkspace
@@ -823,7 +838,7 @@ export function WorkspacePage() {
             />
           ) : isDssView && canOpenDss ? (
             <>
-              <h1 className="text-2xl font-semibold tracking-tight">Điều hành DSS</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">{t("Điều hành DSS", "DSS overview")}</h1>
               <ExecutiveDssDashboard
                 key={JSON.stringify([scope, app])}
                 compact
@@ -855,8 +870,8 @@ export function WorkspacePage() {
             />
           ) : search.page && !page ? (
             <EmptyState
-              title="Page unavailable"
-              message="This page is not installed for your app or your role cannot access it."
+              title={t("Không thể mở trang", "Page unavailable")}
+              message={t("Trang này chưa được cài hoặc vai trò của bạn chưa được cấp quyền.", "This page is not installed for your app or your role cannot access it.")}
             />
           ) : selectedModule &&
             (isOrganizationView ||
@@ -866,7 +881,7 @@ export function WorkspacePage() {
             <>
               <div>
                 <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-                  {selectedModule.label}
+                  {workspaceText(selectedModule.label, lang)}
                 </h1>
               </div>
               <CapabilityModule
@@ -880,11 +895,11 @@ export function WorkspacePage() {
               (widget) => widget.section === (search.section || search.module),
             ) ? (
             <EmptyState
-              title="Tool unavailable"
-              message="This tool is not part of the Common workspace installed for your app."
+              title={t("Không thể mở công cụ", "Tool unavailable")}
+              message={t("Không gian chung của ứng dụng chưa cài công cụ này.", "This tool is not part of the Common workspace installed for your app.")}
             />
           ) : page ? (
-            <InstalledPluginsContext.Provider value={installed.data || []}>
+            <InstalledPluginsContext.Provider value={localizedPages}>
               <WorkspaceNavigation.Provider
                 value={pages.map((item) => item.slug)}
               >
@@ -906,7 +921,7 @@ export function WorkspacePage() {
                   widgets={page.widgets}
                   installedId={page.id}
                   role={(access.data?.productRoles[app] || [])
-                    .map(formatEnumLabel)
+                    .map(role => workspaceRoleLabel(role, lang))
                     .join(" · ")}
                 />
               </WorkspaceNavigation.Provider>
@@ -915,17 +930,17 @@ export function WorkspacePage() {
             <>
               <section className="relative overflow-hidden rounded-2xl bg-[#132b35] p-7 text-white sm:p-9">
                 <span className="text-[10px] font-semibold uppercase tracking-[.18em] text-teal-300">
-                  {theme.label}
+                  {t(theme.label[0], theme.label[1])}
                 </span>
                 <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-                  {activeApp ? APPS[activeApp].intro : theme.name}
+                  {activeApp ? t(APPS[activeApp].intro[0], APPS[activeApp].intro[1]) : theme.name}
                 </h1>
                 <p className="mt-3 max-w-xl text-sm leading-6 text-slate-300">
-                  {activeApp ? APPS[activeApp].description : theme.label}
+                  {activeApp ? t(APPS[activeApp].description[0], APPS[activeApp].description[1]) : t(theme.label[0], theme.label[1])}
                 </p>
                 <div className="mt-6 flex items-center gap-2 text-xs text-slate-300">
                   <span className="h-2 w-2 rounded-full bg-teal-400" />
-                  {pages.length} workspaces available to your account
+                  {t(`${pages.length} trang làm việc được cấp cho tài khoản`, `${pages.length} workspace pages available to your account`)}
                 </div>
               </section>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -946,7 +961,7 @@ export function WorkspacePage() {
                       e.preventDefault();
                       go(activeApp, item.slug);
                     }}
-                    title={`Open ${item.name} — copy link or open in new tab`}
+                    title={t(`Mở ${item.name}`, `Open ${item.name}`)}
                     className="group rounded-xl border border-dx-line bg-dx-surface p-5 text-left shadow-sm transition hover:border-teal-400"
                   >
                     <span className="flex items-center justify-between">
@@ -960,15 +975,15 @@ export function WorkspacePage() {
                     <h2 className="mt-5 text-sm font-semibold">{item.name}</h2>
                     <p className="mt-2 text-xs leading-5 text-dx-muted">
                       {item.widgets.find((widget) => widget.type === "heading")
-                        ?.text || "Open your team’s operational workspace."}
+                        ?.text || t("Mở trang làm việc của nhóm.", "Open your team’s operational workspace.")}
                     </p>
                   </a>
                 ))}
               </div>
               {!pages.length ? (
                 <EmptyState
-                  title="No pages available"
-                  message="Ask your app administrator to install the workspaces for your role."
+                  title={t("Chưa có trang nào", "No pages available")}
+                  message={t("Nhờ quản trị viên cài trang làm việc cho vai trò của bạn.", "Ask your app administrator to install the workspaces for your role.")}
                 />
               ) : null}
             </>
@@ -976,7 +991,7 @@ export function WorkspacePage() {
         </main>
         {!isChatView ? (
           <footer className="px-8 pb-5 text-[10px] text-dx-muted">
-            {theme.name} · Organization workspace
+            {theme.name} · {t("Không gian tổ chức", "Organization workspace")}
           </footer>
         ) : null}
       </div>

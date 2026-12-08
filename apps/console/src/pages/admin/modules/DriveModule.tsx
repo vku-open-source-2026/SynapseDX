@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -185,9 +186,10 @@ export function ParaFolderPicker({ nodes, selectedId, onSelect, canSelect = () =
   onSelect: (node: ParaTreeNode) => void;
   canSelect?: (node: ParaTreeNode) => boolean;
 }) {
-  return <div aria-label="Chọn thư mục" className="max-h-72 overflow-y-auto rounded-lg border border-dx-line bg-dx-surface p-2">
+  const uiCopy = useWorkspaceText();
+  return <div aria-label={uiCopy("Chọn thư mục")} className="max-h-72 overflow-y-auto rounded-lg border border-dx-line bg-dx-surface p-2">
     {nodes.length ? <FolderTree nodes={nodes} active={selectedId} onSelect={onSelect} canSelect={canSelect} /> :
-      <p className="p-3 text-sm text-dx-muted">Chưa có thư mục để chọn.</p>}
+      <p className="p-3 text-sm text-dx-muted">{uiCopy("Chưa có thư mục để chọn.")}</p>}
   </div>;
 }
 
@@ -220,6 +222,7 @@ export function DriveModule({
   navigateTo?: (folder?: string, asset?: string) => void;
   onOpenDataset?: (datasetId: string) => void;
 } = {}) {
+  const uiCopy = useWorkspaceText();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -526,45 +529,45 @@ export function DriveModule({
   const uploading = action?.type === 'upload' || action?.type === 'uploadPersonal';
   const activeFolder = folderId === PINS ? PINS : activeItem?.paraNodeId ?? folderId;
 
-  return <section className="min-w-0 space-y-4" aria-label="Kho tài liệu P.A.R.A">
+  return <section className="min-w-0 space-y-4" aria-label={uiCopy("Kho tài liệu P.A.R.A")}>
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 className="text-xl font-semibold tracking-tight text-dx-fg">Kho tài liệu P.A.R.A</h2>
-        <p className="mt-1 text-sm text-dx-muted">Tìm và mở tệp, trang Wiki, bảng dữ liệu và hồ sơ lưu trữ theo thư mục.</p>
+        <h2 className="text-xl font-semibold tracking-tight text-dx-fg">{uiCopy("Kho tài liệu P.A.R.A")}</h2>
+        <p className="mt-1 text-sm text-dx-muted">{uiCopy("Tìm và mở tệp, trang Wiki, bảng dữ liệu và hồ sơ lưu trữ theo thư mục.")}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {canManageFolders && currentFolder && currentFolder.source !== 'personal' && currentFolder.canDeposit !== false &&
-          <Button type="button" onClick={() => chooseAction({ type: 'new' })}><FolderPlus size={16} /> Tạo thư mục</Button>}
+          <Button type="button" onClick={() => chooseAction({ type: 'new' })}><FolderPlus size={16} /> {" "}{uiCopy("Tạo thư mục")}</Button>}
         {directory.data?.permissions?.linkThread && currentFolder?.canDeposit && currentFolder.source !== 'personal' &&
-          <Button type="button" onClick={() => chooseAction({ type: 'linkThread' })}><LinkIcon size={16} /> Dán liên kết thảo luận</Button>}
+          <Button type="button" onClick={() => chooseAction({ type: 'linkThread' })}><LinkIcon size={16} /> {" "}{uiCopy("Dán liên kết thảo luận")}</Button>}
         {folderId === MINE && canUploadPersonal ?
-          <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'uploadPersonal' })}><Upload size={16} /> Tải tệp riêng lên</Button> :
-          canUpload && !isWorkflowLibrary && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> Tải tệp lên</Button>}
+          <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'uploadPersonal' })}><Upload size={16} /> {" "}{uiCopy("Tải tệp riêng lên")}</Button> :
+          canUpload && !isWorkflowLibrary && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> {" "}{uiCopy("Tải tệp lên")}</Button>}
       </div>
     </header>
     {directory.isPending ? <Skeleton /> : directory.isError ? <div role="alert" className="rounded-xl border border-dx-line p-4">
       <p>{formatApiError(directory.error, 'Không tải được cây thư mục.')}</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button type="button" onClick={() => void directory.refetch()}>Thử lại</Button>
-        {(folderId || assetKey) && <Button type="button" variant="ghost" onClick={() => go()}>Về kho tài liệu</Button>}
+        <Button type="button" onClick={() => void directory.refetch()}>{uiCopy("Thử lại")}</Button>
+        {(folderId || assetKey) && <Button type="button" variant="ghost" onClick={() => go()}>{uiCopy("Về kho tài liệu")}</Button>}
       </div>
     </div> : <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(220px,260px)_minmax(0,1fr)]">
       <aside className="flex flex-col rounded-xl border border-dx-line bg-dx-surface p-2">
         <button type="button" aria-expanded={showTree} onClick={() => setShowTree(previous => !previous)}
           className="flex min-h-11 w-full items-center justify-between px-2 text-left text-sm font-semibold xl:hidden">
-          Thư mục {showTree ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          {uiCopy("Thư mục")}{" "} {showTree ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         </button>
-        <nav aria-label="Cây thư mục P.A.R.A" className={`${showTree ? 'block' : 'hidden'} order-3 max-h-[70vh] overflow-auto xl:order-2 xl:block`}>
+        <nav aria-label={uiCopy("Cây thư mục P.A.R.A")} className={`${showTree ? 'block' : 'hidden'} order-3 max-h-[70vh] overflow-auto xl:order-2 xl:block`}>
           <a href={linkHref()} onClick={event => follow(event)} aria-current={!folderId && !assetKey ? 'page' : undefined}
             className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-dx-fg hover:bg-dx-subtle">
-            <FolderOpen size={16} aria-hidden="true" /> Tất cả tài liệu
+            <FolderOpen size={16} aria-hidden="true" /> {" "}{uiCopy("Tất cả tài liệu")}
           </a>
           <FolderTree nodes={commonNodes} active={activeFolder} onSelect={node => go(node.id)} canSelect={() => true}
             renderLink={(node, title, className) => <a href={linkHref(node.id)} className={className}
               aria-current={activeFolder === node.id ? 'location' : undefined} onClick={event => follow(event, node.id)}>{title}</a>} />
         </nav>
-        {personalNodes.length > 0 && <nav aria-label="Kho cá nhân" className="order-2 grid grid-cols-2 gap-1 border-t border-dx-line pt-1 xl:order-3 xl:mt-2 xl:block xl:pt-2">
-          <p className="hidden px-3 pb-1 text-xs font-semibold text-dx-muted xl:block">Kho cá nhân</p>
+        {personalNodes.length > 0 && <nav aria-label={uiCopy("Kho cá nhân")} className="order-2 grid grid-cols-2 gap-1 border-t border-dx-line pt-1 xl:order-3 xl:mt-2 xl:block xl:pt-2">
+          <p className="hidden px-3 pb-1 text-xs font-semibold text-dx-muted xl:block">{uiCopy("Kho cá nhân")}</p>
           {personalNodes.map(node => {
             const Icon = node.id === PINS ? Pin : Lock;
             return <a key={node.id} href={linkHref(node.id)} onClick={event => follow(event, node.id)}
@@ -576,11 +579,11 @@ export function DriveModule({
           })}
         </nav>}
       </aside>
-      <div ref={panelRef} tabIndex={-1} aria-label="Nội dung kho P.A.R.A"
+      <div ref={panelRef} tabIndex={-1} aria-label={uiCopy("Nội dung kho P.A.R.A")}
         className="min-w-0 rounded-xl border border-dx-line bg-dx-surface outline-none">
         <div className="space-y-3 border-b border-dx-line p-4">
-          <nav aria-label="Đường dẫn thư mục" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <a href={linkHref()} onClick={event => follow(event)} className="font-semibold text-dx-accent hover:underline">Tất cả tài liệu</a>
+          <nav aria-label={uiCopy("Đường dẫn thư mục")} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <a href={linkHref()} onClick={event => follow(event)} className="font-semibold text-dx-accent hover:underline">{uiCopy("Tất cả tài liệu")}</a>
             {path.map(node => <span key={node.id} className="flex min-w-0 flex-wrap items-center gap-2">
               <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-dx-muted" />
               <a href={linkHref(node.id)} onClick={event => follow(event, node.id)} className="break-words text-dx-accent hover:underline">{folderName(node)}</a>
@@ -590,8 +593,8 @@ export function DriveModule({
             {currentFolder && !search && <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="break-words font-semibold text-dx-fg">{folderName(currentFolder)}</h3>
-                {currentFolder.id === MINE ? <p className="text-sm text-dx-muted">Chỉ bạn xem tệp gốc. Bạn có thể chia sẻ từng tệp vào thư mục chung.</p>
-                  : currentFolder.id === PINS ? <p className="text-sm text-dx-muted">Lối tắt của bạn đến các tệp vẫn còn quyền mở.</p>
+                {currentFolder.id === MINE ? <p className="text-sm text-dx-muted">{uiCopy("Chỉ bạn xem tệp gốc. Bạn có thể chia sẻ từng tệp vào thư mục chung.")}</p>
+                  : currentFolder.id === PINS ? <p className="text-sm text-dx-muted">{uiCopy("Lối tắt của bạn đến các tệp vẫn còn quyền mở.")}</p>
                   : currentFolder.description && <p className="text-sm text-dx-muted">{currentFolder.description}</p>}
               </div>
               <div className="flex flex-wrap items-center gap-1">
@@ -599,11 +602,11 @@ export function DriveModule({
                   <Download size={15} /> {folderDownload ? (folderDownload.total ? `Đang tải ${folderDownload.done}/${folderDownload.total}…` : 'Đang chuẩn bị…') : 'Tải thư mục (.zip)'}
                 </Button>}
                 {currentFolder.source !== 'personal' &&
-                  <Button type="button" variant="ghost" onClick={() => void copyLink(currentFolder.id)}><LinkIcon size={14} /> Sao chép liên kết</Button>}
-                {currentFolder.canRename && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'rename', folder: currentFolder })}>Đổi tên</Button>}
+                  <Button type="button" variant="ghost" onClick={() => void copyLink(currentFolder.id)}><LinkIcon size={14} /> {" "}{uiCopy("Sao chép liên kết")}</Button>}
+                {currentFolder.canRename && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'rename', folder: currentFolder })}>{uiCopy("Đổi tên")}</Button>}
                 {currentFolder.canManage && currentFolder.source === 'custom' &&
-                  <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'moveFolder', folder: currentFolder })}>Di chuyển</Button>}
-                {currentFolder.canDelete && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'deleteFolder', folder: currentFolder })}>Xóa</Button>}
+                  <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'moveFolder', folder: currentFolder })}>{uiCopy("Di chuyển")}</Button>}
+                {currentFolder.canDelete && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'deleteFolder', folder: currentFolder })}>{uiCopy("Xóa")}</Button>}
               </div>
             </div>}
             {!isWorkflowLibrary && <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
@@ -613,16 +616,16 @@ export function DriveModule({
             }}>
               <input type="search" className={`${inputClassName} min-w-32 flex-1`} value={searchText}
                 onChange={event => { setSearchText(event.target.value); if (!event.target.value) setSearch(''); }}
-                aria-label="Tìm trong kho P.A.R.A" placeholder="Tìm tệp, Wiki, bảng dữ liệu…" />
-              <Button type="submit"><Search size={15} /> Tìm</Button>
+                aria-label={uiCopy("Tìm trong kho P.A.R.A")} placeholder={uiCopy("Tìm tệp, Wiki, bảng dữ liệu…")} />
+              <Button type="submit"><Search size={15} /> {" "}{uiCopy("Tìm")}</Button>
               <div className="w-full sm:w-auto">
-                <select aria-label="Loại tài liệu" className={selectClassName} value={filterKind}
+                <select aria-label={uiCopy("Loại tài liệu")} className={selectClassName} value={filterKind}
                   onChange={event => { setFilterKind(event.target.value); setOffset(0); }}>
-                  <option value="">Mọi loại tài liệu</option>
+                  <option value="">{uiCopy("Mọi loại tài liệu")}</option>
                   {Object.entries(KIND_META).map(([kind, meta]) => <option value={kind} key={kind}>{meta.label}</option>)}
                 </select>
               </div>
-              {search && <Button variant="ghost" type="button" onClick={() => { setSearch(''); setSearchText(''); }}>Xóa tìm kiếm</Button>}
+              {search && <Button variant="ghost" type="button" onClick={() => { setSearch(''); setSearchText(''); }}>{uiCopy("Xóa tìm kiếm")}</Button>}
             </form>}
           </>}
         </div>
@@ -641,24 +644,24 @@ export function DriveModule({
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 text-xs text-dx-muted">
                     {KIND_META[activeItem.kind].label}
-                    {activeItem.storageKind === 'personal' && <span className="inline-flex items-center gap-1"><Lock size={13} aria-hidden="true" /> Chỉ mình tôi</span>}
-                    {activeItem.storageKind === 'shared' && <span>Tệp được chia sẻ</span>}
-                    {activeItem.immutable && <><Lock size={13} aria-hidden="true" /> Đã niêm phong</>}
+                    {activeItem.storageKind === 'personal' && <span className="inline-flex items-center gap-1"><Lock size={13} aria-hidden="true" /> {" "}{uiCopy("Chỉ mình tôi")}</span>}
+                    {activeItem.storageKind === 'shared' && <span>{uiCopy("Tệp được chia sẻ")}</span>}
+                    {activeItem.immutable && <><Lock size={13} aria-hidden="true" /> {" "}{uiCopy("Đã niêm phong")}</>}
                   </p>
                   <h3 className="mt-1 break-words text-lg font-semibold text-dx-fg">{activeItem.title}</h3>
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {activeItem.storageKind !== 'personal' &&
-                    <Button type="button" variant="ghost" onClick={() => void copyLink(activeItem.paraNodeId, itemKey(activeItem))}><LinkIcon size={14} /> Sao chép liên kết</Button>}
+                    <Button type="button" variant="ghost" onClick={() => void copyLink(activeItem.paraNodeId, itemKey(activeItem))}><LinkIcon size={14} /> {" "}{uiCopy("Sao chép liên kết")}</Button>}
                   {activeItem.canShare && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'shareFile', item: activeItem })}>
-                    <Share2 size={15} /> Chia sẻ vào thư mục
+                    <Share2 size={15} /> {" "}{uiCopy("Chia sẻ vào thư mục")}
                   </Button>}
                   {activeItem.canPin && <Button type="button" variant="ghost" disabled={!!pinPending} aria-pressed={!!activeItem.pinned}
                     onClick={() => void togglePin(activeItem)}><Pin size={15} className={activeItem.pinned ? 'fill-current' : undefined} />
                     {activeItem.pinned ? 'Bỏ ghim' : 'Ghim tệp'}
                   </Button>}
-                  {activeItem.canUnlink && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'unlinkThread', item: activeItem })}>Gỡ tham chiếu</Button>}
-                  {activeItem.canMove && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'moveItem', item: activeItem })}><FolderInput size={15} /> Di chuyển</Button>}
+                  {activeItem.canUnlink && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'unlinkThread', item: activeItem })}>{uiCopy("Gỡ tham chiếu")}</Button>}
+                  {activeItem.canMove && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'moveItem', item: activeItem })}><FolderInput size={15} /> {" "}{uiCopy("Di chuyển")}</Button>}
                 </div>
               </header>
               {activeItem.kind === 'file' && !activeItem.storageKind && <FileSignaturePanel fileId={activeItem.id} />}
@@ -669,10 +672,10 @@ export function DriveModule({
                 <div className="mt-3"><ParaAssistant key={storageScope + assetKey} scope={{ kind: activeItem.kind, assetId: activeItem.id }}
                   href={linkHref} onOpen={go} /></div>}
               {activeItem.kind === 'dataset' && activeItem.paraNodeId !== SOS_PARA_FEEDS && onOpenDataset &&
-                <Button type="button" className="mt-3" onClick={() => onOpenDataset(activeItem.id)}>Mở bảng công việc</Button>}
-              {activeItem.storageKind === 'personal' && <Button type="button" variant="ghost" className="mt-2" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>Xóa tệp riêng</Button>}
+                <Button type="button" className="mt-3" onClick={() => onOpenDataset(activeItem.id)}>{uiCopy("Mở bảng công việc")}</Button>}
+              {activeItem.storageKind === 'personal' && <Button type="button" variant="ghost" className="mt-2" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>{uiCopy("Xóa tệp riêng")}</Button>}
               {activeItem.kind === 'file' && !activeItem.storageKind && activeItem.canMove && !activeItem.immutable && <details className="mt-4 border-t border-dx-line pt-3 text-sm">
-                <summary className="cursor-pointer text-dx-muted">Quản lý tệp</summary>
+                <summary className="cursor-pointer text-dx-muted">{uiCopy("Quản lý tệp")}</summary>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(activeItem.contentType ?? '').startsWith('image/') &&
                     <Button type="button" onClick={async () => {
@@ -682,19 +685,19 @@ export function DriveModule({
                       } catch (error) {
                         notify(formatApiError(error, 'Không thể chuyển tệp đến OCR.'), 'bad');
                       }
-                    }}>Chuyển đến OCR</Button>}
-                  <Button type="button" onClick={() => chooseAction({ type: 'archiveFile', item: activeItem })}>Niêm phong tệp</Button>
-                  <Button type="button" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>Xóa tệp</Button>
+                    }}>{uiCopy("Chuyển đến OCR")}</Button>}
+                  <Button type="button" onClick={() => chooseAction({ type: 'archiveFile', item: activeItem })}>{uiCopy("Niêm phong tệp")}</Button>
+                  <Button type="button" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>{uiCopy("Xóa tệp")}</Button>
                 </div>
               </details>}
-            </> : <EmptyState title="Tài liệu không còn khả dụng"
-              message="Liên kết có thể đã cũ hoặc bạn chưa có quyền mở tài liệu."
-              action={<Button type="button" onClick={() => go(folderId)}>Về thư mục</Button>} />
-          ) : folderId && !currentFolder && !search && !directory.isPlaceholderData ? <EmptyState title="Không tìm thấy thư mục"
-            message="Thư mục có thể đã bị xóa hoặc bạn chưa có quyền xem."
-            action={<Button type="button" onClick={() => go()}>Về kho tài liệu</Button>} />
+            </> : <EmptyState title={uiCopy("Tài liệu không còn khả dụng")}
+              message={uiCopy("Liên kết có thể đã cũ hoặc bạn chưa có quyền mở tài liệu.")}
+              action={<Button type="button" onClick={() => go(folderId)}>{uiCopy("Về thư mục")}</Button>} />
+          ) : folderId && !currentFolder && !search && !directory.isPlaceholderData ? <EmptyState title={uiCopy("Không tìm thấy thư mục")}
+            message={uiCopy("Thư mục có thể đã bị xóa hoặc bạn chưa có quyền xem.")}
+            action={<Button type="button" onClick={() => go()}>{uiCopy("Về kho tài liệu")}</Button>} />
           : <>
-            {!search && childFolders.length > 0 && <ul aria-label="Thư mục con" className="mb-4 grid gap-2 sm:grid-cols-2">
+            {!search && childFolders.length > 0 && <ul aria-label={uiCopy("Thư mục con")} className="mb-4 grid gap-2 sm:grid-cols-2">
               {childFolders.map(node => <li key={node.id} className="min-w-0">
                 <a href={linkHref(node.id)} onClick={event => follow(event, node.id)}
                   className="flex h-full min-h-14 items-center gap-3 rounded-lg border border-dx-line p-3 hover:border-dx-accent">
@@ -703,14 +706,14 @@ export function DriveModule({
                     <span className="block break-words text-sm font-semibold text-dx-fg">{folderName(node)}</span>
                     {node.id === 'root:' + node.para && <span className="mt-1 block text-xs text-dx-muted">{roots[node.para].description}</span>}
                   </span>
-                  {node.id !== PARA_WORKFLOW_LIBRARY && <span className="shrink-0 text-xs tabular-nums text-dx-muted">{node.count} mục</span>}
+                  {node.id !== PARA_WORKFLOW_LIBRARY && <span className="shrink-0 text-xs tabular-nums text-dx-muted">{node.count} {" "}{uiCopy("mục")}</span>}
                 </a>
               </li>)}
             </ul>}
             <h3 className="mb-2 text-sm font-semibold text-dx-fg">{search ? `Kết quả cho “${search}”` : currentFolder ? 'Tài liệu trong thư mục' : 'Tài liệu gần đây'}</h3>
-            {directory.isPlaceholderData ? <Skeleton /> : !items.length ? <EmptyState title={search || filterKind ? 'Không tìm thấy tài liệu phù hợp' : 'Chưa có tài liệu trong thư mục này'}
-              message={search || filterKind ? 'Thử từ khóa hoặc loại tài liệu khác.' : undefined} /> :
-              <ul aria-label="Tài liệu" className="divide-y divide-dx-line rounded-lg border border-dx-line">
+            {directory.isPlaceholderData ? <Skeleton /> : !items.length ? <EmptyState title={search || filterKind ? uiCopy("Không tìm thấy tài liệu phù hợp") : uiCopy("Chưa có tài liệu trong thư mục này")}
+              message={search || filterKind ? uiCopy("Thử từ khóa hoặc loại tài liệu khác.") : undefined} /> :
+              <ul aria-label={uiCopy("Tài liệu")} className="divide-y divide-dx-line rounded-lg border border-dx-line">
                 {items.map(item => {
                   const meta = KIND_META[item.kind];
                   const Icon = meta?.icon ?? FileIcon;
@@ -722,7 +725,7 @@ export function DriveModule({
                       <span className="min-w-0 flex-1">
                         <span className="block break-words text-sm font-semibold text-dx-fg">{item.title}</span>
                         <span className="mt-0.5 block break-words text-xs text-dx-muted">
-                          {meta?.label ?? 'Tài liệu'}
+                          {meta?.label ?? uiCopy("Tài liệu")}
                           {item.storageKind === 'personal' ? ' · Chỉ mình tôi' : item.storageKind === 'shared' ? ' · Được chia sẻ' : ''}
                           {item.immutable ? ' · Đã niêm phong' : ''}
                           {(!currentFolder || search) && (() => {
@@ -747,50 +750,50 @@ export function DriveModule({
                 })}
               </ul>}
             {total > PAGE_SIZE && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-dx-muted">
-              <span>{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} / {total} mục</span>
+              <span>{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} / {total} {" "}{uiCopy("mục")}</span>
               <div className="flex gap-2">
-                <Button type="button" disabled={offset === 0} onClick={() => setOffset(previous => Math.max(0, previous - PAGE_SIZE))}>Trang trước</Button>
-                <Button type="button" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(previous => previous + PAGE_SIZE)}>Trang sau</Button>
+                <Button type="button" disabled={offset === 0} onClick={() => setOffset(previous => Math.max(0, previous - PAGE_SIZE))}>{uiCopy("Trang trước")}</Button>
+                <Button type="button" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(previous => previous + PAGE_SIZE)}>{uiCopy("Trang sau")}</Button>
               </div>
             </div>}
           </>}
         </div>
       </div>
     </div>}
-    {mode === 'admin' && directory.isSuccess && <Button type="button" variant="ghost" onClick={() => void exportManifest()}><Download size={15} /> Tải danh mục JSON</Button>}
+    {mode === 'admin' && directory.isSuccess && <Button type="button" variant="ghost" onClick={() => void exportManifest()}><Download size={15} /> {" "}{uiCopy("Tải danh mục JSON")}</Button>}
     <Modal open={Boolean(action)} title={action ? actionLabels[action.type] : ''} onClose={() => setAction(undefined)} dismissible={!busy}>
       {action && <form className="space-y-4" onSubmit={event => { event.preventDefault(); void applyAction(); }}>
         {picking && <div className="space-y-2">
-          <p className="text-sm font-medium text-dx-fg">Thư mục đích</p>
+          <p className="text-sm font-medium text-dx-fg">{uiCopy("Thư mục đích")}</p>
           <ParaFolderPicker nodes={commonNodes} selectedId={destination} onSelect={node => setDestination(node.id)} canSelect={validDestination} />
           {activeDestination && <p className="break-words text-sm text-dx-muted">{paraFolderPath(nodes, activeDestination.id).map(folderName).join(' / ')}</p>}
         </div>}
-        {action.type === 'linkThread' && <Field label="Liên kết thảo luận" required>
+        {action.type === 'linkThread' && <Field label={uiCopy("Liên kết thảo luận")} required>
           <input className={inputClassName} value={name} onChange={event => setName(event.target.value)} maxLength={2048} required />
         </Field>}
-        {action.type === 'unlinkThread' && <p className="text-sm text-dx-muted">Gỡ tham chiếu đến “{action.item.title}” khỏi thư mục này?</p>}
-        {naming && <Field label={action.type === 'archiveFile' ? 'Lý do niêm phong' : 'Tên thư mục'} required>
+        {action.type === 'unlinkThread' && <p className="text-sm text-dx-muted">{uiCopy("Gỡ tham chiếu đến “")}{action.item.title}{uiCopy("” khỏi thư mục này?")}</p>}
+        {naming && <Field label={action.type === 'archiveFile' ? uiCopy("Lý do niêm phong") : uiCopy("Tên thư mục")} required>
           <input className={inputClassName} value={name} onChange={event => setName(event.target.value)} maxLength={action.type === 'archiveFile' ? 400 : 160} required />
         </Field>}
-        {action.type === 'new' && <Field label="Mô tả">
+        {action.type === 'new' && <Field label={uiCopy("Mô tả")}>
           <input className={inputClassName} value={description} onChange={event => setDescription(event.target.value)} maxLength={400} />
         </Field>}
-        {uploading && <Field label="Tệp cần tải lên" required>
+        {uploading && <Field label={uiCopy("Tệp cần tải lên")} required>
           <input type="file" className={inputClassName} onChange={event => setUpload(event.target.files?.[0])} required />
         </Field>}
-        {action.type === 'archiveFile' && <p className="text-sm text-dx-muted">Tệp đã niêm phong sẽ chuyển vào Lưu trữ và chỉ có thể đọc hoặc tải xuống.</p>}
-        {deleting && <p className="break-words text-sm text-dx-muted">Bạn muốn xóa “{'folder' in action ? folderName(action.folder) : 'item' in action ? action.item.title : ''}”?
+        {action.type === 'archiveFile' && <p className="text-sm text-dx-muted">{uiCopy("Tệp đã niêm phong sẽ chuyển vào Lưu trữ và chỉ có thể đọc hoặc tải xuống.")}</p>}
+        {deleting && <p className="break-words text-sm text-dx-muted">{uiCopy("Bạn muốn xóa “")}{'folder' in action ? folderName(action.folder) : 'item' in action ? action.item.title : ''}”?
           {action.type === 'deleteFile' && action.item.storageKind === 'personal' && ' Các liên kết đã chia sẻ của tệp cũng sẽ mất quyền truy cập.'}
         </p>}
-        {action.type === 'shareFile' && <section aria-label="Chia sẻ hiện có" className="space-y-2 border-t border-dx-line pt-3">
-          <p className="text-sm text-dx-muted">Người có quyền mở thư mục đích sẽ xem được tệp. Tệp gốc vẫn ở Tệp của tôi.</p>
-          <h3 className="text-sm font-semibold">Đã chia sẻ vào</h3>
+        {action.type === 'shareFile' && <section aria-label={uiCopy("Chia sẻ hiện có")} className="space-y-2 border-t border-dx-line pt-3">
+          <p className="text-sm text-dx-muted">{uiCopy("Người có quyền mở thư mục đích sẽ xem được tệp. Tệp gốc vẫn ở Tệp của tôi.")}</p>
+          <h3 className="text-sm font-semibold">{uiCopy("Đã chia sẻ vào")}</h3>
           {shares.isPending && <Skeleton />}
           {shares.isError && <div className="space-y-1 text-sm">
             <p role="alert">{formatApiError(shares.error, 'Không đọc được danh sách chia sẻ.')}</p>
-            <Button type="button" variant="ghost" onClick={() => void shares.refetch()}>Thử lại</Button>
+            <Button type="button" variant="ghost" onClick={() => void shares.refetch()}>{uiCopy("Thử lại")}</Button>
           </div>}
-          {shares.data && shares.data.items.length === 0 && <p className="text-sm text-dx-muted">Chưa chia sẻ tệp này.</p>}
+          {shares.data && shares.data.items.length === 0 && <p className="text-sm text-dx-muted">{uiCopy("Chưa chia sẻ tệp này.")}</p>}
           {shares.data && shares.data.items.length > 0 && <ul className="divide-y divide-dx-line">
             {shares.data.items.map(share => {
               const sameProduct = (share.product ?? 'dx') === productScope;
@@ -798,11 +801,11 @@ export function DriveModule({
               return <li key={share.id} className="space-y-2 py-2">
                 <p className="break-words text-sm font-medium">{share.product ? (share.product === 'city' ? 'SynapseCity · ' : 'SynapseCity SOS · ') : ''}{trail || 'Thư mục đã chia sẻ'}</p>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="ghost" disabled={busy} onClick={() => void copyLink(share.nodeId, 'file:' + share.id, share.product ?? 'dx')}><LinkIcon size={14} /> Sao chép liên kết chia sẻ</Button>
+                  <Button type="button" variant="ghost" disabled={busy} onClick={() => void copyLink(share.nodeId, 'file:' + share.id, share.product ?? 'dx')}><LinkIcon size={14} /> {" "}{uiCopy("Sao chép liên kết chia sẻ")}</Button>
                   {revokePending === share.id ? <>
-                    <Button type="button" variant="danger" disabled={busy} onClick={() => void revokeShare(share.id)}>Xác nhận thu hồi</Button>
-                    <Button type="button" variant="ghost" disabled={busy} onClick={() => setRevokePending(undefined)}>Giữ chia sẻ</Button>
-                  </> : <Button type="button" variant="ghost" disabled={busy} onClick={() => setRevokePending(share.id)}>Thu hồi chia sẻ</Button>}
+                    <Button type="button" variant="danger" disabled={busy} onClick={() => void revokeShare(share.id)}>{uiCopy("Xác nhận thu hồi")}</Button>
+                    <Button type="button" variant="ghost" disabled={busy} onClick={() => setRevokePending(undefined)}>{uiCopy("Giữ chia sẻ")}</Button>
+                  </> : <Button type="button" variant="ghost" disabled={busy} onClick={() => setRevokePending(share.id)}>{uiCopy("Thu hồi chia sẻ")}</Button>}
                 </div>
               </li>;
             })}
@@ -810,7 +813,7 @@ export function DriveModule({
         </section>}
         {actionError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{actionError}</p>}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => setAction(undefined)}>{action.type === 'shareFile' ? 'Đóng' : 'Hủy'}</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => setAction(undefined)}>{action.type === 'shareFile' ? uiCopy("Đóng") : uiCopy("Hủy")}</Button>
           <Button type="submit" variant={deleting ? 'danger' : 'primary'}
             disabled={busy || (picking && (!activeDestination || !validDestination(activeDestination))) || ((naming || action.type === 'linkThread') && !name.trim()) || (uploading && !upload) || (action.type === 'shareFile' && shares.isPending)}>
             {busy ? 'Đang lưu…' : actionLabels[action.type]}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** People lane: directory linked to verified IAM subjects and KPI progress. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useMemo, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CheckCircle2, Clock, Plus, Search, Send, Sparkles, Users } from 'lucide-react';
@@ -88,6 +89,7 @@ function taskContext(task: Task): string {
 }
 
 export function PeopleModule() {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const people = useQuery({
@@ -296,17 +298,17 @@ export function PeopleModule() {
   return (
     <section className="space-y-4">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
-        <h2 className="text-lg font-semibold tracking-tight text-slate-900">People, goals and timesheets</h2>
-        <p className="text-sm text-slate-500">Directory entries link to verified IAM subjects; KPI progress comes only from check-ins.</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">{uiCopy("CAPABILITY MODULE")}</p>
+        <h2 className="text-lg font-semibold tracking-tight text-slate-900">{uiCopy("People, goals and timesheets")}</h2>
+        <p className="text-sm text-slate-500">{uiCopy("Directory entries link to verified IAM subjects; KPI progress comes only from check-ins.")}</p>
         <label className="mt-3 flex max-w-md items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
           <Search size={15} className="text-slate-400" />
           <input
-            aria-label="Search people"
+            aria-label={uiCopy("Search people")}
             className="w-full bg-transparent text-sm outline-none"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name, email, title, manager…"
+            placeholder={uiCopy("Search name, email, title, manager…")}
           />
         </label>
       </div>
@@ -317,7 +319,7 @@ export function PeopleModule() {
             {(people.error as Error)?.message || (kpis.error as Error)?.message || 'Không tải được dữ liệu people/KPI.'}
           </p>
           <div className="mt-2 flex gap-2">
-            <Button variant="primary" onClick={() => { void people.refetch(); void kpis.refetch(); }}>Retry</Button>
+            <Button variant="primary" onClick={() => { void people.refetch(); void kpis.refetch(); }}>{uiCopy("Retry")}</Button>
           </div>
         </Card>
       ) : null}
@@ -325,24 +327,24 @@ export function PeopleModule() {
         <Card className="overflow-hidden">
           <CardHeader
             eyebrow="DIRECTORY"
-            title="People"
+            title={uiCopy("People")}
             actions={
               <Button variant="ghost" onClick={() => setCreatePersonOpen(true)}>
-                <Plus size={13} /> Thêm nhân sự
+                <Plus size={13} /> {" "}{uiCopy("Thêm nhân sự")}
               </Button>
             }
           />
           {people.isLoading ? (
             <div className="grid gap-3 px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
           ) : personRows.length === 0 ? (
-            <div className="px-5 pb-6"><EmptyState title={query ? 'No people match this filter' : 'No people linked yet'} message={query ? 'Try a different search.' : 'Link directory entries to verified Tier-1 IAM subjects.'} action={query ? <Button variant="ghost" onClick={() => setQuery('')}>Clear search</Button> : undefined} /></div>
+            <div className="px-5 pb-6"><EmptyState title={query ? uiCopy("No people match this filter") : uiCopy("No people linked yet")} message={query ? uiCopy("Try a different search.") : uiCopy("Link directory entries to verified Tier-1 IAM subjects.")} action={query ? <Button variant="ghost" onClick={() => setQuery('')}>{uiCopy("Clear search")}</Button> : undefined} /></div>
           ) : (
             <TableShell>
               <Thead>
-                <Th>Person</Th>
-                <Th>Manager</Th>
-                <Th>Title</Th>
-                <Th>Role</Th>
+                <Th>{uiCopy("Person")}</Th>
+                <Th>{uiCopy("Manager")}</Th>
+                <Th>{uiCopy("Title")}</Th>
+                <Th>{uiCopy("Role")}</Th>
               </Thead>
               <tbody>
                 {personRows.map((person, index) => (
@@ -366,23 +368,23 @@ export function PeopleModule() {
         <Card className="overflow-hidden">
           <CardHeader
             eyebrow="KPIS"
-            title="Goal progress"
+            title={uiCopy("Goal progress")}
             actions={
               <Button variant="ghost" onClick={() => setCreateKpiOpen(true)}>
-                <Plus size={13} /> Tạo KPI
+                <Plus size={13} /> {" "}{uiCopy("Tạo KPI")}
               </Button>
             }
           />
           {kpis.isLoading ? (
             <div className="grid gap-3 px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
           ) : kpiRows.length === 0 ? (
-            <div className="px-5 pb-6"><EmptyState title="No KPI check-ins yet" message="Check-ins close the progress loop for each goal." /></div>
+            <div className="px-5 pb-6"><EmptyState title={uiCopy("No KPI check-ins yet")} message={uiCopy("Check-ins close the progress loop for each goal.")} /></div>
           ) : (
             <TableShell>
               <Thead>
                 <Th>KPI</Th>
-                <Th>Value</Th>
-                <Th>Progress</Th>
+                <Th>{uiCopy("Value")}</Th>
+                <Th>{uiCopy("Progress")}</Th>
                 <Th />
               </Thead>
               <tbody>
@@ -417,7 +419,7 @@ export function PeopleModule() {
                             }}
                             className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
                           >
-                            <CheckCircle2 size={11} /> Check-in
+                            <CheckCircle2 size={11} /> {" "}{uiCopy("Check-in")}
                           </button>
                         ) : null}
                       </Td>
@@ -432,19 +434,19 @@ export function PeopleModule() {
 
       <Card className="p-5">
         <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
-          <Users size={12} /> Quản lý thành viên · Manager/Admin
+          <Users size={12} /> {" "}{uiCopy("Quản lý thành viên · Manager/Admin")}
         </p>
-        <h3 className="mt-1 text-base font-semibold">Ai đang làm gì</h3>
-        <p className="mt-1 text-sm text-slate-500">Trạng thái mỗi task luôn kèm assignee; đổi assignee được ghi lịch sử trong chi tiết task.</p>
+        <h3 className="mt-1 text-base font-semibold">{uiCopy("Ai đang làm gì")}</h3>
+        <p className="mt-1 text-sm text-slate-500">{uiCopy("Trạng thái mỗi task luôn kèm assignee; đổi assignee được ghi lịch sử trong chi tiết task.")}</p>
         {tasks.isLoading ? (
           <div className="mt-3 h-12 animate-pulse rounded-xl bg-slate-100" />
         ) : tasks.isError ? (
           <p role="alert" className="mt-3 text-sm text-red-600">
             {(tasks.error as Error).message}
-            <Button variant="ghost" onClick={() => void tasks.refetch()}>Retry</Button>
+            <Button variant="ghost" onClick={() => void tasks.refetch()}>{uiCopy("Retry")}</Button>
           </p>
         ) : memberStats.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">Chưa có task nào.</p>
+          <p className="mt-3 text-sm text-slate-500">{uiCopy("Chưa có task nào.")}</p>
         ) : (
           <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {memberStats.map((entry) => (
@@ -456,7 +458,7 @@ export function PeopleModule() {
                   </span>
                 </div>
                 <p className="mt-1 font-mono text-xs text-slate-500">
-                  {entry.total} tasks · {entry.todo} todo · {entry.doing} doing · {entry.done} done · ~{entry.hours}h{entry.overdue ? ` · ${entry.overdue} quá hạn` : ''}
+                  {entry.total} {" "}{uiCopy("tasks ·")}{" "} {entry.todo} {" "}{uiCopy("todo ·")}{" "} {entry.doing} {" "}{uiCopy("doing ·")}{" "} {entry.done} {" "}{uiCopy("done · ~")}{entry.hours}h{entry.overdue ? ` · ${entry.overdue} quá hạn` : ''}
                 </p>
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
                   <div className="h-full rounded-full bg-gradient-to-r from-amber-500 via-sky-500 to-emerald-500" style={{ width: `${entry.total ? Math.round((entry.done / entry.total) * 100) : 0}%` }} />
@@ -476,12 +478,12 @@ export function PeopleModule() {
                         <div className="ml-2 rounded-lg border-l-2 border-teal-300 bg-white p-2 text-[11px]">
                           {taskContext(task) ? <p className="mb-1 text-teal-700">{taskContext(task)}</p> : null}
                           {(task.history || []).length === 0 ? (
-                            <p className="text-slate-500">Chưa có lịch sử.</p>
+                            <p className="text-slate-500">{uiCopy("Chưa có lịch sử.")}</p>
                           ) : (
                             <ol className="space-y-1">
                               {[...(task.history || [])].reverse().map((h, i) => (
                                 <li key={`${h.at}-${i}`} className="text-slate-600">
-                                  <span className="font-semibold">{h.action === 'assignee' ? `Đổi assignee: ${assigneeLabel(h.from, operatorOptions)} → ${assigneeLabel(h.to, operatorOptions)}` : h.action === 'status' ? `Đổi trạng thái: ${h.from} → ${h.to}` : h.action === 'create' ? `Tạo task${h.note ? ` · ${h.note}` : ''}` : 'Cập nhật'}</span>
+                                  <span className="font-semibold">{h.action === 'assignee' ? `Đổi assignee: ${assigneeLabel(h.from, operatorOptions)} → ${assigneeLabel(h.to, operatorOptions)}` : h.action === 'status' ? `Đổi trạng thái: ${h.from} → ${h.to}` : h.action === 'create' ? `Tạo task${h.note ? ` · ${h.note}` : ''}` : uiCopy("Cập nhật")}</span>
                                   <span className="block font-mono text-[10px] text-slate-400">{h.at} · {h.by}</span>
                                 </li>
                               ))}
@@ -500,58 +502,58 @@ export function PeopleModule() {
 
       <Card className="p-5">
         <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
-          <CalendarDays size={12} /> Lịch operator
+          <CalendarDays size={12} /> {" "}{uiCopy("Lịch operator")}
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
-            aria-label="Chọn thành viên xem lịch"
+            aria-label={uiCopy("Chọn thành viên xem lịch")}
             className={`${selectClassName} w-56`}
             value={scheduleMember}
             onChange={(e) => setScheduleMember(e.target.value)}
           >
-            <option value="all">Tất cả thành viên</option>
+            <option value="all">{uiCopy("Tất cả thành viên")}</option>
             {memberStats.map((entry) => (
               <option key={entry.value} value={entry.value}>{entry.label} · {roleLabel(entry.role)}</option>
             ))}
           </select>
-          <span className="text-xs text-slate-500">Mỗi hàng một operator, cột là ngày; task trùng thời gian xếp thành nhiều làn.</span>
+          <span className="text-xs text-slate-500">{uiCopy("Mỗi hàng một operator, cột là ngày; task trùng thời gian xếp thành nhiều làn.")}</span>
         </div>
         <ScheduleTimeline groups={scheduleGroups} />
       </Card>
 
       <Card className="p-5">
         <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-600">
-          <Sparkles size={12} /> AI gợi ý operator
+          <Sparkles size={12} /> {" "}{uiCopy("AI gợi ý operator")}
         </p>
-        <h3 className="mt-1 text-base font-semibold">Phân tích tải và đề xuất người nhận task</h3>
-        <p className="mt-1 text-sm text-slate-500">Ưu tiên người ít việc active, ít giờ ước tính, không quá hạn. Manager/admin quyết định cuối.</p>
+        <h3 className="mt-1 text-base font-semibold">{uiCopy("Phân tích tải và đề xuất người nhận task")}</h3>
+        <p className="mt-1 text-sm text-slate-500">{uiCopy("Ưu tiên người ít việc active, ít giờ ước tính, không quá hạn. Manager/admin quyết định cuối.")}</p>
         <div className="mt-3">
           {!suggestOpen ? (
             <Button variant="primary" onClick={() => { setSuggestOpen(true); void runSuggest(); }}>
-              <Sparkles size={14} /> Phân tích & gợi ý
+              <Sparkles size={14} /> {" "}{uiCopy("Phân tích & gợi ý")}
             </Button>
           ) : suggestBusy ? (
-            <p role="status" className="text-sm">Đang phân tích…</p>
+            <p role="status" className="text-sm">{uiCopy("Đang phân tích…")}</p>
           ) : suggestError ? (
             <div role="alert" className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
               <p>{suggestError}</p>
-              <Button variant="ghost" onClick={() => void runSuggest()}>Thử lại</Button>
+              <Button variant="ghost" onClick={() => void runSuggest()}>{uiCopy("Thử lại")}</Button>
             </div>
           ) : suggestResult ? (
             <div className="space-y-2">
               {suggestResult.suggestions.map((suggestion, index) => (
                 <div key={suggestion.assignee} className="rounded-xl border border-slate-200 p-3">
                   <p className="text-sm font-semibold">#{index + 1} {suggestion.label} <span className="font-mono text-xs text-slate-400">({suggestion.assignee})</span></p>
-                  <p className="mt-1 text-xs text-slate-500">{suggestion.reason} · score {suggestion.score}</p>
+                  <p className="mt-1 text-xs text-slate-500">{suggestion.reason} {" "}{uiCopy("· score")}{" "} {suggestion.score}</p>
                 </div>
               ))}
-              <p className="text-[11px] text-slate-400">{suggestResult.note} · model {suggestResult.model}</p>
-              <Button variant="ghost" onClick={() => { setSuggestOpen(false); setSuggestResult(null); }}>Đóng</Button>
+              <p className="text-[11px] text-slate-400">{suggestResult.note} {" "}{uiCopy("· model")}{" "} {suggestResult.model}</p>
+              <Button variant="ghost" onClick={() => { setSuggestOpen(false); setSuggestResult(null); }}>{uiCopy("Đóng")}</Button>
             </div>
           ) : (
             <div className="flex gap-2">
-              <Button variant="primary" onClick={() => void runSuggest()}>Phân tích lại</Button>
-              <Button variant="ghost" onClick={() => setSuggestOpen(false)}>Đóng</Button>
+              <Button variant="primary" onClick={() => void runSuggest()}>{uiCopy("Phân tích lại")}</Button>
+              <Button variant="ghost" onClick={() => setSuggestOpen(false)}>{uiCopy("Đóng")}</Button>
             </div>
           )}
         </div>
@@ -560,8 +562,8 @@ export function PeopleModule() {
       <Modal
         open={Boolean(checkinKpi)}
         onClose={() => setCheckinKpi(null)}
-        title={checkinKpi ? `Check-in KPI · ${checkinKpi.name}` : 'Check-in KPI'}
-        eyebrow="KPI CHECK-IN"
+        title={checkinKpi ? `Check-in KPI · ${checkinKpi.name}` : uiCopy("Check-in KPI")}
+        eyebrow={uiCopy("KPI CHECK-IN")}
       >
         <form
           onSubmit={async (event: FormEvent<HTMLFormElement>) => {
@@ -595,16 +597,16 @@ export function PeopleModule() {
               autoFocus
             />
           </Field>
-          <Field label="Ghi chú tiến độ">
+          <Field label={uiCopy("Ghi chú tiến độ")}>
             <input
               className={inputClassName}
               value={checkinNote}
               onChange={(e) => setCheckinNote(e.target.value)}
-              placeholder="vd: Đã hoàn tất 3/4 hạng mục"
+              placeholder={uiCopy("vd: Đã hoàn tất 3/4 hạng mục")}
             />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setCheckinKpi(null)}>Hủy</Button>
+            <Button variant="ghost" onClick={() => setCheckinKpi(null)}>{uiCopy("Hủy")}</Button>
             <Button variant="primary" type="submit" disabled={checkinBusy || !checkinValue.trim()}>
               {checkinBusy ? 'Đang lưu…' : 'Lưu Check-in'}
             </Button>
@@ -612,7 +614,7 @@ export function PeopleModule() {
         </form>
       </Modal>
 
-      <Modal open={createKpiOpen} onClose={() => setCreateKpiOpen(false)} title="Tạo KPI mục tiêu mới" eyebrow="KPIS">
+      <Modal open={createKpiOpen} onClose={() => setCreateKpiOpen(false)} title={uiCopy("Tạo KPI mục tiêu mới")} eyebrow="KPIS">
         <form
           onSubmit={async (event: FormEvent<HTMLFormElement>) => {
             event.preventDefault();
@@ -638,46 +640,46 @@ export function PeopleModule() {
           }}
           className="grid gap-3"
         >
-          <Field label="Tên KPI" required>
+          <Field label={uiCopy("Tên KPI")} required>
             <input
               className={inputClassName}
               value={kpiName}
               onChange={(e) => setKpiName(e.target.value)}
-              placeholder="vd: Tỷ lệ xử lý sự cố hạ tầng đúng SLA"
+              placeholder={uiCopy("vd: Tỷ lệ xử lý sự cố hạ tầng đúng SLA")}
               required
               autoFocus
             />
           </Field>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Kỳ đánh giá" required>
+            <Field label={uiCopy("Kỳ đánh giá")} required>
               <input className={inputClassName} value={kpiPeriod} onChange={(e) => setKpiPeriod(e.target.value)} required />
             </Field>
-            <Field label="Bắt đầu" required>
+            <Field label={uiCopy("Bắt đầu")} required>
               <input type="number" step="any" className={inputClassName} value={kpiStart} onChange={(e) => setKpiStart(e.target.value)} required />
             </Field>
-            <Field label="Mục tiêu" required>
+            <Field label={uiCopy("Mục tiêu")} required>
               <input type="number" step="any" className={inputClassName} value={kpiTarget} onChange={(e) => setKpiTarget(e.target.value)} required />
             </Field>
           </div>
-          <Field label="Đơn vị">
-            <input className={inputClassName} value={kpiUnit} onChange={(e) => setKpiUnit(e.target.value)} placeholder="%, giờ, hồ sơ..." />
+          <Field label={uiCopy("Đơn vị")}>
+            <input className={inputClassName} value={kpiUnit} onChange={(e) => setKpiUnit(e.target.value)} placeholder={uiCopy("%, giờ, hồ sơ...")} />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setCreateKpiOpen(false)}>Hủy</Button>
+            <Button variant="ghost" onClick={() => setCreateKpiOpen(false)}>{uiCopy("Hủy")}</Button>
             <Button variant="primary" type="submit" disabled={kpiCreateBusy || !kpiName.trim()}>
-              {kpiCreateBusy ? 'Đang tạo…' : 'Tạo KPI'}
+              {kpiCreateBusy ? 'Đang tạo…' : uiCopy("Tạo KPI")}
             </Button>
           </div>
         </form>
       </Modal>
       <Card className="overflow-hidden">
         <CardHeader
-          eyebrow="TIMESHEETS · HITL APPROVAL"
-          title="Chấm công & Phê duyệt giờ công"
-          description="Nhân sự khai báo chấm công hàng tháng và gửi duyệt HITL (tách bạch người nộp và người duyệt)."
+          eyebrow={uiCopy("TIMESHEETS · HITL APPROVAL")}
+          title={uiCopy("Chấm công & Phê duyệt giờ công")}
+          description={uiCopy("Nhân sự khai báo chấm công hàng tháng và gửi duyệt HITL (tách bạch người nộp và người duyệt).")}
           actions={
             <Button variant="primary" disabled={personRows.length === 0} onClick={() => setCreateTsOpen(true)}>
-              <Plus size={13} /> Khai báo chấm công
+              <Plus size={13} /> {" "}{uiCopy("Khai báo chấm công")}
             </Button>
           }
         />
@@ -685,16 +687,16 @@ export function PeopleModule() {
           <div className="px-5 py-6"><div className="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
         ) : (timesheets.data?.items ?? []).length === 0 ? (
           <div className="px-5 py-6 text-xs text-slate-500">
-            Chưa có bảng chấm công nào. Bấm &ldquo;Khai báo chấm công&rdquo; để bắt đầu.
+            {uiCopy("Chưa có bảng chấm công nào. Bấm &ldquo;Khai báo chấm công&rdquo; để bắt đầu.")}
           </div>
         ) : (
           <TableShell>
             <Thead>
-              <Th>Nhân sự</Th>
-              <Th>Kỳ (Period)</Th>
-              <Th>Tổng giờ</Th>
-              <Th>Trạng thái</Th>
-              <Th>Thao tác</Th>
+              <Th>{uiCopy("Nhân sự")}</Th>
+              <Th>{uiCopy("Kỳ (Period)")}</Th>
+              <Th>{uiCopy("Tổng giờ")}</Th>
+              <Th>{uiCopy("Trạng thái")}</Th>
+              <Th>{uiCopy("Thao tác")}</Th>
             </Thead>
             <tbody>
               {(timesheets.data?.items ?? []).slice(0, 20).map((ts) => {
@@ -704,7 +706,7 @@ export function PeopleModule() {
                   <Tr key={ts.id}>
                     <Td className="font-medium text-xs">{person?.name || ts.personId}</Td>
                     <Td className="font-mono text-xs">{ts.period}</Td>
-                    <Td className="font-mono text-xs"><Clock size={11} className="mr-1 inline" />{totalHours}h ({ts.entries?.length ?? 0} dòng)</Td>
+                    <Td className="font-mono text-xs"><Clock size={11} className="mr-1 inline" />{totalHours}{uiCopy("h (")}{ts.entries?.length ?? 0} {" "}{uiCopy("dòng)")}</Td>
                     <Td>
                       <Pill tone={ts.status === 'approved' ? 'ok' : ts.status === 'submitted' ? 'warn' : ts.status === 'rejected' ? 'bad' : 'neutral'}>
                         {ts.status}
@@ -714,16 +716,16 @@ export function PeopleModule() {
                       <div className="flex flex-wrap gap-1.5">
                         {ts.status === 'draft' || ts.status === 'rejected' ? (
                           <SmallButton variant="primary" disabled={tsActionBusyId === ts.id} onClick={() => void handleSubmitTimesheet(ts.id)}>
-                            <Send size={11} /> Gửi duyệt HITL
+                            <Send size={11} /> {" "}{uiCopy("Gửi duyệt HITL")}
                           </SmallButton>
                         ) : null}
                         {ts.status === 'submitted' ? (
                           <>
                             <SmallButton variant="ok" disabled={tsActionBusyId === ts.id} onClick={() => void handleDecideTimesheet(ts.id, 'approve')}>
-                              Phê duyệt
+                              {uiCopy("Phê duyệt")}
                             </SmallButton>
                             <SmallButton variant="danger" disabled={tsActionBusyId === ts.id} onClick={() => void handleDecideTimesheet(ts.id, 'reject')}>
-                              Từ chối
+                              {uiCopy("Từ chối")}
                             </SmallButton>
                           </>
                         ) : null}
@@ -737,62 +739,62 @@ export function PeopleModule() {
         )}
       </Card>
 
-      <Modal open={createPersonOpen} onClose={() => setCreatePersonOpen(false)} dismissible={!personBusy} title="Thêm nhân sự vào danh bạ" eyebrow="PEOPLE DIRECTORY">
+      <Modal open={createPersonOpen} onClose={() => setCreatePersonOpen(false)} dismissible={!personBusy} title={uiCopy("Thêm nhân sự vào danh bạ")} eyebrow={uiCopy("PEOPLE DIRECTORY")}>
         <form onSubmit={handleCreatePerson} className="grid gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="IAM Subject / ID" required>
-              <input className={inputClassName} value={personSubject} onChange={(e) => setPersonSubject(e.target.value)} placeholder="user-123" required autoFocus />
+            <Field label={uiCopy("IAM Subject / ID")} required>
+              <input className={inputClassName} value={personSubject} onChange={(e) => setPersonSubject(e.target.value)} placeholder={uiCopy("user-123")} required autoFocus />
             </Field>
-            <Field label="Họ và tên" required>
-              <input className={inputClassName} value={personName} onChange={(e) => setPersonName(e.target.value)} placeholder="Nguyễn Văn A" required />
+            <Field label={uiCopy("Họ và tên")} required>
+              <input className={inputClassName} value={personName} onChange={(e) => setPersonName(e.target.value)} placeholder={uiCopy("Nguyễn Văn A")} required />
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Email">
-              <input className={inputClassName} value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} placeholder="a@vku.udn.vn" />
+            <Field label={uiCopy("Email")}>
+              <input className={inputClassName} value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} placeholder={uiCopy("a@vku.udn.vn")} />
             </Field>
-            <Field label="Chức danh">
-              <input className={inputClassName} value={personTitle} onChange={(e) => setPersonTitle(e.target.value)} placeholder="Kỹ sư vận hành" />
+            <Field label={uiCopy("Chức danh")}>
+              <input className={inputClassName} value={personTitle} onChange={(e) => setPersonTitle(e.target.value)} placeholder={uiCopy("Kỹ sư vận hành")} />
             </Field>
-            <Field label="Quản lý trực tiếp (Subject)">
-              <input className={inputClassName} value={personManager} onChange={(e) => setPersonManager(e.target.value)} placeholder="manager-subject" />
+            <Field label={uiCopy("Quản lý trực tiếp (Subject)")}>
+              <input className={inputClassName} value={personManager} onChange={(e) => setPersonManager(e.target.value)} placeholder={uiCopy("manager-subject")} />
             </Field>
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={personBusy} onClick={() => setCreatePersonOpen(false)}>Hủy</Button>
-            <Button type="submit" variant="primary" disabled={personBusy || !personSubject.trim() || !personName.trim()}>Lưu nhân sự</Button>
+            <Button type="button" variant="ghost" disabled={personBusy} onClick={() => setCreatePersonOpen(false)}>{uiCopy("Hủy")}</Button>
+            <Button type="submit" variant="primary" disabled={personBusy || !personSubject.trim() || !personName.trim()}>{uiCopy("Lưu nhân sự")}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={createTsOpen} onClose={() => setCreateTsOpen(false)} dismissible={!tsBusy} title="Khai báo bảng chấm công" eyebrow="TIMESHEET">
+      <Modal open={createTsOpen} onClose={() => setCreateTsOpen(false)} dismissible={!tsBusy} title={uiCopy("Khai báo bảng chấm công")} eyebrow="TIMESHEET">
         <form onSubmit={handleCreateTimesheet} className="grid gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Nhân sự" required>
+            <Field label={uiCopy("Nhân sự")} required>
               <select className={selectClassName} value={tsPersonId || personRows[0]?.id || ''} onChange={(e) => setTsPersonId(e.target.value)}>
                 {personRows.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} ({p.subject})</option>
                 ))}
               </select>
             </Field>
-            <Field label="Kỳ chấm công (YYYY-MM)" required>
+            <Field label={uiCopy("Kỳ chấm công (YYYY-MM)")} required>
               <input className={inputClassName} value={tsPeriod} onChange={(e) => setTsPeriod(e.target.value)} placeholder="2026-12" required />
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Ngày công" required>
+            <Field label={uiCopy("Ngày công")} required>
               <input type="date" className={inputClassName} value={tsDate} onChange={(e) => setTsDate(e.target.value)} required />
             </Field>
-            <Field label="Số giờ (0–24)" required>
+            <Field label={uiCopy("Số giờ (0–24)")} required>
               <input type="number" min="1" max="24" step="0.5" className={inputClassName} value={tsHours} onChange={(e) => setTsHours(e.target.value)} required />
             </Field>
-            <Field label="Ghi chú công việc">
-              <input className={inputClassName} value={tsNote} onChange={(e) => setTsNote(e.target.value)} placeholder="Trực vận hành" />
+            <Field label={uiCopy("Ghi chú công việc")}>
+              <input className={inputClassName} value={tsNote} onChange={(e) => setTsNote(e.target.value)} placeholder={uiCopy("Trực vận hành")} />
             </Field>
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={tsBusy} onClick={() => setCreateTsOpen(false)}>Hủy</Button>
-            <Button type="submit" variant="primary" disabled={tsBusy}>Lưu nháp Timesheet</Button>
+            <Button type="button" variant="ghost" disabled={tsBusy} onClick={() => setCreateTsOpen(false)}>{uiCopy("Hủy")}</Button>
+            <Button type="submit" variant="primary" disabled={tsBusy}>{uiCopy("Lưu nháp Timesheet")}</Button>
           </div>
         </form>
       </Modal>

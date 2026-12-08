@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Inbox lane: mentions, assignments and delivery preferences. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOff, BellRing, Archive, CheckCheck, Inbox } from 'lucide-react';
@@ -32,6 +33,7 @@ interface Preferences {
 }
 
 export function InboxModule({ product = 'city', module }: { product?: string; module?: 'threads' }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const session = useAuthStore(state => state.session?.obtainedAt);
   const push = useToastStore((state) => state.push);
@@ -82,7 +84,7 @@ export function InboxModule({ product = 'city', module }: { product?: string; mo
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">{uiCopy("CAPABILITY MODULE")}</p>
           <h2 className="text-lg font-semibold tracking-tight text-dx-fg">{t('Hộp thư & nhắc tên', 'Inbox and mentions')}</h2>
           <p className="text-sm text-dx-muted">
             {unread} {t('chưa đọc · thiết lập áp dụng theo tổ chức.', 'unread · preferences are tenant-scoped and respected by fan-out.')}
@@ -113,20 +115,20 @@ export function InboxModule({ product = 'city', module }: { product?: string; mo
         <EmptyState
           title={t('Không thể tải hộp thư', 'The inbox could not be loaded')}
           message={(inbox.error as Error)?.message}
-          action={<Button type="button" variant="primary" onClick={() => void inbox.refetch()}>Retry</Button>}
+          action={<Button type="button" variant="primary" onClick={() => void inbox.refetch()}>{uiCopy("Retry")}</Button>}
         />
       ) : items.length === 0 ? (
         <EmptyState
           icon={<Inbox size={26} aria-hidden="true" />}
-          title="No inbox items yet"
+          title={uiCopy("No inbox items yet")}
           message={t('Các lượt nhắc tên và phân công công việc sẽ xuất hiện tại đây.', 'Mentions and assignments arrive here.')}
         />
       ) : (
         <TableShell>
           <Thead>
-            <Th>Item</Th>
-            <Th>Status</Th>
-            <Th>Created</Th>
+            <Th>{uiCopy("Item")}</Th>
+            <Th>{uiCopy("Status")}</Th>
+            <Th>{uiCopy("Created")}</Th>
             <Th>Actions</Th>
           </Thead>
           <tbody>
@@ -151,7 +153,7 @@ export function InboxModule({ product = 'city', module }: { product?: string; mo
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-950/60"
                         onClick={() => mark.mutate({ id: item.id, action: 'read' })}
                       >
-                        <CheckCheck size={13} aria-hidden="true" /> Mark read
+                        <CheckCheck size={13} aria-hidden="true" /> {" "}{uiCopy("Mark read")}
                       </button>
                     ) : null}
                     {item.status !== 'archived' ? (
@@ -161,7 +163,7 @@ export function InboxModule({ product = 'city', module }: { product?: string; mo
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-dx-muted hover:bg-dx-subtle disabled:opacity-50"
                         onClick={() => mark.mutate({ id: item.id, action: 'archive' })}
                       >
-                        <Archive size={13} aria-hidden="true" /> Archive
+                        <Archive size={13} aria-hidden="true" /> {" "}{uiCopy("Archive")}
                       </button>
                     ) : null}
                   </div>
@@ -174,17 +176,17 @@ export function InboxModule({ product = 'city', module }: { product?: string; mo
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="p-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">Preferences</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">{uiCopy("Preferences")}</p>
           <h3 className="mt-0.5 text-base font-semibold text-dx-fg">{preference.muted ? 'Muted' : 'Delivering'}</h3>
           <p className="mt-1 text-sm text-dx-muted">
-            Channels: {(preference.channels ?? ['inbox']).join(', ')} · digest: {preference.digest || 'instant'}
+            {uiCopy("Channels:")}{" "} {(preference.channels ?? ['inbox']).join(', ')} {" "}{uiCopy("· digest:")}{" "} {preference.digest || 'instant'}
           </p>
         </Card>
         <Card className="p-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">Mentions</p>
-          <h3 className="mt-0.5 text-base font-semibold text-dx-fg">Comments create inbox items</h3>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">{uiCopy("Mentions")}</p>
+          <h3 className="mt-0.5 text-base font-semibold text-dx-fg">{uiCopy("Comments create inbox items")}</h3>
           <p className="mt-1 text-sm text-dx-muted">
-            Muted or quiet-hour recipients keep the item but skip external delivery.
+            {uiCopy("Muted or quiet-hour recipients keep the item but skip external delivery.")}
           </p>
         </Card>
       </div>

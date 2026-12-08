@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PenLine, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react';
 import { Button, Skeleton } from '../ui';
@@ -55,6 +56,7 @@ function timeLabel(value: string): string {
 }
 
 export function FileSignaturePanel({ fileId }: { fileId: string }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const notify = useToastStore(state => state.push);
   const signatures = useQuery({
@@ -107,7 +109,7 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
   if (signatures.isPending) return <div className="mt-3"><Skeleton /></div>;
   if (signatures.isError) {
     return <p className="mt-3 rounded-lg border border-dx-line bg-dx-surface p-3 text-sm text-dx-muted">
-      Không đọc được trạng thái chữ ký. Dịch vụ ký có thể chưa được bật trên môi trường này.
+      {uiCopy("Không đọc được trạng thái chữ ký. Dịch vụ ký có thể chưa được bật trên môi trường này.")}
     </p>;
   }
 
@@ -116,7 +118,7 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
   const active = latest?.status === 'active';
   const busy = sign.isPending || verify.isPending || revoke.isPending;
 
-  return <section aria-label="Chữ ký số của tệp" className="mt-3 rounded-lg border border-dx-line bg-dx-surface p-3">
+  return <section aria-label={uiCopy("Chữ ký số của tệp")} className="mt-3 rounded-lg border border-dx-line bg-dx-surface p-3">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
         <p className="flex items-center gap-1.5 text-sm font-semibold text-dx-fg">
@@ -124,13 +126,13 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
           {latest ? (active ? 'Tệp đã được ký số' : 'Chữ ký đã bị thu hồi') : 'Tệp chưa có chữ ký số'}
         </p>
         {latest ? <p className="mt-1 break-words text-xs text-dx-muted">
-          Ký bởi {latest.signedBy} · {timeLabel(latest.signedAt)} · khóa {latest.envelope?.keyName || latest.envelope?.keyId || '—'}
+          {uiCopy("Ký bởi")}{" "} {latest.signedBy} · {timeLabel(latest.signedAt)} {" "}{uiCopy("· khóa")}{" "} {latest.envelope?.keyName || latest.envelope?.keyId || '—'}
           {latest.revokedAt ? ` · thu hồi ${timeLabel(latest.revokedAt)}` : ''}
           {latest.timestampStatus === 'valid' && latest.timestampGenTime ? ` · TSA ${timeLabel(latest.timestampGenTime)}` : ''}
         </p> : <p className="mt-1 text-xs text-dx-muted">
-          Ký sau khi tệp đã được tải lên và đối chiếu SHA-256. Chữ ký không thay đổi tệp gốc.
+          {uiCopy("Ký sau khi tệp đã được tải lên và đối chiếu SHA-256. Chữ ký không thay đổi tệp gốc.")}
         </p>}
-        {latest?.revokeReason && <p className="mt-1 text-xs text-dx-muted">Lý do thu hồi: {latest.revokeReason}</p>}
+        {latest?.revokeReason && <p className="mt-1 text-xs text-dx-muted">{uiCopy("Lý do thu hồi:")}{" "} {latest.revokeReason}</p>}
       </div>
       <div className="flex flex-wrap gap-1">
         <Button type="button" variant={latest ? 'ghost' : 'primary'} disabled={busy || active}
@@ -138,12 +140,12 @@ export function FileSignaturePanel({ fileId }: { fileId: string }) {
           <PenLine size={14} /> {active ? 'Đã ký' : 'Ký số tệp'}
         </Button>
         {latest && <Button type="button" variant="ghost" disabled={busy} onClick={() => verify.mutate(latest.id)}>
-          <ShieldCheck size={14} /> Xác minh
+          <ShieldCheck size={14} /> {" "}{uiCopy("Xác minh")}
         </Button>}
         {active && <Button type="button" variant="ghost" disabled={busy} onClick={() => {
           const reason = window.prompt('Lý do thu hồi chữ ký (bắt buộc):');
           if (reason?.trim()) revoke.mutate({ id: latest.id, reason: reason.trim() });
-        }}><ShieldX size={14} /> Thu hồi</Button>}
+        }}><ShieldX size={14} /> {" "}{uiCopy("Thu hồi")}</Button>}
       </div>
     </div>
     {items.length > 1 && <ul className="mt-2 space-y-1 border-t border-dx-line pt-2 text-xs text-dx-muted">

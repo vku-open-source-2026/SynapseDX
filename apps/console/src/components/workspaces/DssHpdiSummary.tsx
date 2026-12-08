@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { DSS_DEMO_HPDI } from '../../../../capabilities-service/src/dss-source-catalog';
@@ -15,6 +16,7 @@ import { Radar, percent } from './HpdiRadar';
 const axes = ['H · Con người', 'P · Quy trình', 'D · Dữ liệu', 'I · Trí tuệ'];
 
 export function DssHpdiSummary({ demo, workspace }: { demo: boolean; workspace: 'city' | 'sos' | null }) {
+  const uiCopy = useWorkspaceText();
   const identity = useAuthStore(state => JSON.stringify([state.context?.tenant, state.context?.user?.id, state.session?.obtainedAt]));
   const canManage = useAuthStore(state => canOpenView(state.context, 'hpdi'));
   const target = workspace ?? 'org';
@@ -52,7 +54,7 @@ export function DssHpdiSummary({ demo, workspace }: { demo: boolean; workspace: 
     </div>}
     {scores && <div className="grid items-center gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
       <div className="min-w-0 space-y-2">
-        {share && <p className="break-words text-sm text-dx-muted">{share.scope} · Kỳ {share.period} · {measurement}</p>}
+        {share && <p className="break-words text-sm text-dx-muted">{share.scope} {" "}{uiCopy("· Kỳ")}{" "} {share.period} · {measurement}</p>}
         <dl className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">{axes.map((axis, index) =>
           <div key={axis} className="rounded-lg bg-dx-subtle px-2.5 py-2">
             <dt className="font-medium text-dx-muted">{axis}</dt>

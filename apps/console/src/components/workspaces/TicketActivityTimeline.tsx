@@ -5,6 +5,7 @@
  * Displays every system state transition, AI triage verdict, field diff (from -> to),
  * and manual comment without exposing any delete/edit action on logged history.
  */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMemo, useState } from "react";
 import { ArrowRight, History, Lock, MessageSquare, Send, ShieldCheck, Sparkles } from "lucide-react";
 
@@ -197,6 +198,7 @@ export function TicketActivityTimeline({
   unavailableHint?: string;
   placeholder?: string;
 }) {
+  const uiCopy = useWorkspaceText();
   const [filter, setFilter] = useState<FilterKind>("all");
   const [text, setText] = useState("");
   const [internal, setInternal] = useState(false);
@@ -262,18 +264,18 @@ export function TicketActivityTimeline({
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
             <History size={15} className="text-teal-600" />
-            Lịch sử thay đổi & bình luận ({counts.all})
+            {uiCopy("Lịch sử thay đổi & bình luận (")}{counts.all})
           </h2>
           <p className="mt-1 text-xs text-dx-muted">
-            Tự động ghi lại toàn bộ lịch sử cập nhật trường dữ liệu, phân công, AI, nghiệm thu và bình luận.
+            {uiCopy("Tự động ghi lại toàn bộ lịch sử cập nhật trường dữ liệu, phân công, AI, nghiệm thu và bình luận.")}
           </p>
         </div>
         <span
-          title="Toàn bộ lịch sử được lưu nối tiếp (append-only) và bảo vệ chống sửa/xóa"
+          title={uiCopy("Toàn bộ lịch sử được lưu nối tiếp (append-only) và bảo vệ chống sửa/xóa")}
           className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
         >
           <Lock size={11} />
-          Nhật ký bất biến · Không thể xóa/sửa
+          {uiCopy("Nhật ký bất biến · Không thể xóa/sửa")}
         </span>
       </div>
 
@@ -305,7 +307,7 @@ export function TicketActivityTimeline({
       <div className="mt-3 space-y-2.5">
         {visible.length === 0 ? (
           <p className="rounded-xl border border-dashed border-dx-line p-4 text-center text-xs text-dx-muted">
-            Chưa có bản ghi nào trong mục này.
+            {uiCopy("Chưa có bản ghi nào trong mục này.")}
           </p>
         ) : (
           visible.map((o, idx) => {
@@ -359,12 +361,12 @@ export function TicketActivityTimeline({
                     </span>
                   ) : entryKind === "system" ? (
                     <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
-                      Hệ thống
+                      {uiCopy("Hệ thống")}
                     </span>
                   ) : null}
                   {o.is_internal ? (
                     <span className="rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
-                      Nội bộ
+                      {uiCopy("Nội bộ")}
                     </span>
                   ) : null}
                   {ts ? <span className="ml-auto text-[11px] text-dx-muted">{ts}</span> : null}
@@ -409,7 +411,7 @@ export function TicketActivityTimeline({
       {/* Inline comment composer */}
       <div className="mt-4 rounded-xl border border-dx-line p-3">
         <label className="text-xs font-semibold text-dx-fg" htmlFor="ticket-inline-comment">
-          Thêm bình luận / nhật ký công việc (lưu vĩnh viễn)
+          {uiCopy("Thêm bình luận / nhật ký công việc (lưu vĩnh viễn)")}
         </label>
         <textarea
           id="ticket-inline-comment"
@@ -433,11 +435,11 @@ export function TicketActivityTimeline({
                 checked={internal}
                 onChange={(e) => setInternal(e.target.checked)}
               />
-              Ghi chú nội bộ (không hiện công khai)
+              {uiCopy("Ghi chú nội bộ (không hiện công khai)")}
             </label>
           ) : (
             <span className="text-[11px] text-dx-muted">
-              Nhấn Ctrl+Enter để gửi nhanh
+              {uiCopy("Nhấn Ctrl+Enter để gửi nhanh")}
             </span>
           )}
           <button

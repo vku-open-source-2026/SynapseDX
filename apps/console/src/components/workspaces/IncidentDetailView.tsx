@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Redmine-style full-page incident detail: header + sidebar + tracking + inline comment. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMemo, useState } from "react";
 import { ArrowLeft, ChevronDown, MapPin, Pencil, ShieldCheck, Siren, Sparkles, UserCheck, Wrench } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
@@ -11,13 +12,15 @@ import { StructuredValue } from "./StructuredFieldView";
 import { TicketActivityTimeline, buildCommentSubmitValues } from "./TicketActivityTimeline";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
 import { WorkspaceActions } from "./WorkspaceActions";
-import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { workspaceFieldLabel } from "../../lib/workspace-copy";
+import { useI18n } from "../../lib/i18n-context";
 import { useContext } from "react";
 
 function Empty() {
+  const uiCopy = useWorkspaceText();
   return (
     <span className="rounded-md border border-dashed border-dx-line bg-dx-subtle/50 px-2 py-0.5 text-xs italic text-dx-muted">
-      Trống
+      {uiCopy("Trống")}
     </span>
   );
 }
@@ -62,6 +65,8 @@ export function IncidentDetailView({
   onCreateMaintenance?: () => void;
   onEscalateSos?: () => void;
 }) {
+  const uiCopy = useWorkspaceText();
+  const { lang } = useI18n();
   const actions = useContext(WorkspaceActions);
 
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
@@ -136,10 +141,10 @@ export function IncidentDetailView({
             className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-dx-line px-2.5 py-1.5 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
           >
             <ArrowLeft size={13} />
-            Quay lại danh sách
+            {uiCopy("Quay lại danh sách")}
           </button>
           <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-teal-600">
-            {String(record.incident_number ?? record.incident_code ?? record.id ?? "INC")} · {formatFieldLabel(resource)}
+            {String(record.incident_number ?? record.incident_code ?? record.id ?? "INC")} · {workspaceFieldLabel(resource, lang)}
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg">
             {safeCellText(record.title ?? record.name ?? record.id)}
@@ -164,7 +169,7 @@ export function IncidentDetailView({
                 onClick={onCopyLink}
                 className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
               >
-                {copied ? "Đã copy link" : "Copy link"}
+                {copied ? "Đã copy link" : uiCopy("Copy link")}
               </button>
               <a
                 href={sharePath}
@@ -172,7 +177,7 @@ export function IncidentDetailView({
                 rel="noopener noreferrer"
                 className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle"
               >
-                Mở trang mới
+                {uiCopy("Mở trang mới")}
               </a>
             </>
           ) : null}
@@ -199,7 +204,7 @@ export function IncidentDetailView({
                   w.type === "form" &&
                   w.resource === resource &&
                   w.action !== "create" &&
-                  `${w.id} ${w.title}`.toLowerCase().includes(actionKey),
+                  `${w.id} ${w.sourceTitle ?? w.title}`.toLowerCase().includes(actionKey),
               );
               if (match) onOpenAction(match);
             }}
@@ -210,11 +215,11 @@ export function IncidentDetailView({
       {/* Primary actions for current lifecycle stage + secondary dropdown + 1-click bridges */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
         <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
-          Thao tác bước hiện tại:
+          {uiCopy("Thao tác bước hiện tại:")}
         </span>
         {shownPrimary.map((w) => {
           const { Icon, button } = actionVisualFor(w);
-          const displayTitle = localizeActionTitle(w.title, "vi");
+          const displayTitle = localizeActionTitle(w.title, lang);
           return (
             <button
               key={w.id}
@@ -232,50 +237,50 @@ export function IncidentDetailView({
           <button
             type="button"
             onClick={() => onOpenAction(editWidget)}
-            title="Chỉnh sửa thông tin phiếu hoặc chuyển trạng thái linh hoạt"
+            title={uiCopy("Chỉnh sửa thông tin phiếu hoặc chuyển trạng thái linh hoạt")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 shadow-sm hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-950"
           >
             <Pencil size={13} />
-            Sửa thông tin
+            {uiCopy("Sửa thông tin")}
           </button>
         ) : null}
         {assignWidget && !shownPrimary.some((w) => w.id === assignWidget.id) && String(record.status || "").toLowerCase() !== "closed" ? (
           <button
             type="button"
             onClick={() => onOpenAction(assignWidget)}
-            title="Phân công hoặc chuyển giao người phụ trách"
+            title={uiCopy("Phân công hoặc chuyển giao người phụ trách")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 shadow-sm hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950"
           >
             <UserCheck size={13} />
-            Chuyển giao
+            {uiCopy("Chuyển giao")}
           </button>
         ) : null}
         {onCreateMaintenance ? (
           <button
             type="button"
             onClick={onCreateMaintenance}
-            title="Chuyển sang Xưởng bảo trì với thông tin tài sản và sự cố được điền sẵn"
+            title={uiCopy("Chuyển sang Xưởng bảo trì với thông tin tài sản và sự cố được điền sẵn")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 shadow-sm hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
           >
             <Wrench size={14} />
-            + Lệnh bảo trì ↗
+            {uiCopy("+ Lệnh bảo trì ↗")}
           </button>
         ) : null}
         {onEscalateSos ? (
           <button
             type="button"
             onClick={onEscalateSos}
-            title="Kích hoạt sự kiện khẩn cấp trên SynapseCity SOS với thông tin sự cố điền sẵn"
+            title={uiCopy("Kích hoạt sự kiện khẩn cấp trên SynapseCity SOS với thông tin sự cố điền sẵn")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 shadow-sm hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-950"
           >
             <Siren size={14} />
-            Chuyển SOS Khẩn cấp ↗
+            {uiCopy("Chuyển SOS Khẩn cấp ↗")}
           </button>
         ) : null}
         {secondary.length > 0 ? (
           <details className="relative ml-auto">
             <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
-              Thao tác khác ({secondary.length})
+              {uiCopy("Thao tác khác (")}{secondary.length})
               <ChevronDown size={13} />
             </summary>
             <div className="absolute right-0 z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
@@ -290,7 +295,7 @@ export function IncidentDetailView({
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
                   >
                     <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
-                    <span className="truncate">{localizeActionTitle(w.title, "vi")}</span>
+                    <span className="truncate">{localizeActionTitle(w.title, lang)}</span>
                   </button>
                 );
               })}
@@ -305,7 +310,7 @@ export function IncidentDetailView({
         {/* Main column */}
         <div className="col-span-12 space-y-4 lg:col-span-8">
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-            <h2 className="text-sm font-semibold">Mô tả</h2>
+            <h2 className="text-sm font-semibold">{uiCopy("Mô tả")}</h2>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-6">
               {String(record.description ?? "").trim() || <Empty />}
             </p>
@@ -314,7 +319,7 @@ export function IncidentDetailView({
                 <button
                   type="button"
                   onClick={() => mapPoint && setMapOpen(true)}
-                  title={mapPoint ? "Mở popup bản đồ, focus vào vị trí này" : "Chưa có tọa độ"}
+                  title={mapPoint ? uiCopy("Mở popup bản đồ, focus vào vị trí này") : uiCopy("Chưa có tọa độ")}
                   disabled={!mapPoint}
                   className="flex items-center gap-1.5 text-left text-xs font-semibold text-teal-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-teal-300"
                 >
@@ -325,21 +330,21 @@ export function IncidentDetailView({
               </div>
             ) : (
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <Field label="Địa chỉ">
+                <Field label={uiCopy("Địa chỉ")}>
                   {isEmpty(record.address) ? (
                     <Empty />
                   ) : (
                     <button
                       type="button"
                       onClick={() => mapPoint && setMapOpen(true)}
-                      title="Mở popup bản đồ, focus vào vị trí này"
+                      title={uiCopy("Mở popup bản đồ, focus vào vị trí này")}
                       className="text-left text-xs font-semibold text-teal-700 hover:underline dark:text-teal-300"
                     >
                       {String(record.address)}
                     </button>
                   )}
                 </Field>
-                <Field label="Tọa độ">
+                <Field label={uiCopy("Tọa độ")}>
                   {isEmpty((record.location as Record<string, unknown> | undefined)?.coordinates) ? (
                     <Empty />
                   ) : (
@@ -366,11 +371,11 @@ export function IncidentDetailView({
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-sm font-semibold text-dx-fg">
                 <MapPin size={14} className="text-teal-600" />
-                Vị trí không gian (PostGIS)
+                {uiCopy("Vị trí không gian (PostGIS)")}
               </h2>
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                 <ShieldCheck size={10} />
-                PDDL 1.0 · Ẩn PII
+                {uiCopy("PDDL 1.0 · Ẩn PII")}
               </span>
             </div>
             <p className="mt-2 text-xs text-dx-muted">
@@ -385,12 +390,12 @@ export function IncidentDetailView({
                 className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-700"
               >
                 <MapPin size={13} />
-                Mở bản đồ PostGIS ↗
+                {uiCopy("Mở bản đồ PostGIS ↗")}
               </button>
             ) : null}
           </div>
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-            <h2 className="text-sm font-semibold">Thông tin ticket</h2>
+            <h2 className="text-sm font-semibold">{uiCopy("Thông tin ticket")}</h2>
             <dl className="mt-3 space-y-3">
               {sidebarFields.map(({ key, label }) => {
                 const rawVal = record[key];

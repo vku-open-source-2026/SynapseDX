@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Generic Redmine-style full-page detail for wiki / iot / tasks / etc. No raw IDs. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useContext, useMemo, useState } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronDown, MapPin, Pencil, UserCheck } from "lucide-react";
 import { safeCellText, type RuntimeWidget } from "../../lib/workspaces";
@@ -11,12 +12,14 @@ import { MarkdownView } from "./CollectionViews";
 import { TicketActivityTimeline, buildCommentSubmitValues } from "./TicketActivityTimeline";
 import { TicketWorkflowStepper, resolveTicketFlow } from "./TicketWorkflowTracker";
 import { WorkspaceActions } from "./WorkspaceActions";
-import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { workspaceFieldLabel } from "../../lib/workspace-copy";
+import { useI18n } from "../../lib/i18n-context";
 
 function Empty() {
+  const uiCopy = useWorkspaceText();
   return (
     <span className="rounded-md border border-dashed border-dx-line bg-dx-subtle/50 px-2 py-0.5 text-xs italic text-dx-muted">
-      Trống
+      {uiCopy("Trống")}
     </span>
   );
 }
@@ -90,6 +93,8 @@ export function GenericDetailView({
   preReviewSlot?: React.ReactNode;
   lifecycleLinks?: LifecycleLinkAction[];
 }) {
+  const uiCopy = useWorkspaceText();
+  const { lang } = useI18n();
   const actions = useContext(WorkspaceActions);
   const flow = useMemo(() => resolveTicketFlow(resource, record), [resource, record]);
   const { primary: shownPrimary, secondary } = useMemo(
@@ -169,10 +174,10 @@ export function GenericDetailView({
             className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-dx-line px-2.5 py-1.5 text-xs font-medium text-dx-muted hover:bg-dx-subtle hover:text-dx-fg"
           >
             <ArrowLeft size={13} />
-            Quay lại danh sách
+            {uiCopy("Quay lại danh sách")}
           </button>
           <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-teal-600">
-            {formatFieldLabel(resource)}
+            {workspaceFieldLabel(resource, lang)}
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-dx-fg">{friendlyTitle(record)}</h1>
           {badges.length ? (
@@ -187,10 +192,10 @@ export function GenericDetailView({
           {sharePath ? (
             <>
               <button type="button" onClick={onCopyLink} className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle">
-                {copied ? "Đã copy link" : "Copy link"}
+                {copied ? "Đã copy link" : uiCopy("Copy link")}
               </button>
               <a href={sharePath} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle">
-                Mở trang mới
+                {uiCopy("Mở trang mới")}
               </a>
             </>
           ) : null}
@@ -213,7 +218,7 @@ export function GenericDetailView({
                   w.type === "form" &&
                   w.resource === resource &&
                   w.action !== "create" &&
-                  `${w.id} ${w.title}`.toLowerCase().includes(actionKey),
+                  `${w.id} ${w.sourceTitle ?? w.title}`.toLowerCase().includes(actionKey),
               );
               if (match) onOpenAction(match);
             }}
@@ -223,14 +228,14 @@ export function GenericDetailView({
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dx-line bg-dx-subtle/40 p-3">
         <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-dx-muted">
-          {flow.supported ? "Thao tác bước hiện tại:" : "Thao tác:"}
+          {flow.supported ? uiCopy("Thao tác bước hiện tại:") : "Thao tác:"}
         </span>
         {shownPrimary.map((w) => {
           const { Icon, button } = actionVisualFor(w);
           return (
             <button key={w.id} type="button" onClick={() => onOpenAction(w)} title={w.title} className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm ${button}`}>
               <Icon size={14} />
-              {localizeActionTitle(w.title, "vi")}
+              {localizeActionTitle(w.title, lang)}
             </button>
           );
         })}
@@ -242,7 +247,7 @@ export function GenericDetailView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 shadow-sm hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-950"
           >
             <Pencil size={13} />
-            Sửa thông tin
+            {uiCopy("Sửa thông tin")}
           </button>
         ) : null}
         {assignWidget && !shownPrimary.some((w) => w.id === assignWidget.id) && !["completed", "cancelled", "closed"].includes(String(record.status || "").toLowerCase()) ? (
@@ -253,7 +258,7 @@ export function GenericDetailView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 shadow-sm hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950"
           >
             <UserCheck size={13} />
-            Chuyển giao
+            {uiCopy("Chuyển giao")}
           </button>
         ) : null}
         {lifecycleLinks?.map((link) => (
@@ -271,7 +276,7 @@ export function GenericDetailView({
         {secondary.length > 0 ? (
           <details className="relative ml-auto">
             <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-xs font-semibold text-dx-fg hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
-              Thao tác khác ({secondary.length})
+              {uiCopy("Thao tác khác (")}{secondary.length})
               <ChevronDown size={13} />
             </summary>
             <div className="absolute right-0 z-30 mt-1.5 w-64 space-y-1 rounded-xl border border-dx-line bg-dx-surface p-1.5 shadow-xl">
@@ -286,7 +291,7 @@ export function GenericDetailView({
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-dx-subtle ${destructive ? "text-rose-600 dark:text-rose-400" : "text-dx-fg"}`}
                   >
                     <Icon size={13} className={`shrink-0 ${destructive ? "text-rose-500" : "text-dx-muted"}`} />
-                    <span className="truncate">{localizeActionTitle(w.title, "vi")}</span>
+                    <span className="truncate">{localizeActionTitle(w.title, lang)}</span>
                   </button>
                 );
               })}
@@ -294,7 +299,7 @@ export function GenericDetailView({
           </details>
         ) : null}
         {!shownPrimary.length && !secondary.length && !lifecycleLinks?.length && resource !== "iot" ? (
-          <span className="text-xs text-dx-muted">Không có thao tác khả dụng.</span>
+          <span className="text-xs text-dx-muted">{uiCopy("Không có thao tác khả dụng.")}</span>
         ) : null}
       </div>
 
@@ -304,24 +309,24 @@ export function GenericDetailView({
         <div className="col-span-12 space-y-4 lg:col-span-8">
           {mainText ? (
             <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-              <h2 className="text-sm font-semibold">Mô tả</h2>
+              <h2 className="text-sm font-semibold">{uiCopy("Mô tả")}</h2>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-6">{isEmpty(mainText) ? <Empty /> : String(mainText)}</p>
             </div>
           ) : null}
           {typeof record.markdown === "string" && record.markdown.trim() ? (
             <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-              <h2 className="text-sm font-semibold">Nội dung</h2>
+              <h2 className="text-sm font-semibold">{uiCopy("Nội dung")}</h2>
               <div className="mt-2"><MarkdownView text={String(record.markdown)} /></div>
             </div>
           ) : null}
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-            <h2 className="text-sm font-semibold">Chi tiết</h2>
+            <h2 className="text-sm font-semibold">{uiCopy("Chi tiết")}</h2>
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">
               {entries
                 .filter(([k]) => !["description", "markdown", "title", "name", "status", "severity", "category", "priority"].includes(k.toLowerCase()))
                 .map(([k, v]) => (
                   <div key={k} className="rounded-xl border border-dx-line/80 bg-dx-surface px-3.5 py-2.5">
-                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{formatFieldLabel(k)}</dt>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-dx-muted">{workspaceFieldLabel(k, lang)}</dt>
                     <dd className="mt-1.5">{isEmpty(v) ? <Empty /> : <StructuredValue fieldKey={k} value={v} />}</dd>
                   </div>
                 ))}
@@ -339,16 +344,16 @@ export function GenericDetailView({
         </div>
         <div className="col-span-12 space-y-3 lg:col-span-4">
           <div className="rounded-2xl border border-dx-line bg-dx-surface p-4">
-            <h2 className="text-sm font-semibold">Thông tin</h2>
+            <h2 className="text-sm font-semibold">{uiCopy("Thông tin")}</h2>
             {mapPoint ? (
               <button
                 type="button"
                 onClick={() => setMapOpen(true)}
-                title="Mở popup bản đồ, focus vào vị trí này"
+                title={uiCopy("Mở popup bản đồ, focus vào vị trí này")}
                 className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-700"
               >
                 <MapPin size={13} />
-                Xem vị trí trên bản đồ
+                {uiCopy("Xem vị trí trên bản đồ")}
               </button>
             ) : null}
             <dl className="mt-3 space-y-3">
@@ -370,7 +375,7 @@ export function GenericDetailView({
                 if (!(k in record)) return null;
                 return (
                   <div key={k} className="flex items-start justify-between gap-3 border-b border-dx-line/60 pb-2 last:border-0 last:pb-0">
-                    <dt className="w-32 shrink-0 text-[11px] font-medium uppercase tracking-wide text-dx-muted">{formatFieldLabel(k)}</dt>
+                    <dt className="w-32 shrink-0 text-[11px] font-medium uppercase tracking-wide text-dx-muted">{workspaceFieldLabel(k, lang)}</dt>
                     <dd className="min-w-0 flex-1 text-right text-xs">{isEmpty(record[k]) ? <Empty /> : <StructuredValue fieldKey={k} value={record[k]} />}</dd>
                   </div>
                 );

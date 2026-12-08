@@ -4,6 +4,7 @@
  * Agents lane: registry, deny-by-default tool allowlists, bounded execution
  * trace, HITL approval pause/resume and safety kill switch.
  */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -54,6 +55,7 @@ interface AgentItem {
 }
 
 export function AgentsModule() {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const [killFor, setKillFor] = useState<AgentItem | null>(null);
@@ -188,14 +190,14 @@ export function AgentsModule() {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
-          <h2 className="text-lg font-semibold tracking-tight text-dx-fg">Agent registry &amp; HITL runtime</h2>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">{uiCopy("CAPABILITY MODULE")}</p>
+          <h2 className="text-lg font-semibold tracking-tight text-dx-fg">{uiCopy("Agent registry & HITL runtime")}</h2>
           <p className="text-sm text-dx-muted">
-            Cơ chế deny-by-default theo allowlist tool, chặn thao tác ghi qua HITL Gate và ngắt khẩn cấp Kill switch.
+            {uiCopy("Cơ chế deny-by-default theo allowlist tool, chặn thao tác ghi qua HITL Gate và ngắt khẩn cấp Kill switch.")}
           </p>
         </div>
         <Button variant="primary" onClick={() => setCreateOpen(true)}>
-          <Plus size={14} aria-hidden="true" /> Đăng ký Agent
+          <Plus size={14} aria-hidden="true" /> {" "}{uiCopy("Đăng ký Agent")}
         </Button>
       </div>
 
@@ -206,12 +208,12 @@ export function AgentsModule() {
             <Skeleton className="h-12 w-full" />
           </div>
         ) : agents.isError ? (
-          <div className="px-5 py-6"><EmptyState title="Agents could not be loaded" message={(agents.error as Error)?.message} action={<Button variant="primary" onClick={() => void agents.refetch()}>Retry</Button>} /></div>
+          <div className="px-5 py-6"><EmptyState title={uiCopy("Agents could not be loaded")} message={(agents.error as Error)?.message} action={<Button variant="primary" onClick={() => void agents.refetch()}>{uiCopy("Retry")}</Button>} /></div>
         ) : agentRows.length === 0 ? (
-          <div className="px-5 py-6"><EmptyState icon={<Bot size={26} aria-hidden="true" />} title="No agents registered yet" message="Register an agent with an explicit tool allowlist." /></div>
+          <div className="px-5 py-6"><EmptyState icon={<Bot size={26} aria-hidden="true" />} title={uiCopy("No agents registered yet")} message={uiCopy("Register an agent with an explicit tool allowlist.")} /></div>
         ) : (
           <TableShell>
-            <Thead><Th>Agent</Th><Th>Tools</Th><Th>Risk</Th><Th>Actions</Th></Thead>
+            <Thead><Th>{uiCopy("Agent")}</Th><Th>{uiCopy("Tools")}</Th><Th>{uiCopy("Risk")}</Th><Th>{uiCopy("Actions")}</Th></Thead>
             <tbody>
               {agentRows.map((agent) => (
                 <Tr key={agent.id}>
@@ -235,7 +237,7 @@ export function AgentsModule() {
                           setRunFor(agent);
                         }}
                       >
-                        <Play size={12} aria-hidden="true" /> Chạy Agent
+                        <Play size={12} aria-hidden="true" /> {" "}{uiCopy("Chạy Agent")}
                       </SmallButton>
                       <button
                         type="button"
@@ -243,7 +245,7 @@ export function AgentsModule() {
                         className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-300 dark:hover:bg-red-900/60"
                         onClick={() => setKillFor(agent)}
                       >
-                        <Power size={12} aria-hidden="true" /> Kill switch
+                        <Power size={12} aria-hidden="true" /> {" "}{uiCopy("Kill switch")}
                       </button>
                     </div>
                   </Td>
@@ -256,9 +258,9 @@ export function AgentsModule() {
 
       <Card className="overflow-hidden">
         <CardHeader
-          eyebrow="BOUNDED RUNTIME · TRACE & HITL"
-          title="Nhật ký phiên chạy Agent & Cổng duyệt HITL"
-          description="Mọi hành động ghi (như tasks.create) sẽ tự động tạm dừng ở trạng thái paused và chờ phê duyệt HITL."
+          eyebrow={uiCopy("BOUNDED RUNTIME · TRACE & HITL")}
+          title={uiCopy("Nhật ký phiên chạy Agent & Cổng duyệt HITL")}
+          description={uiCopy("Mọi hành động ghi (như tasks.create) sẽ tự động tạm dừng ở trạng thái paused và chờ phê duyệt HITL.")}
         />
         {runs.isLoading ? (
           <div className="px-5 py-6"><Skeleton className="h-20 w-full" /></div>
@@ -269,11 +271,11 @@ export function AgentsModule() {
         ) : (
           <TableShell>
             <Thead>
-              <Th>Phiên chạy</Th>
-              <Th>Yêu cầu / Trace</Th>
-              <Th>Trạng thái</Th>
-              <Th>Thời gian</Th>
-              <Th>Thao tác</Th>
+              <Th>{uiCopy("Phiên chạy")}</Th>
+              <Th>{uiCopy("Yêu cầu / Trace")}</Th>
+              <Th>{uiCopy("Trạng thái")}</Th>
+              <Th>{uiCopy("Thời gian")}</Th>
+              <Th>{uiCopy("Thao tác")}</Th>
             </Thead>
             <tbody>
               {runRows.map((run) => {
@@ -288,7 +290,7 @@ export function AgentsModule() {
                       <p className="truncate font-medium text-dx-fg">{run.input?.question || run.prompt || '—'}</p>
                       {typeof run.output === 'object' && run.output?.toolResults?.length ? (
                         <p className="font-mono text-[11px] text-dx-muted">
-                          Tools: {run.output.toolResults.map((t) => `${t.tool}(${t.ok ? 'ok' : 'failed'})`).join(' → ')}
+                          {uiCopy("Tools:")}{" "} {run.output.toolResults.map((t) => `${t.tool}(${t.ok ? 'ok' : 'failed'})`).join(' → ')}
                         </p>
                       ) : null}
                       {run.output ? (
@@ -305,7 +307,7 @@ export function AgentsModule() {
                             to="/admin/approvals"
                             className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                           >
-                            Duyệt HITL ↗
+                            {uiCopy("Duyệt HITL ↗")}
                           </Link>
                         ) : null}
                       </div>
@@ -332,30 +334,30 @@ export function AgentsModule() {
         )}
       </Card>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} dismissible={!createBusy} title="Đăng ký AI Agent có kiểm soát" eyebrow="GOVERNED AGENT">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} dismissible={!createBusy} title={uiCopy("Đăng ký AI Agent có kiểm soát")} eyebrow={uiCopy("GOVERNED AGENT")}>
         <form onSubmit={createAgent} className="grid gap-3">
-          <Field label="Tên Agent" required>
+          <Field label={uiCopy("Tên Agent")} required>
             <input
               className={inputClassName}
               value={agentName}
               onChange={(e) => setAgentName(e.target.value)}
-              placeholder="vd: Trợ lý Tổng hợp Sự cố & Tạo việc"
+              placeholder={uiCopy("vd: Trợ lý Tổng hợp Sự cố & Tạo việc")}
               required
             />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Runtime Model">
+            <Field label={uiCopy("Runtime Model")}>
               <input className={inputClassName} value={agentModel} onChange={(e) => setAgentModel(e.target.value)} />
             </Field>
-            <Field label="Mức rủi ro (Risk Tier)">
+            <Field label={uiCopy("Mức rủi ro (Risk Tier)")}>
               <select className={selectClassName} value={agentRisk} onChange={(e) => setAgentRisk(e.target.value as 'low' | 'medium' | 'high')}>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High (HITL bắt buộc)</option>
+                <option value="low">{uiCopy("Low")}</option>
+                <option value="medium">{uiCopy("Medium")}</option>
+                <option value="high">{uiCopy("High (HITL bắt buộc)")}</option>
               </select>
             </Field>
           </div>
-          <Field label="Allowlist Tools (Mặc định từ chối ngoài danh sách)">
+          <Field label={uiCopy("Allowlist Tools (Mặc định từ chối ngoài danh sách)")}>
             <div className="space-y-1.5 rounded-xl border border-dx-line p-3 text-xs">
               {ALLOWLIST_TOOLS.map((tool) => (
                 <label key={tool.id} className="flex items-center gap-2 text-dx-fg">
@@ -374,40 +376,40 @@ export function AgentsModule() {
             </div>
           </Field>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={createBusy} onClick={() => setCreateOpen(false)}>Hủy</Button>
-            <Button type="submit" variant="primary" disabled={createBusy || !agentName.trim()}>Đăng ký</Button>
+            <Button type="button" variant="ghost" disabled={createBusy} onClick={() => setCreateOpen(false)}>{uiCopy("Hủy")}</Button>
+            <Button type="submit" variant="primary" disabled={createBusy || !agentName.trim()}>{uiCopy("Đăng ký")}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={Boolean(runFor)} onClose={() => setRunFor(null)} dismissible={!runBusy} title={runFor ? `Chạy Agent · ${runFor.name}` : 'Chạy Agent'} eyebrow="AGENT RUN">
+      <Modal open={Boolean(runFor)} onClose={() => setRunFor(null)} dismissible={!runBusy} title={runFor ? `Chạy Agent · ${runFor.name}` : uiCopy("Chạy Agent")} eyebrow={uiCopy("AGENT RUN")}>
         <form onSubmit={triggerRun} className="grid gap-3">
-          <Field label="Tool" required>
+          <Field label={uiCopy("Tool")} required>
             <select className={inputClassName} value={runTool} onChange={(e) => setRunTool(e.target.value)} required>
               {(runFor?.tools ?? []).map(tool => <option key={tool}>{tool}</option>)}
             </select>
           </Field>
           {runTool === 'para.query' && <Field label="Thư mục PARA" required>
             <select className={selectClassName} value={runFolder} onChange={event => setRunFolder(event.target.value)} required>
-              <option value="">{folders.isPending ? 'Đang tải thư mục…' : 'Chọn thư mục'}</option>
+              <option value="">{folders.isPending ? 'Đang tải thư mục…' : uiCopy("Chọn thư mục")}</option>
               {folderNodes.filter(node => node.source !== 'personal').map(node =>
                 <option key={node.id} value={node.id}>{folderPath(node)}</option>)}
             </select>
             {folders.isError && <p role="alert" className="text-sm">{formatApiError(folders.error)}</p>}
           </Field>}
-          <Field label="Chỉ thị / Yêu cầu thực thi" required>
+          <Field label={uiCopy("Chỉ thị / Yêu cầu thực thi")} required>
             <textarea
               rows={3}
               className={inputClassName}
               value={runPrompt}
               onChange={(e) => setRunPrompt(e.target.value)}
-              placeholder="vd: Kiểm tra audit hash-chain và lập task bảo trì mới nếu cần"
+              placeholder={uiCopy("vd: Kiểm tra audit hash-chain và lập task bảo trì mới nếu cần")}
               required
               autoFocus
             />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={runBusy} onClick={() => setRunFor(null)}>Hủy</Button>
+            <Button type="button" variant="ghost" disabled={runBusy} onClick={() => setRunFor(null)}>{uiCopy("Hủy")}</Button>
             <Button type="submit" variant="primary" disabled={runBusy || !runTool || !runPrompt.trim() || (runTool === 'para.query' && !runFolder)}>
               {runBusy ? 'Đang chạy…' : 'Thực thi ngay'}
             </Button>
@@ -422,9 +424,9 @@ export function AgentsModule() {
 
       <ConfirmDialog
         open={Boolean(killFor)}
-        title={killFor ? `Enable kill switch for "${killFor.name}"?` : 'Enable the agent kill switch?'}
-        message="New runs stop immediately and every paused run is cancelled for this tenant."
-        label="Enable kill switch"
+        title={killFor ? `Enable kill switch for "${killFor.name}"?` : uiCopy("Enable the agent kill switch?")}
+        message={uiCopy("New runs stop immediately and every paused run is cancelled for this tenant.")}
+        label={uiCopy("Enable kill switch")}
         danger
         busy={busy}
         onCancel={() => setKillFor(null)}
