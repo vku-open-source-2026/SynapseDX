@@ -32,8 +32,15 @@ test('SOS approves an AI proposal, opens a username inbox, records source-backed
     for (const id of ['sos-emergency-events', 'sos-eop-plans', 'sos-dispatch-orders', 'sos-resource-units', 'sos-sitreps', 'sos-after-action-reports']) {
       put(h, COLLECTIONS.datasets, id, { id, slug: id, name: id, owner: 'admin-1', tenant: 'org-a', status: 'draft', public: false, createdAt: when, updatedAt: when });
     }
-    putRow(h, 'sos-emergency-events', eventId, { title: 'Diễn tập ngập lụt', status: 'active', event_code: 'DRILL-1', demo: true });
+    const warning = { id: 'urn:ngsi-ld:HazardAlert:nchmf-fixture', title: 'Bản tin nguồn',
+      sourceUrl: 'https://kttv.gov.vn/', sent: when };
+    putRow(h, 'sos-emergency-events', eventId, { title: 'Diễn tập ngập lụt', status: 'monitoring', event_code: 'DRILL-1',
+      district: 'Khu diễn tập A', demo: true, exercise_warning: warning });
     putRow(h, 'sos-resource-units', 'team-training', { name: 'Tổ diễn tập', resource_type: 'personnel', status: 'available', demo: true });
+    putRow(h, 'sos-resource-units', 'drinking-water', { name: 'Nước đóng chai', resource_type: 'food_supply', status: 'available',
+      demo: true, district: 'Khu diễn tập A', available_quantity: 30, capacity_unit: 'chai' });
+    putRow(h, 'sos-resource-units', 'water-reserve', { name: 'Nước dự phòng', resource_type: 'food_supply', status: 'available',
+      demo: true, district: 'Khu diễn tập B', available_quantity: 60, capacity_unit: 'chai' });
     putRow(h, 'sos-resource-units', 'team-operational', { name: 'Tổ trực thật', resource_type: 'personnel', status: 'available' });
     putRow(h, 'sos-sitreps', 'sitrep-earlier', { emergency_event_id: eventId, status: 'published', reporting_period_end: '2026-12-01T08:00:00Z', numbers: { injuries: 2, damaged_structures: 1 } });
     putRow(h, 'sos-sitreps', 'sitrep-latest', { emergency_event_id: eventId, status: 'published', reporting_period_end: '2026-12-01T09:00:00Z', numbers: { injuries: 4, destroyed_structures: 0 } });
@@ -43,15 +50,29 @@ test('SOS approves an AI proposal, opens a username inbox, records source-backed
     assert.equal((await call('workspaces/sos-response')).status, 200);
     assert.equal((await call(response, 'GET', undefined, 'member-token')).status, 403);
     assert.equal((await call(response, 'GET', undefined, 'other-admin-token')).status, 404);
+    const preparing = await call(response);
+    assert.deepEqual(preparing.body.event.warning, warning);
+    assert.equal(preparing.body.event.status, 'monitoring');
+    assert.equal(preparing.body.resources.find((row: { id: string }) => row.id === 'drinking-water').quantity, 30);
+    assert.equal((await call(response + '/plan/generate', 'POST', { version: 0 })).body.error.code, 'exercise_not_active');
+    assert.equal((await call(response + '/activate', 'POST', { version: 0 })).status, 409);
+    assert.equal((await call(response + '/activate', 'POST', { version: preparing.body.event.version }, 'member-token')).status, 403);
+    assert.equal((await call(response + '/activate', 'POST', { version: preparing.body.event.version })).body.status, 'active');
 
     process.env.FAKE_TIER1_CHAT_REPLY = JSON.stringify({ title: 'EOP diễn tập', summary: 'Khoanh vùng và xác minh hiện trường.',
-      tasks: [{ title: 'Xác minh tuyến', description: 'Kiểm tra các báo cáo đã ghi nhận.', priority: 'high', capability: 'personnel' }] });
+      tasks: [
+        { title: 'Xác minh tuyến', description: 'Kiểm tra các báo cáo đã ghi nhận.', priority: 'high', capability: 'personnel' },
+        { title: 'Chuẩn bị nước uống', description: 'Đối chiếu lượng nước sẵn có.', priority: 'high', capability: 'food_supply' },
+      ] });
     h.fake.collections.delete(COLLECTIONS.sosResponseCases);
     const generated = await call(response + '/plan/generate', 'POST', { version: 0, brief: 'Diễn tập' });
     assert.equal(generated.status, 200, JSON.stringify(generated.body));
     assert.equal(generated.body.plan.tasks[0].resourceId, 'team-training');
+    assert.equal(generated.body.plan.tasks[1].resourceId, 'drinking-water');
     assert.equal([...h.fake.collections.get(COLLECTIONS.records)!.values()].filter(row => row.data.datasetId === 'sos-eop-plans').length, 0);
-    const plan = { ...generated.body.plan, title: 'EOP sau chỉnh sửa', participantIds: ['member-1'] };
+    const [crewTask, foodTask] = generated.body.plan.tasks;
+    const plan = { ...generated.body.plan, title: 'EOP sau chỉnh sửa', tasks: [crewTask,
+      { ...foodTask, resourceId: 'water-reserve', assigneeId: 'member-1' }] };
     const queued = await call(response + '/plan/submit', 'POST', { version: generated.body.version, plan });
     assert.equal(queued.status, 200, JSON.stringify(queued.body));
     const self = await call(response + '/plan/approve', 'POST', { version: queued.body.version });
@@ -62,12 +83,29 @@ test('SOS approves an AI proposal, opens a username inbox, records source-backed
     assert.equal(finalized.body.plan.phase, 'complete');
     assert.equal((h.fake.collections.get(COLLECTIONS.records)?.get(finalized.body.plan.planId)?.data as unknown as CapabilityRecord)?.data.title, plan.title);
     const orders = [...h.fake.collections.get(COLLECTIONS.records)!.values()].filter(row => row.data.datasetId === 'sos-dispatch-orders');
-    assert.equal(orders.length, 1);
-    assert.equal((orders[0].data as unknown as CapabilityRecord).data.status, 'pending');
-    assert.equal((orders[0].data as unknown as CapabilityRecord).data.proposed_resource_unit_id, 'team-training');
+    assert.equal(orders.length, 2);
+    const dispatchData = orders.map(row => (row.data as unknown as CapabilityRecord).data);
+    assert.ok(dispatchData.every(row => row.status === 'pending'));
+    assert.deepEqual(new Set(dispatchData.map(row => row.proposed_resource_unit_id)), new Set(['team-training', 'water-reserve']));
     const roomId = finalized.body.plan.roomId;
     const campaign = h.fake.collections.get(COLLECTIONS.chatRooms)?.get(roomId)?.data as unknown as ChatRoomRecord;
     assert.deepEqual(new Set(campaign.memberSubjects), new Set(['admin-1', 'admin-2', 'member-1']));
+    assert.deepEqual(campaign.sharedResources?.map(resource => resource.kind), ['synapse_link', 'sos_tasks', 'resource_table', 'sos_resources']);
+    const rooms = await api(h, root + 'chat/rooms', { token: 'member-token' });
+    const invitedRoom = rooms.body.rooms.find((room: ChatRoomRecord) => room.id === roomId);
+    assert.deepEqual(invitedRoom?.sharedResources.find((item: { kind: string }) => item.kind === 'sos_resources').rows.map(
+      (row: Record<string, string>) => row['Nguồn lực đề xuất']), ['Tổ diễn tập', 'Nước dự phòng']);
+    putRow(h, 'sos-dispatch-orders', 'unrelated-task', { title: 'Nhiệm vụ ngoài chiến dịch', proposed_resource_unit_id: 'team-operational' });
+    const unfurl = (kind: string) => api(h, root + 'chat/unfurl', { method: 'POST', token: 'admin-token', headers,
+      body: { kind, emergencyEventId: eventId } });
+    const resourcesTab = await unfurl('sos_resources');
+    assert.equal(resourcesTab.status, 200);
+    assert.deepEqual(new Set(resourcesTab.body.rows.map((row: { id: string }) => row.id)), new Set(['team-training', 'water-reserve']));
+    assert.match(resourcesTab.body.rows.find((row: { id: string }) => row.id === 'water-reserve')['Trạng thái'], /^Đề xuất/);
+    const tasksTab = await unfurl('sos_tasks');
+    assert.equal(tasksTab.status, 200);
+    assert.ok(tasksTab.body.rows.some((row: { id: string }) => row.id === orders[0].id));
+    assert.ok(!tasksTab.body.rows.some((row: { id: string }) => row.id === 'unrelated-task'));
     assert.equal((await call(response + '/plan/finish', 'POST', { version: finalized.body.version })).status, 200);
     assert.equal(h.fake.collections.get(COLLECTIONS.chatRooms)?.size, 1);
 

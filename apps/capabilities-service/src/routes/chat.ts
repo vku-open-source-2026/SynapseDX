@@ -331,7 +331,7 @@ export function findChatMember(directory: ChatMemberInfo[], identity: string): C
 export async function ensureApprovedSosRoom(
   client: SynapseOneClient, principal: CallerPrincipal,
   input: { eventId: string; title: string; eventCode?: string; planId: string; members: ChatMemberInfo[];
-    assignments: { task: string; priority: string; resource: string; coordinator: string }[] },
+    assignments: { task: string; priority: string; resource: string; resourceId: string | null; coordinator: string }[] },
 ): Promise<ChatRoomRecord> {
   await ensureChatCollectionsExist(client);
   const orgKey = orgKeyOf(principal);
@@ -342,16 +342,20 @@ export async function ensureApprovedSosRoom(
   const memberProfiles = Object.fromEntries([actor, ...input.members].map(profile => [profile.subject, profile]));
   const now = nowIso();
   const href = '/workspace?product=sos&page=sos-eop-console&resource=eop&widget=eop-table&record=' + encodeURIComponent(input.planId);
+  const columns = ['Nhiệm vụ', 'Ưu tiên', 'Đầu mối', 'Nguồn lực đề xuất'];
+  const rows = input.assignments.map(row => ({ 'Nhiệm vụ': row.task, 'Ưu tiên': row.priority,
+    'Đầu mối': row.coordinator, 'Nguồn lực đề xuất': row.resource }));
   const links: ChatSharedResource[] = [
     { id: 'plan', kind: 'synapse_link', title: 'Kế hoạch ứng phó đã duyệt', href, url: href, pinnedBy: actor.subject, pinnedAt: now },
     { id: 'tasks', kind: 'sos_tasks', title: 'Nhiệm vụ và phân bổ nguồn lực', emergencyEventId: input.eventId,
-      href: '/workspace?product=sos&section=multitask&dataset=sos-dispatch-orders', pinnedBy: actor.subject, pinnedAt: now },
-    { id: 'allocation', kind: 'resource_table', title: 'Phương án phân bổ đã duyệt',
-      columns: ['Nhiệm vụ', 'Ưu tiên', 'Đầu mối', 'Nguồn lực đề xuất'],
-      rows: input.assignments.map(row => ({ 'Nhiệm vụ': row.task, 'Ưu tiên': row.priority, 'Đầu mối': row.coordinator, 'Nguồn lực đề xuất': row.resource })),
+      href: '/workspace?product=sos&section=multitask&dataset=sos-dispatch-orders', columns, rows,
       pinnedBy: actor.subject, pinnedAt: now },
-    { id: 'resources', kind: 'sos_resources', title: 'Nguồn lực SOS', emergencyEventId: input.eventId,
-      href: '/workspace?product=sos&page=sos-resource-registry', pinnedBy: actor.subject, pinnedAt: now },
+    { id: 'allocation', kind: 'resource_table', title: 'Phương án phân bổ đã duyệt',
+      columns, rows, pinnedBy: actor.subject, pinnedAt: now },
+    { id: 'resources', kind: 'sos_resources', title: 'Nguồn lực đề xuất đã duyệt', emergencyEventId: input.eventId,
+      href: '/workspace?product=sos&page=sos-resource-registry', columns,
+      rows: rows.filter((_, index) => input.assignments[index].resourceId !== null),
+      pinnedBy: actor.subject, pinnedAt: now },
   ];
   const room: ChatRoomRecord = { id, orgKey, tenant: orgKey, kind: 'sos_campaign',
     name: ('SOS · ' + input.title).slice(0, 140), createdBy: actor.subject, createdAt: now, updatedAt: now,
@@ -531,6 +535,7 @@ async function readSafeDatasetRows(
   datasetSlug: string,
   principal: CallerPrincipal,
   limit = 20,
+  filter: { eventId?: string; recordIds?: string[] } = {},
 ): Promise<{ dataset: DatasetRecord | null; records: Array<{ id: string; data: Record<string, any>; updatedAt?: string }> }> {
   try {
     const doc = await loadDataset(client, datasetSlug);
@@ -539,18 +544,20 @@ async function readSafeDatasetRows(
     if (!canReadRecords(ds, { authenticated: true, principal })) {
       return { dataset: ds, records: [] };
     }
-    const { items } = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
-      where: { datasetId: ds.id },
-      orderBy: { field: 'updatedAt', direction: 'desc' },
-      limit,
-    });
+    const items = filter.recordIds
+      ? await Promise.all(filter.recordIds.slice(0, limit).map(id => getDocumentOrNull<CapabilityRecord>(client, COLLECTIONS.records, id)))
+      : (await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+        where: { datasetId: ds.id, deletedAt: { exists: false }, ...(filter.eventId && { 'data.emergency_event_id': filter.eventId }) },
+        orderBy: { field: 'updatedAt', direction: 'desc' },
+        limit,
+      })).items;
     return {
       dataset: ds,
-      records: items.map((item) => ({
+      records: items.flatMap(item => item && item.data.datasetId === ds.id && !item.data.deletedAt ? [{
         id: item.data.id || item.id,
         data: (item.data.data || {}) as Record<string, any>,
         updatedAt: item.data.updatedAt || item.updatedAt,
-      })),
+      }] : []),
     };
   } catch {
     return { dataset: null, records: [] };
@@ -562,23 +569,17 @@ async function resolveSosResourcesTable(
   principal: CallerPrincipal,
   emergencyEventId?: string,
 ) {
-  const [resRead, dispRead] = await Promise.all([
-    readSafeDatasetRows(client, 'sos-resource-units', principal, 40),
-    readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 30),
-  ]);
-  const dispatchedIds = new Set<string>();
+  const dispRead = await readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 30, { eventId: emergencyEventId });
   const dispatchPriority = new Map<string, string>();
   for (const d of dispRead.records) {
-    if (emergencyEventId && d.data.emergency_event_id && d.data.emergency_event_id !== emergencyEventId) {
-      continue;
-    }
-    const uid = String(d.data.resource_unit_id || '').trim();
-    if (uid) {
-      dispatchedIds.add(uid);
-      dispatchPriority.set(uid, `${String(d.data.priority || 'normal')} (${String(d.data.status || 'pending')})`);
-    }
+    const assigned = d.data.assigned_resource_unit_id || d.data.resource_unit_id;
+    const uid = String(assigned || d.data.proposed_resource_unit_id || '').trim();
+    if (uid && !dispatchPriority.has(uid)) dispatchPriority.set(uid,
+      `${assigned ? 'Điều động' : 'Đề xuất'} · ${String(d.data.priority || 'normal')} (${String(d.data.status || 'pending')})`);
   }
-  const rows = resRead.records.slice(0, 20).map((r) => {
+  const resRead = await readSafeDatasetRows(client, 'sos-resource-units', principal, 20,
+    { recordIds: emergencyEventId ? [...dispatchPriority.keys()] : undefined });
+  const rows = resRead.records.map((r) => {
     const d = r.data;
     const cap = d.available_quantity !== undefined && d.capacity !== undefined
       ? `${d.available_quantity}/${d.capacity} ${d.capacity_unit || ''}`.trim()
@@ -590,11 +591,9 @@ async function resolveSosResourcesTable(
       'Mã': String(d.resource_code || r.id),
       'Đơn vị / Điểm trú ẩn': String(d.name || r.id),
       'Loại': String(d.resource_type || 'resource'),
-      'Khu vực': [d.ward, d.district].filter(Boolean).join(', ') || 'Đà Nẵng',
+      'Khu vực': [d.ward, d.district].filter(Boolean).join(', ') || '—',
       'Sức chứa / SL': cap,
-      'Trạng thái': dispatchedIds.has(r.id)
-        ? `Điều động · ${dispatchPriority.get(r.id)}`
-        : String(d.status || 'available'),
+      'Trạng thái': dispatchPriority.get(r.id) || String(d.status || 'available'),
     };
   });
   return {
@@ -618,17 +617,15 @@ async function resolveSosTasksTable(
   emergencyEventId?: string,
 ) {
   const [eops, dispatches, sitreps, projTasks] = await Promise.all([
-    readSafeDatasetRows(client, 'sos-eop-plans', principal, 15),
-    readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 20),
-    readSafeDatasetRows(client, 'sos-sitreps', principal, 15),
-    queryDocuments<any>(client, COLLECTIONS.projectTasks, { limit: 30 }).catch(() => ({ items: [] })),
+    readSafeDatasetRows(client, 'sos-eop-plans', principal, 15, { eventId: emergencyEventId }),
+    readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 20, { eventId: emergencyEventId }),
+    readSafeDatasetRows(client, 'sos-sitreps', principal, 15, { eventId: emergencyEventId }),
+    emergencyEventId ? { items: [] } : queryDocuments<any>(client, COLLECTIONS.projectTasks, { limit: 30 }).catch(() => ({ items: [] })),
   ]);
 
   const rows: Array<Record<string, unknown>> = [];
-  const matchesEv = (d: Record<string, any>) =>
-    !emergencyEventId || !d.emergency_event_id || d.emergency_event_id === emergencyEventId;
 
-  for (const r of eops.records.filter((x) => matchesEv(x.data))) {
+  for (const r of eops.records) {
     rows.push({
       id: r.id,
       'Phân loại': 'Kế hoạch EOP',
@@ -638,7 +635,7 @@ async function resolveSosTasksTable(
       'Cập nhật': String(r.updatedAt || r.data.updatedAt || '').slice(0, 16).replace('T', ' '),
     });
   }
-  for (const r of dispatches.records.filter((x) => matchesEv(x.data))) {
+  for (const r of dispatches.records) {
     rows.push({
       id: r.id,
       'Phân loại': 'Điều phối 4 mắt',
@@ -648,7 +645,7 @@ async function resolveSosTasksTable(
       'Cập nhật': String(r.updatedAt || r.data.updatedAt || '').slice(0, 16).replace('T', ' '),
     });
   }
-  for (const r of sitreps.records.filter((x) => matchesEv(x.data))) {
+  for (const r of sitreps.records) {
     rows.push({
       id: r.id,
       'Phân loại': 'Báo cáo SITREP',

@@ -8,13 +8,21 @@ export const DAMAGE_FIELDS = [
   'casualties', 'deaths', 'injuries', 'missing', 'affected_people', 'evacuated_people',
   'damaged_structures', 'destroyed_structures', 'rescued_people', 'resources_deployed',
 ] as const;
-const CAPABILITIES = ['personnel', 'vehicle', 'medical_supply', 'rescue_equipment', 'shelter', 'communications'] as const;
+export const SOS_RESPONSE_CAPABILITIES = ['personnel', 'vehicle', 'medical_supply', 'rescue_equipment', 'shelter', 'communications', 'food_supply'] as const;
 const PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 type DamageField = typeof DAMAGE_FIELDS[number];
-export type ResourceOption = { id: string; name: string; kind: string; district?: string; version: number };
+export type ResourceOption = {
+  id: string;
+  name: string;
+  kind: string;
+  district?: string;
+  quantity?: number;
+  unit?: string;
+  version: number;
+};
 export type ActionDraft = {
   id: string; title: string; description: string; priority: typeof PRIORITIES[number];
-  capability: typeof CAPABILITIES[number]; resourceId: string | null; ownerRole: string; assigneeId: string | null;
+  capability: typeof SOS_RESPONSE_CAPABILITIES[number]; resourceId: string | null; ownerRole: string; assigneeId: string | null;
 };
 export type PlanContent = { title: string; summary: string; tasks: ActionDraft[]; participantIds: string[] };
 export type DamageValue = { value: number | null; source?: { id: string; version: number }; correction?: string };
@@ -44,7 +52,7 @@ export function planContent(body: Record<string, unknown>, generated = false): P
   }
   const tasks = body.tasks.map((raw, index): ActionDraft => {
     const task = raw as Partial<ActionDraft> | null;
-    if (!task || !PRIORITIES.includes(task.priority!) || !CAPABILITIES.includes(task.capability!)) {
+    if (!task || !PRIORITIES.includes(task.priority!) || !SOS_RESPONSE_CAPABILITIES.includes(task.capability!)) {
       throw apiError(400, 'invalid_request', 'each task needs a valid priority and resource type', { task: index + 1 });
     }
     return { id: 'action-' + (index + 1), title: textField(task.title, 'task title', 160),
@@ -63,8 +71,10 @@ export function resourceOptions(rows: StoredDocument<CapabilityRecord>[], traini
   return rows.flatMap(({ data: { data }, id, version }) => {
     if (isTraining(data) !== training || !['available', 'ready', 'idle', 'standby'].includes(String(data.status)) ||
       (typeof data.available_quantity === 'number' && data.available_quantity < 1) ||
-      !CAPABILITIES.includes(data.resource_type as typeof CAPABILITIES[number])) return [];
+      !SOS_RESPONSE_CAPABILITIES.includes(data.resource_type as typeof SOS_RESPONSE_CAPABILITIES[number])) return [];
     return [{ id, name: String(data.name || data.resource_code || id), kind: String(data.resource_type), version,
+      ...(typeof data.available_quantity === 'number' && { quantity: data.available_quantity }),
+      ...(typeof data.capacity_unit === 'string' && data.capacity_unit.trim() && { unit: data.capacity_unit.trim().slice(0, 40) }),
       ...(typeof data.district === 'string' && data.district.trim() && { district: data.district.trim() }) }];
   });
 }

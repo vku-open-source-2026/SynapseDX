@@ -15,6 +15,8 @@ export type ErrorCode =
   | "source_review_required"
   | "ai_unavailable"
   | "response_closed"
+  | "exercise_not_active"
+  | "exercise_not_preparing"
   | "draft_exists"
   | "draft_locked"
   | "event_not_closed"

@@ -479,7 +479,9 @@ test('SOS response admin edits a generated allocation before sending it for appr
   await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
     products: ['sos'], productRoles: { sos: ['admin'] }, modules: [], organizationModules: ['drive'], isOrganizationAdmin: true,
   } }));
-  const event = { id: 'demo-case', title: 'Diễn tập ngập lụt', status: 'active', training: true };
+  const event = { id: 'demo-case', title: 'Diễn tập ngập lụt', status: 'monitoring', training: true, version: 3,
+    warning: { id: 'urn:ngsi-ld:HazardAlert:nchmf-fixture', title: 'Bản tin NCHMF', sent: '2026-12-01T08:00:00Z',
+      sourceUrl: 'https://kttv.gov.vn/' } };
   let version = 0;
   let plan;
   await page.route('**/v1/capabilities/workspaces/sos-response?*', route => route.fulfill({ json: { events: [event], nextOffset: null } }));
@@ -487,6 +489,12 @@ test('SOS response admin edits a generated allocation before sending it for appr
     version, event, actor: 'member-1', plan, resources: [{ id: 'crew', kind: 'personnel', name: 'Tổ diễn tập' }],
     people: [{ subject: 'peer', displayName: 'Chỉ huy', username: 'chi-huy' }],
   } }));
+  await page.route('**/sos-response/demo-case/activate', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 3 });
+    event.status = 'active';
+    event.version++;
+    return route.fulfill({ json: { status: 'active' } });
+  });
   await page.route('**/sos-response/demo-case/plan/generate', route => {
     expect(route.request().postDataJSON().version).toBe(0);
     version = 1;
@@ -505,7 +513,11 @@ test('SOS response admin edits a generated allocation before sending it for appr
   });
   await page.goto('/workspace?product=sos&section=response-ai&record=demo-case');
   await expect(page.getByRole('heading', { name: 'Quy trình ứng phó SOS' })).toBeVisible();
-  await page.getByRole('button', { name: 'Soạn kế hoạch và gợi ý phân bổ bằng AI' }).click();
+  await expect(page.getByText('Trước thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByRole('link', { name: 'Bản tin NCHMF' })).toBeVisible();
+  await page.getByRole('button', { name: 'Kích hoạt chiến dịch diễn tập' }).click();
+  await expect(page.getByText('Trong thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
+  await page.getByRole('button', { name: 'Soạn kế hoạch ứng phó' }).click();
   await expect(page.getByLabel('Nguồn lực đề xuất')).toHaveValue('crew');
   await page.getByLabel('Tên kế hoạch').fill('Kế hoạch đã rà');
   await page.getByRole('checkbox', { name: 'Chỉ huy · @chi-huy', exact: true }).check();

@@ -11,7 +11,7 @@ import { Button, Card, EmptyState, Skeleton, inputClassName, selectClassName } f
 const ROOT = '/v1/capabilities/workspaces/sos-response';
 const CAPABILITIES = {
   personnel: 'Nhân lực', vehicle: 'Phương tiện', medical_supply: 'Vật tư y tế', rescue_equipment: 'Thiết bị cứu hộ',
-  shelter: 'Điểm trú ẩn', communications: 'Thông tin liên lạc',
+  shelter: 'Điểm trú ẩn', communications: 'Thông tin liên lạc', food_supply: 'Thực phẩm và nước uống',
 };
 const PRIORITIES = { low: 'Thấp', medium: 'Trung bình', high: 'Cao', critical: 'Khẩn cấp' };
 const METRICS: Record<string, string> = {
@@ -32,8 +32,10 @@ type Damage = Record<string, Metric>;
 type Report = Review & { summary: string; recommendations: string[]; damage: Damage; sources: Evidence[];
   dispatch: { total: number; complete: number }; model?: string };
 type EventItem = { id: string; title: string; code?: string; status?: string; training: boolean };
-type Response = { version: number; event: EventItem; actor: string; plan?: Plan; report?: Report; planHref?: string;
-  reportHref?: string; resources: { id: string; name: string; kind: string }[]; people: ChatMemberInfo[] };
+type SourceWarning = { id: string; title: string; sourceUrl: string; sent: string; expires?: string };
+type Resource = { id: string; name: string; kind: string; quantity?: number; unit?: string; district?: string };
+type Response = { version: number; event: EventItem & { version: number; warning?: SourceWarning }; actor: string;
+  plan?: Plan; report?: Report; planHref?: string; reportHref?: string; resources: Resource[]; people: ChatMemberInfo[] };
 type Act = (work: 'plan' | 'report', command: string, body?: Record<string, unknown>) => void;
 
 export function sosResponseHref(id?: string) {
@@ -43,6 +45,8 @@ export function sosResponseHref(id?: string) {
 }
 
 const end = new Set(['resolved', 'closed', 'archived', 'canceled', 'cancelled']);
+const phases = ['Trước thiên tai', 'Trong thiên tai', 'Sau thiên tai'] as const;
+const phaseOf = (status?: string) => end.has(status || '') ? 2 : status === 'monitoring' ? 0 : 1;
 const display = (member: ChatMemberInfo) =>
   [member.displayName, member.username && '@' + member.username].filter(Boolean).join(' · ') || member.email || member.subject;
 const sitrepHref = (id: string) => '/workspace?product=sos&page=sos-sitrep-desk&resource=sitrep&widget=sitrep-table&record=' + encodeURIComponent(id);
@@ -106,6 +110,7 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
     </label>
     <fieldset className="space-y-3">
       <legend className="mb-2 font-semibold">{uiCopy("Nhiệm vụ và nguồn lực đề xuất")}</legend>
+      {editable && <p className="text-sm text-dx-muted">{uiCopy("GRASP gợi ý nguồn lực theo loại, tình trạng sẵn sàng và khu vực. Rà lại từng dòng, đổi nguồn lực hoặc chọn đầu mối trước khi gửi duyệt.")}</p>}
       {draft.tasks.map((task, index) => <div key={task.id} className="grid gap-2 rounded-lg border border-dx-line p-3 sm:grid-cols-3">
         <label className="text-sm sm:col-span-3">{uiCopy("Tên nhiệm vụ")}
           <input className={inputClassName + ' mt-1 w-full'} value={task.title} maxLength={160} readOnly={!editable}
@@ -118,13 +123,13 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
         <label className="text-sm">{uiCopy("Ưu tiên")}
           <select className={selectClassName + ' mt-1 w-full'} disabled={!editable} value={task.priority}
             onChange={event => updateTask(index, { priority: event.target.value as Task['priority'] })}>
-            {Object.entries(PRIORITIES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+            {Object.entries(PRIORITIES).map(([key, label]) => <option value={key} key={key}>{uiCopy(label)}</option>)}
           </select>
         </label>
         <label className="text-sm">{uiCopy("Loại nguồn lực")}
           <select className={selectClassName + ' mt-1 w-full'} disabled={!editable} value={task.capability}
             onChange={event => updateTask(index, { capability: event.target.value as Task['capability'], resourceId: null })}>
-            {Object.entries(CAPABILITIES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+            {Object.entries(CAPABILITIES).map(([key, label]) => <option value={key} key={key}>{uiCopy(label)}</option>)}
           </select>
         </label>
         <label className="text-sm">{uiCopy("Nguồn lực đề xuất")}
@@ -133,7 +138,9 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
             <option value="">{uiCopy("Chưa phân bổ")}</option>
             {task.resourceId && !state.resources.some(item => item.id === task.resourceId) && <option value={task.resourceId}>{task.resourceId}</option>}
             {state.resources.filter(resource => resource.kind === task.capability).map(item => <option key={item.id} value={item.id}
-              disabled={draft.tasks.some(other => other.id !== task.id && other.resourceId === item.id)}>{item.name}</option>)}
+              disabled={draft.tasks.some(other => other.id !== task.id && other.resourceId === item.id)}>
+              {item.name}{item.quantity !== undefined ? ' · ' + item.quantity + (item.unit ? ' ' + item.unit : '') : ''}
+            </option>)}
           </select>
         </label>
         <label className="text-sm">{uiCopy("Vai trò chịu trách nhiệm")}
@@ -237,7 +244,9 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
   const read = useQuery({ queryKey: key, queryFn: () => api.get<Response>(ROOT + '/' + encodeURIComponent(id)), retry: false });
   const action = useMutation({
     mutationFn: ({ work, command, body }: { work: string; command: string; body: Record<string, unknown> }) =>
-      httpClient.post(ROOT + '/' + encodeURIComponent(id) + '/' + work + '/' + command, { ...body, version: read.data?.version }, { timeout: 34_000 }),
+      command === 'activate'
+        ? httpClient.post(ROOT + '/' + encodeURIComponent(id) + '/activate', { version: read.data?.event.version })
+        : httpClient.post(ROOT + '/' + encodeURIComponent(id) + '/' + work + '/' + command, { ...body, version: read.data?.version }, { timeout: 34_000 }),
     onSettled: async () => {
       await Promise.all([client.invalidateQueries({ queryKey: key }), client.invalidateQueries({ queryKey: ['sos-response-events', scope] }),
         client.invalidateQueries({ queryKey: ['chat-rooms'] }), client.invalidateQueries({ queryKey: ['para-hub'] })]);
@@ -251,18 +260,57 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
   const state = read.data;
   const act: Act = (work, command, body = {}) => action.mutate({ work, command, body });
   const closed = end.has(state.event.status || '');
+  const phase = phaseOf(state.event.status);
+  const warning = state.event.warning;
+  const awaitingActivation = Boolean(warning && phase === 0);
   return <div className="space-y-4">
+    <ol aria-label={uiCopy("Giai đoạn ứng phó")} className="grid gap-2 sm:grid-cols-3">
+      {phases.map((label, index) => <li key={label} aria-current={phase === index ? 'step' : undefined}
+        className={'rounded-lg border px-3 py-2 text-sm ' + (phase === index ? 'border-dx-accent font-semibold' : 'border-dx-line text-dx-muted')}>
+        {uiCopy(label)}
+      </li>)}
+    </ol>
     {state.event.training && <p role="status" className="rounded-lg border border-amber-400 px-3 py-2 text-sm">{uiCopy("Sự kiện diễn tập. Kế hoạch và báo cáo được gắn nhãn mẫu.")}</p>}
     {action.isError && <p role="alert" className="rounded-lg border border-red-400 p-3 text-sm">{formatApiError(action.error, 'Thao tác chưa hoàn tất. Kiểm tra trạng thái và thử lại.')}</p>}
     {action.isPending && <p role="status" className="text-sm text-dx-muted">{uiCopy("Đang xử lý yêu cầu…")}</p>}
+    {warning && <Card className="space-y-2 p-4">
+      <h2 className="text-lg font-semibold">{uiCopy("Bản tin gốc dùng để diễn tập")}</h2>
+      <a href={warning.sourceUrl} target="_blank" rel="noreferrer" className="break-words text-dx-accent underline">{warning.title}</a>
+      <dl className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+        <div><dt className="text-dx-muted">{uiCopy("Giờ phát bản tin (UTC)")}</dt><dd><time dateTime={warning.sent}>{warning.sent}</time></dd></div>
+        {warning.expires && <div><dt className="text-dx-muted">{uiCopy("Hiệu lực đến (UTC)")}</dt><dd><time dateTime={warning.expires}>{warning.expires}</time></dd></div>}
+      </dl>
+    </Card>}
+    {!closed && <Card className="space-y-3 p-4">
+      <details open={awaitingActivation ? true : undefined}>
+        <summary className="cursor-pointer text-lg font-semibold">{uiCopy("Kiểm tra nguồn lực sẵn sàng")} ({state.resources.length})</summary>
+        {state.resources.length ? <div className="mt-2 max-h-48 overflow-auto">
+          <table className="w-full text-left text-sm">
+            <thead><tr className="border-b border-dx-line">
+              <th scope="col" className="p-2">{uiCopy("Nguồn lực")}</th>
+              <th scope="col" className="p-2">{uiCopy("Khu vực")}</th>
+              <th scope="col" className="p-2">{uiCopy("Số lượng sẵn sàng")}</th>
+            </tr></thead>
+            <tbody>{state.resources.map(resource => <tr key={resource.id} className="border-b border-dx-line">
+              <td className="p-2">{resource.name}</td><td className="p-2">{resource.district || '—'}</td>
+              <td className="p-2">{resource.quantity ?? '—'} {resource.unit}</td>
+            </tr>)}</tbody>
+          </table>
+        </div> : <p className="mt-2 text-sm text-dx-muted">{uiCopy("Không có nguồn lực sẵn sàng cho sự kiện này.")}</p>}
+      </details>
+      {awaitingActivation && <Button variant="primary" disabled={action.isPending}
+        onClick={() => act('plan', 'activate')}>{uiCopy("Kích hoạt chiến dịch diễn tập")}</Button>}
+    </Card>}
     <Card className="space-y-3 p-4">
       <h2 className="text-lg font-semibold">{uiCopy("Kế hoạch ứng phó")}</h2>
       {state.plan ? <PlanEditor key={state.version} state={state} plan={state.plan} busy={action.isPending} act={act} />
-        : closed ? <p className="text-sm text-dx-muted">{uiCopy("Sự kiện đã kết thúc.")}</p> : <>
+        : closed ? <p className="text-sm text-dx-muted">{uiCopy("Sự kiện đã kết thúc.")}</p>
+        : awaitingActivation ? <p className="text-sm text-dx-muted">{uiCopy("Kích hoạt chiến dịch diễn tập để soạn kế hoạch ứng phó.")}</p> : <>
           <label className="block text-sm font-medium">{uiCopy("Thông tin bổ sung cho bản nháp")}
             <textarea rows={3} className={inputClassName + ' mt-1 w-full'} maxLength={2500} value={brief} onChange={event => setBrief(event.target.value)} />
           </label>
-          <Button variant="primary" disabled={action.isPending} onClick={() => act('plan', 'generate', { brief })}>{uiCopy("Soạn kế hoạch và gợi ý phân bổ bằng AI")}</Button>
+          <p className="text-sm text-dx-muted">{uiCopy("DeepSeek soạn kế hoạch và tách nhiệm vụ. GRASP đề xuất nguồn lực để quản trị viên rà soát và điều chỉnh.")}</p>
+          <Button variant="primary" disabled={action.isPending} onClick={() => act('plan', 'generate', { brief })}>{uiCopy("Soạn kế hoạch ứng phó")}</Button>
         </>}
     </Card>
     <Card className="space-y-3 p-4">
@@ -280,7 +328,8 @@ function ResponseCase({ id, scope }: { id: string; scope: string }) {
             </Button>
             <Button disabled={action.isPending} onClick={() => setClosing(false)}>{uiCopy("Hủy")}</Button>
           </div>
-        </> : <Button onClick={() => setClosing(true)}>{uiCopy("Kết thúc tình trạng khẩn cấp")}</Button>}
+        </> : awaitingActivation ? <p className="text-sm text-dx-muted">{uiCopy("Báo cáo thiệt hại mở sau khi kết thúc ứng phó.")}</p>
+        : <Button onClick={() => setClosing(true)}>{uiCopy("Kết thúc tình trạng khẩn cấp")}</Button>}
     </Card>
   </div>;
 }
@@ -300,7 +349,7 @@ export function SosResponseWorkspace({ eventId, scope, onChange }: { eventId?: s
         <select className={selectClassName + ' mt-1 block max-w-full'} value={eventId ?? ''} onChange={event => onChange(event.target.value || undefined)}>
           <option value="">{uiCopy("Chọn sự kiện")}</option>
           {eventId && !loaded.some(event => event.id === eventId) && <option value={eventId}>{eventId}</option>}
-          {loaded.map(event => <option key={event.id} value={event.id}>{event.training ? 'Diễn tập · ' : ''}{event.title}</option>)}
+          {loaded.map(event => <option key={event.id} value={event.id}>{event.training ? uiCopy('Diễn tập') + ' · ' : ''}{uiCopy(phases[phaseOf(event.status)])} · {event.title}</option>)}
         </select>
       </label>
       {events.hasNextPage && <Button disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>{uiCopy("Tải thêm sự kiện")}</Button>}
