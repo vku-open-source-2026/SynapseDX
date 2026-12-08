@@ -486,7 +486,11 @@ test('SOS response admin edits a generated allocation before sending it for appr
   let plan;
   await page.route('**/v1/capabilities/workspaces/sos-response?*', route => route.fulfill({ json: { events: [event], nextOffset: null } }));
   await page.route('**/v1/capabilities/workspaces/sos-response/demo-case', route => route.fulfill({ json: {
-    version, event, actor: 'member-1', plan, resources: [{ id: 'crew', kind: 'personnel', name: 'Tổ diễn tập' }],
+    version, event, actor: 'member-1', plan, resources: [
+      { id: 'crew', kind: 'personnel', name: 'Tổ diễn tập' },
+      { id: 'backup-crew', kind: 'personnel', name: 'Tổ dự phòng' },
+      { id: 'food', kind: 'food_supply', name: 'Gạo', quantity: 20, unit: 'kg' },
+    ],
     people: [{ subject: 'peer', displayName: 'Chỉ huy', username: 'chi-huy' }],
   } }));
   await page.route('**/sos-response/demo-case/activate', route => {
@@ -506,7 +510,7 @@ test('SOS response admin edits a generated allocation before sending it for appr
   await page.route('**/sos-response/demo-case/plan/submit', route => {
     const input = route.request().postDataJSON();
     expect(input.version).toBe(1);
-    expect(input.plan).toMatchObject({ title: 'Kế hoạch đã rà', participantIds: ['peer'], tasks: [{ resourceId: 'crew' }] });
+    expect(input.plan).toMatchObject({ title: 'Kế hoạch đã rà', participantIds: ['peer'], tasks: [{ resourceId: 'backup-crew' }] });
     version = 2;
     plan = { ...plan, ...input.plan, phase: 'review' };
     return route.fulfill({ json: { version, plan } });
@@ -515,13 +519,19 @@ test('SOS response admin edits a generated allocation before sending it for appr
   await expect(page.getByRole('heading', { name: 'Quy trình ứng phó SOS' })).toBeVisible();
   await expect(page.getByText('Trước thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
   await expect(page.getByRole('link', { name: 'Bản tin NCHMF' })).toBeVisible();
+  await page.getByLabel('Lọc theo loại nguồn lực').selectOption('food_supply');
+  await expect(page.getByRole('row', { name: /Gạo/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /Tổ diễn tập/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Kích hoạt chiến dịch diễn tập' }).click();
   await expect(page.getByText('Trong thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
   await page.getByRole('button', { name: 'Soạn kế hoạch ứng phó' }).click();
-  await expect(page.getByLabel('Nguồn lực đề xuất')).toHaveValue('crew');
+  await expect(page.getByLabel('Nguồn lực trong kế hoạch')).toHaveValue('crew');
+  await page.getByLabel('Nguồn lực trong kế hoạch').selectOption('backup-crew');
+  await expect(page.getByText(/Nguồn lực trước khi chỉnh sửa · Tổ diễn tập/)).toBeVisible();
   await page.getByLabel('Tên kế hoạch').fill('Kế hoạch đã rà');
   await page.getByRole('checkbox', { name: 'Chỉ huy · @chi-huy', exact: true }).check();
   await page.getByRole('button', { name: 'Gửi duyệt kế hoạch' }).click();
   await expect(page.getByText('Đang chờ một quản trị viên khác duyệt.')).toBeVisible();
+  await expect(page.getByText('Tổ dự phòng', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Mở nhóm chat SOS' })).toHaveCount(0);
 });

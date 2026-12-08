@@ -1764,9 +1764,18 @@ export function ChatWorkspace({
                     {uiCopy("Quay lại Trò chuyện")}
                   </button>
                 </div>
-                {sosTaskItems.map((item) => (
-                  <FullWidthResourceTable key={item.id} item={item} />
-                ))}
+                {sosTaskItems.map((item) => item.kind === 'synapse_link' && item.id === 'plan' ? (
+                  <article key={item.id} className="space-y-2 rounded-xl border border-dx-line bg-dx-surface p-4">
+                    <p className="text-xs font-medium text-dx-muted">{uiCopy("Kế hoạch ứng phó đã duyệt")}</p>
+                    {item.description && <>
+                      <h4 className="break-words font-semibold text-dx-fg">{item.title}</h4>
+                      <p className="whitespace-pre-wrap break-words text-sm text-dx-fg">{item.description}</p>
+                    </>}
+                    <a href={item.href || item.url} className="inline-flex min-h-9 items-center gap-1 text-sm font-medium text-dx-accent underline">
+                      {uiCopy("Mở kế hoạch EOP")} <ArrowUpRight size={14} aria-hidden="true" />
+                    </a>
+                  </article>
+                ) : <FullWidthResourceTable key={item.id} item={item} />)}
               </div>
             ) : null}
 

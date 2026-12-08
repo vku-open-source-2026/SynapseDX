@@ -93,6 +93,8 @@ test('SOS approves an AI proposal, opens a username inbox, records source-backed
     assert.deepEqual(campaign.sharedResources?.map(resource => resource.kind), ['synapse_link', 'sos_tasks', 'resource_table', 'sos_resources']);
     const rooms = await api(h, root + 'chat/rooms', { token: 'member-token' });
     const invitedRoom = rooms.body.rooms.find((room: ChatRoomRecord) => room.id === roomId);
+    assert.deepEqual(invitedRoom?.sharedResources[0].title, plan.title);
+    assert.deepEqual(invitedRoom?.sharedResources[0].description, plan.summary);
     assert.deepEqual(invitedRoom?.sharedResources.find((item: { kind: string }) => item.kind === 'sos_resources').rows.map(
       (row: Record<string, string>) => row['Nguồn lực đề xuất']), ['Tổ diễn tập', 'Nước dự phòng']);
     putRow(h, 'sos-dispatch-orders', 'unrelated-task', { title: 'Nhiệm vụ ngoài chiến dịch', proposed_resource_unit_id: 'team-operational' });

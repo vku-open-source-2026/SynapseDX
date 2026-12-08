@@ -330,7 +330,7 @@ export function findChatMember(directory: ChatMemberInfo[], identity: string): C
 
 export async function ensureApprovedSosRoom(
   client: SynapseOneClient, principal: CallerPrincipal,
-  input: { eventId: string; title: string; eventCode?: string; planId: string; members: ChatMemberInfo[];
+  input: { eventId: string; title: string; eventCode?: string; planId: string; planTitle: string; planSummary: string; members: ChatMemberInfo[];
     assignments: { task: string; priority: string; resource: string; resourceId: string | null; coordinator: string }[] },
 ): Promise<ChatRoomRecord> {
   await ensureChatCollectionsExist(client);
@@ -346,7 +346,8 @@ export async function ensureApprovedSosRoom(
   const rows = input.assignments.map(row => ({ 'Nhiệm vụ': row.task, 'Ưu tiên': row.priority,
     'Đầu mối': row.coordinator, 'Nguồn lực đề xuất': row.resource }));
   const links: ChatSharedResource[] = [
-    { id: 'plan', kind: 'synapse_link', title: 'Kế hoạch ứng phó đã duyệt', href, url: href, pinnedBy: actor.subject, pinnedAt: now },
+    { id: 'plan', kind: 'synapse_link', title: input.planTitle, description: input.planSummary,
+      href, url: href, pinnedBy: actor.subject, pinnedAt: now },
     { id: 'tasks', kind: 'sos_tasks', title: 'Nhiệm vụ và phân bổ nguồn lực', emergencyEventId: input.eventId,
       href: '/workspace?product=sos&section=multitask&dataset=sos-dispatch-orders', columns, rows,
       pinnedBy: actor.subject, pinnedAt: now },

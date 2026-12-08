@@ -345,7 +345,8 @@ export function registerSosResponseRoutes(app: Express, config: ServiceConfig) {
               }, correlation);
             }
             const room = await ensureApprovedSosRoom(ctx.client, ctx.principal,
-              { eventId: id, title: eventTitle, eventCode: String(eventData.event_code || id), planId, members,
+              { eventId: id, title: eventTitle, eventCode: String(eventData.event_code || id), planId,
+                planTitle: plan.title, planSummary: plan.summary, members,
                 assignments: plan.tasks.map(task => ({ task: task.title, priority: task.priority,
                   resourceId: task.resourceId,
                   resource: task.resourceId ? resourceNames.get(task.resourceId) || task.resourceId : 'Chưa phân bổ',
