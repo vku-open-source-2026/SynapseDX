@@ -340,3 +340,84 @@ test('summary reports status and review counts for the caller tenant', async () 
     await harness.close();
   }
 });
+
+test('Diễn tập: a reviewed storm summary publishes exactly the reviewed projection', async () => {
+  const harness = await startHarness();
+  const id = 'exercise-road-closures';
+  const base = '/v1/capabilities/datasets';
+  const dataset = base + '/' + id;
+  const lane = '/v1/capabilities/management/datasets/' + id;
+  const operator = 'user-token';
+  const moderator = 'moderator-token';
+  const post = (path: string, token: string, body = {}) => api(harness, path, { method: 'POST', token, body });
+  const catalog = async () => (await api(harness, base + '?publicOnly=true')).body.map((row: any) => row.id);
+  const hidden = async () => {
+    assert.deepEqual(await catalog(), []);
+    assert.deepEqual((await api(harness, dataset + '/entities')).body, []);
+  };
+  try {
+    const settings = await api(harness, '/v1/capabilities/management/settings', {
+      token: 'admin-token', method: 'PATCH', body: { requireReview: true },
+    });
+    assert.equal(settings.body.settings.requireReview, true);
+    const created = await createDataset(harness, {
+      slug: id, name: 'Diễn tập • Storm road closures', entityType: 'RoadClosureSummary',
+      description: 'Synthetic flood exercise counts. Publisher: Exercise Desk. Updated: 2026-12-07.',
+      schemaVersion: '1.0.0', license: 'CC-BY-4.0',
+    });
+    assert.equal(created.status, 201);
+    const source = { area: 'Sector A', closedRoads: 2, internalNote: 'exercise-only' };
+    const publicRow = { area: source.area, closedRoads: source.closedRoads };
+    assert.equal((await post(dataset + '/records', operator, { id: 'sector-a', data: publicRow })).status, 201);
+    await hidden();
+    assert.equal((await post(lane + '/submit-review', operator)).body.reviewStatus, 'pending');
+    assert.equal((await post(lane + '/reject', moderator, { note: 'Confirm the exercise count.' })).body.status, 'draft');
+    await hidden();
+    assert.equal((await post(dataset + '/publish', operator)).status, 409);
+    assert.equal((await post(lane + '/submit-review', operator)).body.reviewStatus, 'pending');
+    assert.equal((await post(lane + '/approve', moderator)).body.status, 'draft');
+
+    const corrected = { ...publicRow, closedRoads: 3 };
+    assert.equal((await api(harness, dataset + '/records/sector-a', {
+      method: 'PATCH', token: operator, body: { data: corrected },
+    })).status, 200);
+    const stale = await post(dataset + '/publish', operator);
+    assert.equal(stale.body.error.code, 'review_snapshot_changed');
+    await hidden();
+    await post(lane + '/submit-review', operator);
+    assert.equal((await api(harness, dataset, { method: 'PATCH', token: operator,
+      body: { description: 'Source: synthetic storm exercise. Publisher: Exercise Desk. Updated: 2026-12-07.' },
+    })).status, 200);
+    assert.equal((await post(lane + '/approve', moderator)).body.error.code, 'review_snapshot_changed');
+    await post(lane + '/submit-review', operator);
+    const approved = await post(lane + '/approve', moderator);
+    assert.equal(approved.body.reviewStatus, 'approved');
+    await hidden();
+    const published = await post(dataset + '/publish', operator);
+    assert.equal(published.body.status, 'published');
+    assert.deepEqual(await catalog(), [id]);
+    const metadata = (await api(harness, dataset)).body;
+    const catalogEntry = (await api(harness, base + '?publicOnly=true')).body[0];
+    for (const field of ['reviewNote', 'reviewedBy', 'reviewSubmittedBy', 'owner', 'tenant', 'pendingEvents']) {
+      assert.equal(field in metadata, false);
+      assert.equal(field in catalogEntry, false);
+    }
+    assert.equal(catalogEntry.license, 'CC-BY-4.0');
+    const entities = await api(harness, dataset + '/entities');
+    assert.equal(entities.headers.get('x-lds-license'), 'CC-BY-4.0');
+    assert.deepEqual(entities.body.map((entity: any) => entity.data), [corrected]);
+    const frozen = await api(harness, dataset + '/records/sector-a', {
+      method: 'PATCH', token: operator, body: { data: publicRow },
+    });
+    assert.equal(frozen.body.error.code, 'review_required');
+    assert.deepEqual((await api(harness, dataset + '/entities')).body, entities.body);
+    const audit = (await api(harness, '/v1/capabilities/management/summary', { token: moderator })).body.recentAudit;
+    assert.ok(audit.some((entry: any) => entry.action === 'dataset.publish' && entry.actor === 'user-1'
+      && entry.details?.reviewSnapshot === approved.body.reviewSnapshot));
+    assert.equal((await post(dataset + '/revoke', operator)).body.status, 'revoked');
+    await hidden();
+    assert.equal((await api(harness, '/v1/lds/datasources/' + published.body.ldsDatasourceId + '/entities')).status, 404);
+  } finally {
+    await harness.close();
+  }
+});

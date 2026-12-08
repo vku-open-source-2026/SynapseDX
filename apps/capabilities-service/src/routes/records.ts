@@ -15,7 +15,7 @@ import {
   requestFingerprint,
 } from '../platform';
 import {
-  ingestRecord, ingestRecords, isRecordPublished, listDatasetRecords, rebuildProjection,
+  requireEditableProjection, ingestRecord, ingestRecords, isRecordPublished, listDatasetRecords, rebuildProjection,
 } from '../publication';
 import {
   extractRecordGeometry, removeRecordGeo, syncRecordGeo, syncRecordsGeoBatch,
@@ -297,6 +297,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { document, data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireEditableProjection(dataset);
     const body = (req.body || {}) as Record<string, unknown>;
     const entries = body.records;
     if (!Array.isArray(entries) || !entries.length || entries.length > 100) {
@@ -457,6 +458,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireEditableProjection(dataset);
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
     await enforceDatasetContractOnWrite(client, datasetId, data);
@@ -531,6 +533,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireEditableProjection(dataset);
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
     const extracted = dataset.geo ? extractRecordGeometry(data, dataset.geo.field) : {};
@@ -603,6 +606,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireEditableProjection(dataset);
     const body = (req.body || {}) as Record<string, unknown>;
     const document = await loadRecord({ client }, dataset, String(req.params.recordId));
     const requestedVersion = expectedVersion(req, body);
@@ -640,6 +644,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     const datasetId = validateDatasetId(String(req.params.id));
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, datasetId, caller, 'write');
+    requireEditableProjection(dataset);
     if (!dataset.retentionDays) {
       throw apiError(409, 'retention_not_configured', 'set retentionDays on the dataset before purging expired records');
     }
@@ -669,6 +674,7 @@ export async function purgeExpiredRecords(
   now: Date,
   correlationId: string,
 ): Promise<PurgeResult> {
+  requireEditableProjection(dataset);
   if (!dataset.retentionDays) throw apiError(409, 'retention_not_configured', 'dataset has no retention policy');
   const cutoffMs = now.getTime() - dataset.retentionDays * 86400_000;
   const records = await listDatasetRecords(client, dataset.id);

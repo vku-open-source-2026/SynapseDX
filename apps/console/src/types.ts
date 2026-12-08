@@ -32,6 +32,8 @@ export interface RecordDto {
 }
 
 export interface ApprovalDto {
+  entityId?: string;
+  entityType?: string;
   id: string;
   title: string;
   module: string;

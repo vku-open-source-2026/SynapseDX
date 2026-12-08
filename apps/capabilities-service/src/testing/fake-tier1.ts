@@ -328,6 +328,8 @@ export class FakeTier1 {
   readonly warehouseJobs = new Map<string, Json>();
   readonly executions: Json[] = [];
   readonly requests: Array<{ method: string; path: string; headers: Record<string, string>; body: any }> = [];
+  readonly extraTeamRoles = new Map<string, Json>();
+  readonly assignedTeamRoles = new Map<string, Set<string>>();
   readonly tokens = new Map<string, Json>();
   readonly apiKeys = new Map<string, {
     account_id: string; scopes: string[]; org_id?: string; user_id?: string | null;
@@ -366,6 +368,7 @@ export class FakeTier1 {
   enforceWorkflowTenant = false;
   /** Mirror Tier-1 owner-only access policy for protected workflows. */
   enforceWorkflowOwnerOnly = false;
+  workflowExecutor?: (workflow: Workflow, input: Json) => Promise<{ status: string; output: unknown; error?: string }>;
   /** Static engine capability advertisement (old images omit it). */
   workflowEngineCapabilities: Record<string, unknown> | null = {
     httpCredentialAllowedOrigins: true,
@@ -984,25 +987,35 @@ export class FakeTier1 {
       ]);
     }
     if (/^\/v1\/accounts\/[^/]+\/roles$/.test(path) && method === 'POST') {
-      return this.json(res, 201, { id: `role-${body?.slug || 'new'}`, slug: body?.slug || 'new', description: body?.description || '' });
+      const role = { id: `role-${body?.slug || 'new'}`, slug: body?.slug || 'new', description: body?.description || '' };
+      this.extraTeamRoles.set(role.id, role);
+      return this.json(res, 201, role);
     }
     if (/^\/v1\/accounts\/[^/]+\/roles$/.test(path) && method === 'GET') {
       return this.json(res, 200, [
         { id: 'role-admin', slug: 'admin', description: 'Administrator' },
         { id: 'role-operator', slug: 'operator', description: 'Operator' },
+        ...this.extraTeamRoles.values(),
       ]);
     }
     if (/^\/v1\/accounts\/[^/]+\/policies$/.test(path) && method === 'GET') {
       return this.json(res, 200, [{ id: 'policy-1', name: 'read-only' }]);
     }
     if (/^\/v1\/users\/[^/]+\/assign$/.test(path) && method === 'POST') {
+      const user = path.split('/')[3];
+      const roles = this.assignedTeamRoles.get(user) || new Set<string>();
+      roles.add(String(body?.roleId));
+      this.assignedTeamRoles.set(user, roles);
       return this.json(res, 200, { ok: true, roleId: body?.roleId });
     }
     if (/^\/v1\/users\/[^/]+\/roles\/[^/]+$/.test(path) && method === 'DELETE') {
+      this.assignedTeamRoles.get(path.split('/')[3])?.delete(path.split('/')[5]);
       return this.json(res, 200, { ok: true });
     }
     if (/^\/v1\/users\/[^/]+\/roles$/.test(path) && method === 'GET') {
-      return this.json(res, 200, [{ id: 'role-operator', slug: 'operator' }]);
+      const roles = Array.from(this.assignedTeamRoles.get(path.split('/')[3]) || [])
+        .map(id => this.extraTeamRoles.get(id)).filter(Boolean);
+      return this.json(res, 200, [{ id: 'role-operator', slug: 'operator' }, ...roles]);
     }
 
     // ---- Credentials (account-scoped, write-only secret) ----
@@ -1938,7 +1951,7 @@ export class FakeTier1 {
     };
   }
 
-  private handleWorkflow(method: string, path: string, url: URL, body: any, headers: Record<string, string>, res: ServerResponse): void {
+  private async handleWorkflow(method: string, path: string, url: URL, body: any, headers: Record<string, string>, res: ServerResponse): Promise<void> {
     if (path === '/v1/templates' && method === 'GET') {
       return this.json(res, 200, [
         { name: 'etl-batch-warehouse', description: 'Warehouse batch ETL' },
@@ -1977,18 +1990,20 @@ export class FakeTier1 {
     if (executeMatch && method === 'POST') {
       const workflow = this.workflows.get(executeMatch[1]);
       if (!workflow || !this.canAccessWorkflow(workflow, headers)) return this.json(res, 404, { error: 'not_found' });
+      const result = await this.workflowExecutor?.(workflow, body);
       const execution = {
         id: `exec-${this.executions.length + 1}`,
         workflowId: workflow.id,
-        status: 'success',
+        status: result?.status ?? 'success',
         triggeredBy: 'manual',
         input: body,
         startedAt: nowIso(),
         finishedAt: nowIso(),
-        output: { ok: true },
+        output: result ? result.output : { ok: true },
+        ...(result?.error && { error: result.error }),
       };
       this.executions.push(execution);
-      return this.json(res, 200, { ok: true, executionId: execution.id, status: 'success', output: execution.output });
+      return this.json(res, 200, { ok: true, executionId: execution.id, status: execution.status, output: execution.output });
     }
     const workflowMatch = path.match(/^\/v1\/workflows\/([^/]+)$/);
     if (workflowMatch) {
