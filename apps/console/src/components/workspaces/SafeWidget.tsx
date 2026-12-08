@@ -60,6 +60,8 @@ import { RecordSelection } from "./RecordSelection";
 import { formatFieldLabel } from "../../lib/lcdpFormat";
 import { useI18n, fill } from "../../lib/i18n-context";
 import { cn } from "../../lib/utils";
+import { useAuthStore } from "../../stores/authStore";
+import { useAdminT } from "../../lib/i18n-context";
 
 export interface SafeWidgetProps {
   installedId?: string;
@@ -264,6 +266,8 @@ function FormWidget({
   installedId?: string;
 }) {
   const { m } = useI18n();
+  const t = useAdminT();
+  const canOpenApprovals = useAuthStore(state => state.context?.isOrganizationAdmin === true);
   const prefix = useId();
   const pageActions = useContext(WorkspaceActions);
   const { selected } = useContext(RecordSelection);
@@ -454,6 +458,18 @@ function FormWidget({
     );
   }
 
+  const approvalLink = new URLSearchParams();
+  if (!preview && canOpenApprovals && fields.some(field => field.name === "approval_id")) {
+    const route = new URLSearchParams(window.location.search);
+    for (const key of ["product", "page"]) {
+      const value = route.get(key);
+      if (value) approvalLink.set(key, value);
+    }
+    if (widget.resource) approvalLink.set("entityType", widget.resource);
+    if (selected?.row.id) approvalLink.set("entityId", String(selected.row.id));
+    if (values.approval_id) approvalLink.set("approval", values.approval_id);
+  }
+
   const statusMessage = preview
     ? m.workspace.formPreviewOnly
     : !writable
@@ -464,6 +480,11 @@ function FormWidget({
 
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>
+      {approvalLink.size > 0 && (
+        <a className="text-sm underline" href={`/admin/approvals?${approvalLink}`} target="_blank" rel="noreferrer">
+          {t("Mở phê duyệt", "Open approval")}
+        </a>
+      )}
       {statusMessage ? (
         <WidgetFeedback
           tone={!preview && !writable ? "bad" : "neutral"}

@@ -16,7 +16,7 @@ import {
   ensureCollections, idempotencyKeyOf, collectAll, normalizeParaBucket, queryDocuments, recordAudit, requestFingerprint,
 } from '../platform';
 import {
-  listDatasetRecords, loadDataset, publishDataset, revokeDataset, revokeProjection, syncDatasourceMetadata,
+  reviewProjection, requireEditableProjection, requireReviewedSnapshot, listDatasetRecords, loadDataset, publishDataset, revokeDataset, revokeProjection, syncDatasourceMetadata,
 } from '../publication';
 import { removeAllRecordGeo, validateGeoConfig } from '../spatial';
 import {
@@ -32,13 +32,25 @@ async function assertReviewPolicy(
   client: import('@synapseone/sdk').SynapseOneClient,
   tenant: string,
   dataset: DatasetRecord,
-): Promise<void> {
+) {
   const settings = await loadManagementSettings(client, tenant);
   if (settings.requireReview && dataset.reviewStatus !== 'approved') {
     throw apiError(409, 'review_required', 'this tenant requires moderator approval before publication', {
       reviewStatus: dataset.reviewStatus || 'none',
     });
   }
+  if (settings.requireReview) {
+    const { snapshot, records } = await reviewProjection(client, dataset);
+    requireReviewedSnapshot(dataset, snapshot);
+    return records;
+  }
+}
+
+function publicMetadata(dataset: DatasetRecord) {
+  const { id, slug, name, description, entityType, license, licenseUrl, schemaVersion,
+    public: isPublic, status, ldsDatasourceId, createdAt, updatedAt } = dataset;
+  return { id, slug, name, description, entityType, license, licenseUrl, schemaVersion,
+    public: isPublic, status, ldsDatasourceId, createdAt, updatedAt };
 }
 
 function datasetBody(body: Record<string, unknown>, existing?: DatasetRecord) {
@@ -94,7 +106,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     const offset = pagination.cursor ? Number(pagination.cursor) : pagination.offset;
     if (!Number.isSafeInteger(offset) || offset < 0) throw apiError(400, 'invalid_cursor', 'invalid dataset cursor');
     const items = visible.slice(offset, offset + pagination.limit).map(item => ({
-      ...item.data,
+      ...(caller.authenticated ? item.data : publicMetadata(item.data)),
       version: item.version,
       para:
         item.data.para ||
@@ -194,7 +206,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     const { caller, client } = await readContext(req, config);
     const { document, data } = await accessibleDataset(client, id, caller, 'metadata');
     setVersionHeaders(res, document.version);
-    res.json(data);
+    res.json(caller.authenticated ? data : publicMetadata(data));
   }));
 
   app.patch('/v1/capabilities/datasets/:id', handler(async (req, res) => {
@@ -206,6 +218,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     requireVersionMatch(requestedVersion, document.version, 'dataset');
     const ifVersion = requestedVersion ?? document.version;
 
+    if (body.public !== false) requireEditableProjection(data);
     const patch: Partial<DatasetRecord> = {};
     if (body.name !== undefined) {
       const name = String(body.name).trim();
@@ -279,9 +292,9 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
         resultVersion = transition.dataset.document.version;
         if (transition.event) emitted = await emitEvent(client, config, result, transition.event);
       } else if (patch.public === true && data.status === 'revoked' && data.everPublished) {
-        await assertReviewPolicy(client, principal.tenantKey, working);
+        const reviewedRecords = await assertReviewPolicy(client, principal.tenantKey, working);
         await assertDatasetPublishable(client, working);
-        const transition = await publishDataset(client, working, ifVersion, { correlationId, idempotencyKey });
+        const transition = await publishDataset(client, working, ifVersion, { reviewedRecords, correlationId, idempotencyKey });
         result = transition.dataset.data;
         resultVersion = transition.dataset.document.version;
         if (transition.event) emitted = await emitEvent(client, config, result, transition.event);
@@ -327,7 +340,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     const body = (req.body || {}) as Record<string, unknown>;
     const requestedVersion = expectedVersion(req, body);
     requireVersionMatch(requestedVersion, document.version, 'dataset');
-    await assertReviewPolicy(client, principal.tenantKey, data);
+    const reviewedRecords = await assertReviewPolicy(client, principal.tenantKey, data);
     await assertDatasetPublishable(client, data);
     const idempotencyKey = idempotencyKeyOf(req);
     const claim = await claimIdempotency(
@@ -340,6 +353,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     }
     try {
       const transition = await publishDataset(client, data, requestedVersion ?? document.version, {
+        reviewedRecords,
         correlationId: correlationIdOf(req), idempotencyKey,
       });
       const emitted = transition.event
@@ -347,6 +361,7 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
         : { delivered: true };
       await recordAudit(client, config, {
         actor: principal.subject, tenant: principal.tenantKey, action: 'dataset.publish',
+        ...(reviewedRecords && { details: { reviewSnapshot: data.reviewSnapshot } }),
         datasetId: id, correlationId: correlationIdOf(req),
       });
       if (!emitted.delivered) res.setHeader('x-event-status', 'pending');

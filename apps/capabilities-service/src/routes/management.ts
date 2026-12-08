@@ -22,7 +22,7 @@ import { parsePagination, setPageHeaders, stringParam } from '../pagination';
 import {
   AuditRecord, COLLECTIONS, DatasetRecord, correlationIdOf, ensureCollections, getDocumentOrNull, queryDocuments, recordAudit,
 } from '../platform';
-import { saveDataset } from '../publication';
+import { reviewProjection, requireReviewedSnapshot, saveDataset } from '../publication';
 import { loadManagementSettings, saveManagementSettings } from '../settings';
 import { agentExecutionAvailable } from './intelligence';
 import {
@@ -133,10 +133,9 @@ async function loadForReview(req: Request, config: ServiceConfig, mode: 'read' |
 
 async function saveReview(
   req: Request,
-  config: ServiceConfig,
+  context: Awaited<ReturnType<typeof loadForReview>>,
   changes: Partial<Pick<DatasetRecord, 'reviewStatus' | 'reviewSubmittedAt' | 'reviewedBy' | 'reviewedAt' | 'reviewNote'>>,
 ): Promise<DatasetRecord> {
-  const context = await loadForReview(req, config, 'read');
   const body = (req.body || {}) as Record<string, unknown>;
   const requestedVersion = expectedVersion(req, body);
   requireVersionMatch(requestedVersion, context.version, 'dataset');
@@ -911,6 +910,7 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
     const updated: DatasetRecord = {
       ...found.data,
       reviewStatus: 'pending',
+      reviewSnapshot: (await reviewProjection(client, found.data)).snapshot,
       reviewSubmittedAt: now,
       reviewSubmittedBy: verified.subject,
       reviewedBy: undefined,
@@ -942,8 +942,9 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
       throw apiError(403, 'self_approval_forbidden', 'the dataset owner or review submitter cannot approve their own publication');
     }
     const note = reviewBody(req).note;
+    requireReviewedSnapshot(context.dataset, (await reviewProjection(context.client, context.dataset)).snapshot);
     const reviewedAt = new Date().toISOString();
-    const saved = await saveReview(req, config, {
+    const saved = await saveReview(req, context, {
       reviewStatus: 'approved',
       reviewedBy: verified.subject,
       reviewedAt,
@@ -973,7 +974,7 @@ export function registerManagementRoutes(app: Express, config: ServiceConfig): v
     }
     const note = requireReviewerNote(reviewBody(req).note, 'reject');
     const reviewedAt = new Date().toISOString();
-    const saved = await saveReview(req, config, {
+    const saved = await saveReview(req, context, {
       reviewStatus: 'rejected',
       reviewedBy: verified.subject,
       reviewedAt,
