@@ -94,7 +94,7 @@ function PlanEditor({ state, plan, act, busy }: { state: Response; plan: Plan; a
   const edited = () => ({ plan: { title: draft.title, summary: draft.summary, tasks: draft.tasks, participantIds: draft.participantIds } });
   const valid = Boolean(draft.title.trim() && draft.summary.trim() && draft.tasks.every(task => task.title.trim() && task.description.trim()));
   return <div className="space-y-4">
-    <p className="text-sm text-dx-muted">{STATUS[plan.phase]} · {plan.model}</p>
+    <p className="text-sm text-dx-muted">{uiCopy(STATUS[plan.phase])} · {plan.model}</p>
     {plan.reviewNote && <p className="text-sm">{uiCopy("Ghi chú thẩm định ·")}{" "} {plan.reviewNote}</p>}
     <label className="block text-sm font-medium">{uiCopy("Tên kế hoạch")}
       <input className={inputClassName + ' mt-1 w-full'} value={draft.title} maxLength={180} readOnly={!editable}
@@ -191,7 +191,7 @@ function ReportEditor({ state, report, act, busy }: { state: Response; report: R
   const save = (command: string) => act('report', command, { summary, recommendations: recommendations.split('\n').map(line => line.trim()).filter(Boolean),
     corrections: Object.fromEntries(Object.entries(changes).map(([key, { value, reason }]) => [key, { value: value === '' ? null : Number(value), reason }])) });
   return <div className="space-y-4">
-    <p className="text-sm text-dx-muted">{STATUS[report.phase]}{report.model && ' · ' + report.model} · {report.sources.length} {" "}{uiCopy("SITREP xác nhận ·")}{" "} {report.dispatch.complete}/{report.dispatch.total} {" "}{uiCopy("nhiệm vụ hoàn thành")}</p>
+    <p className="text-sm text-dx-muted">{uiCopy(STATUS[report.phase])}{report.model && ' · ' + report.model} · {report.sources.length} {" "}{uiCopy("SITREP xác nhận ·")}{" "} {report.dispatch.complete}/{report.dispatch.total} {" "}{uiCopy("nhiệm vụ hoàn thành")}</p>
     {report.reviewNote && <p className="text-sm">{uiCopy("Ghi chú thẩm định ·")}{" "} {report.reviewNote}</p>}
     <SosDamageBreakdown damage={report.damage} />
     {report.phase === 'awaiting_ai' ? <Button disabled={busy} onClick={() => act('report', 'generate')}>{uiCopy("Phân tích lại")}</Button> : <>
