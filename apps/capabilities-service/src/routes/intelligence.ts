@@ -667,6 +667,8 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
   }));
 
   app.post('/v1/capabilities/rag/query', handler(async (req, res) => {
+    // Leave room for Tier-1 reads and the usage write before the gateway's 30s deadline.
+    const inferenceDeadline = performance.now() + Math.min(config.ragLlmTimeoutMs, 20_000);
     const { principal, client } = await authenticatedReadContext(req, config);
     const b = (req.body || {}) as Record<string, unknown>;
     const question = requiredString(b.question, 'question', 2, 4000);
@@ -679,7 +681,7 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
     // One query vector per embedding space: chunks are only compared with
     // vectors from the model that produced them.
     const legacyQuery = legacyEmbed(question);
-    const neural = provider.kind === 'tier1' ? await embedTexts(config, provider, [question]) : null;
+    const neural = provider.kind === 'tier1' ? await embedTexts(config, provider, [question], Math.min(config.ragLlmTimeoutMs, 4_000)) : null;
     const neuralQuery = neural && neural.model === provider.model ? neural.vectors[0] : null;
     const [chunks, kttvChunks] = await Promise.all([
       queryDocuments<RagChunkRecord>(client, COLLECTIONS.ragChunks, {
@@ -733,11 +735,12 @@ export function registerIntelligenceRoutes(app: Express, config: ServiceConfig):
       const sentence = hit.chunk.text.split(/(?<=[.!?])\s+/).find((line) => lexicalScore(tokens, line) > 0) || hit.chunk.text.slice(0, 240);
       return `${sentence.trim()} [${index + 1}]`;
     }).join(' ');
-    const generated = b.generate !== false
+    const generationTimeout = Math.floor(inferenceDeadline - performance.now());
+    const generated = b.generate !== false && generationTimeout > 0
       ? (!noAnswer
-          ? await generateAnswer(config, question, scored.map((hit) => ({ title: hit.chunk.title, text: hit.chunk.text })))
+          ? await generateAnswer(config, question, scored.map((hit) => ({ title: hit.chunk.title, text: hit.chunk.text })), generationTimeout)
           : allowChat
-            ? await generateConversationalAnswer(config, question, pageContext)
+            ? await generateConversationalAnswer(config, question, pageContext, generationTimeout)
             : null)
       : null;
     const effectiveNoAnswer = generated ? false : noAnswer;

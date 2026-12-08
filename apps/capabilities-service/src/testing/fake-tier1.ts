@@ -309,6 +309,7 @@ export class FakeTier1 {
   resetTokens = new Map<string, string>();
   readonly exchanges: Json[] = [];
   readonly chatRequests: Json[] = [];
+  chatDelayMs = 0;
   embeddingCalls = 0;
   readonly storagePresign: boolean;
   readonly maxObjectBytes: number;
@@ -1050,6 +1051,7 @@ export class FakeTier1 {
     }
     if (path === '/v1/inference/chat/completions' && method === 'POST') {
       this.chatRequests.push(body);
+      if (this.chatDelayMs) await new Promise(resolve => setTimeout(resolve, this.chatDelayMs));
       if (process.env.FAKE_TIER1_CHAT_ERROR === 'true') return this.json(res, 503, { error: 'inference_unavailable' });
       if (body?.stream === true) {
         // OpenAI-compatible SSE: a role delta, content deltas, then [DONE].
