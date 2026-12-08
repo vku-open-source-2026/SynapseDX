@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "SynapseDX",
+    "slug": "synapsedx",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "synapsedx",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "android": {
+      "package": "sbs.synapsedx.mobile",
+      "versionCode": 1
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon.png"
+    },
+    "experiments": {
+      "baseUrl": "/mobile-preview"
+    }
+  }
+}
