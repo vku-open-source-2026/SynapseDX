@@ -1037,6 +1037,24 @@ function artifactSummary(document: ArtifactDocument): Record<string, unknown> {
   };
 }
 
+function librarySummary(record: WorkflowArtifactRecord) {
+  const { id, name, description, active, revision, updatedAt, syncState, nodes } = record;
+  return { id, name, description, active, revision, updatedAt, syncState, nodeCount: nodes.length };
+}
+
+function libraryGraph(record: WorkflowArtifactRecord) {
+  const nodes = record.nodes.map(({ name, type }) => ({ name, type }));
+  const names = new Set(nodes.map(node => node.name));
+  const connections = Object.fromEntries(Object.entries(record.connections).flatMap(([name, output]) => {
+    const main = (output as { main?: unknown } | null)?.main;
+    if (!names.has(name) || !Array.isArray(main)) return [];
+    return [[name, { main: main.map(branch => Array.isArray(branch)
+      ? branch.filter(target => target && names.has(target.node)).map(target => ({ node: target.node }))
+      : []) }]];
+  }));
+  return { nodes, connections };
+}
+
 async function loadArtifact(
   client: SynapseOneClient,
   id: string,
@@ -1855,11 +1873,36 @@ async function artifactWriteContext(req: Parameters<typeof baseAuthenticatedRead
 export function registerWorkflowArtifactRoutes(app: Express, config: ServiceConfig): void {
   const base = '/v1/capabilities/workflow-artifacts';
 
+  const library = '/v1/capabilities/para/workflows';
+
+  app.get(library, handler(async (req, res) => {
+    const { principal, client } = await baseAuthenticatedReadContext(req, config);
+    if (principal.workspaceApp) throw apiError(404, 'not_found', 'organization workflow library not found');
+    const pagination = parsePagination(req, config.maxPageSize);
+    const result = await queryDocuments<WorkflowArtifactRecord>(client, ARTIFACT_COLLECTION, {
+      ...pagination,
+      where: { tenant: principal.tenantKey },
+      orderBy: { field: 'updatedAt', direction: 'desc' },
+    });
+    res.setHeader('cache-control', 'private, no-store');
+    setPageHeaders(res, { total: result.total, limit: pagination.limit, offset: pagination.offset, nextCursor: result.nextCursor });
+    res.json({ items: result.items.map(({ data }) => librarySummary(data)), total: result.total, nextCursor: result.nextCursor });
+  }));
+
+  app.get(`${library}/:id`, handler(async (req, res) => {
+    const { principal, client } = await baseAuthenticatedReadContext(req, config);
+    if (principal.workspaceApp) throw apiError(404, 'not_found', 'organization workflow library not found');
+    const { data } = await loadArtifact(client, artifactId(req.params.id));
+    if (data.tenant !== principal.tenantKey) throw apiError(404, 'not_found', 'workflow artifact not found');
+    res.setHeader('cache-control', 'private, no-store');
+    res.json({ ...librarySummary(data), ...libraryGraph(data) });
+  }));
+
   // ---- list ----
   app.get(base, handler(async (req, res) => {
     const { principal, client } = await artifactReadContext(req, config);
     const pagination = parsePagination(req, config.maxPageSize);
-    const where = isAdmin(principal) ? undefined : { tenant: principal.tenantKey };
+    const where = isAdmin(principal) && req.query.scope !== 'organization' ? undefined : { tenant: principal.tenantKey };
     const result = await queryDocuments<WorkflowArtifactRecord>(client, ARTIFACT_COLLECTION, {
       ...(where ? { where } : {}),
       orderBy: { field: 'updatedAt', direction: 'desc' },

@@ -11,10 +11,14 @@ import { CallerPrincipal, isAdmin } from '../auth';
 import { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
-import { COLLECTIONS, ensureCollections, getDocumentOrNull, serviceClient } from '../platform';
+import { COLLECTIONS, ensureCollections, getDocumentOrNull, queryDocuments, serviceClient } from '../platform';
 import { authenticatedReadContext, writeContext } from './shared';
 import { createScoped, listScoped } from './module-helpers';
-import { CrawledHazard, crawlAll } from '../crawlers/kttv';
+import { CrawledHazard, crawlAll, officialKttvUrl } from '../crawlers/kttv';
+import { parsePagination } from '../pagination';
+import { SOS_CRAWLER_REFERENCES } from '../para-layout';
+import { kttvScheduleState } from '../kttv-schedule';
+import type { KnowledgeDocumentRecord } from './knowledge';
 import { indexKnowledgeDocument } from './knowledge';
 
 const KTTV_TENANT = String(process.env.KTTV_TENANT || 'service:kttv').trim() || 'service:kttv';
@@ -37,6 +41,7 @@ export interface HazardRecord {
   source: string;
   is_active: boolean;
   geometry: { type: string; coordinates: unknown } | null;
+  approximate_geometry?: boolean;
   provinces: string[];
   url: string;
   published_at: string;
@@ -56,6 +61,7 @@ export interface CrawlStateRecord {
   indexed: number;
   sources: Record<string, unknown>;
   error: string | null;
+  source_success_at?: Partial<Record<'nchmf' | 'vndms', string>>;
 }
 
 export interface HazardBrief {
@@ -93,6 +99,7 @@ async function upsertHazard(client: SynapseOneClient, principal: CallerPrincipal
     source: hazard.source,
     is_active: isActive(hazard.published_at),
     geometry: hazard.geometry,
+    approximate_geometry: hazard.approximate_geometry,
     provinces: hazard.provinces,
     url: hazard.url,
     published_at: hazard.published_at,
@@ -128,6 +135,14 @@ async function saveState(client: SynapseOneClient, principal: CallerPrincipal, p
   else await createScoped<CrawlStateRecord>(client, COLLECTIONS.kttvState, principal, data);
 }
 
+function needsPublicationDateReview(record: { source: string; url: string; publishedAt: string; createdAt: string }): boolean {
+  if (record.source !== 'nchmf' || record.url === officialKttvUrl(record.url) || !/\.\d{3}Z$/.test(record.publishedAt)) return false;
+  // The previous collector used its fetch time for a missing date. Official
+  // timed dates from NCHMF have second precision.
+  return !record.publishedAt.endsWith('.000Z') ||
+    Math.abs(Date.parse(record.publishedAt) - Date.parse(record.createdAt)) < 120_000;
+}
+
 async function todayHazardRecords(
   client: SynapseOneClient,
   principal: CallerPrincipal,
@@ -142,6 +157,8 @@ async function todayHazardRecords(
   return items
     .filter((item) => item.is_active !== false)
     .filter((item) => new Date(item.published_at).getTime() >= cutoff)
+    .filter(item => !needsPublicationDateReview({ ...item, publishedAt: item.published_at }))
+    .map(item => ({ ...item, url: officialKttvUrl(item.url) }))
     .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)))
     .slice(0, limit);
 }
@@ -262,14 +279,15 @@ export async function runKttvCrawl(
   running = true;
   const client = serviceClient(config);
   const principal = crawlerPrincipal();
-  await ensureCollections(client);
-  await saveState(client, principal, { running: true, last_run_at: new Date().toISOString(), error: null }).catch(() => undefined);
   try {
+    await ensureCollections(client);
+    await saveState(client, principal, { running: true, last_run_at: new Date().toISOString() });
     const { hazards, documents, stats } = await crawler();
     let indexed = 0;
-    // VNDMS PDFs are first-class knowledge documents (historical bulletins
-    // included). Indexing them separately keeps the full text searchable even
-    // when they are too old to appear on the today map.
+    let failedWrites = 0;
+    const successfulSources = await crawlState(client, principal).then(state => ({ ...state?.source_success_at }));
+    // Bulletins remain searchable even when they do not belong on the
+    // current hazard map.
     for (const document of documents) {
       try {
         await indexKnowledgeDocument(client, principal, {
@@ -279,32 +297,17 @@ export async function runKttvCrawl(
           source: document.source,
           url: document.url,
           publishedAt: document.published_at,
+          unavailableAttachments: document.unavailableAttachments,
           kind: document.kind,
           tags: document.tags,
         });
         indexed += 1;
       } catch {
-        // indexing is best-effort; a failed PDF must not abort the crawl
+        failedWrites++;
       }
     }
     for (const hazard of hazards) {
-      await upsertHazard(client, principal, hazard).catch(() => undefined);
-      if (hazard.source === 'vndms') continue; // already indexed as a PDF document above
-      try {
-        await indexKnowledgeDocument(client, principal, {
-          id: `k-${hazard.hazard_id}`,
-          title: hazard.title,
-          body: `${hazard.description}\n\n${hazard.text}`.slice(0, 120_000),
-          source: hazard.source,
-          url: hazard.url,
-          publishedAt: hazard.published_at,
-          kind: 'html',
-          tags: ['kttv', hazard.source, hazard.event_type, hazard.severity],
-        });
-        indexed += 1;
-      } catch {
-        // indexing is best-effort; the hazard record is already stored
-      }
+      await upsertHazard(client, principal, hazard).catch(() => { failedWrites++; });
     }
     const geo = hazards
       .filter((hazard) => hazard.geometry)
@@ -320,43 +323,38 @@ export async function runKttvCrawl(
         },
         geometry: hazard.geometry,
       }));
-    if (geo.length) await client.base.geoUpsert(COLLECTIONS.kttvHazards, geo).catch(() => undefined);
-    // Retire hazards that disappeared from the source only after a successful
-    // non-empty crawl; a transient empty crawl must not wipe the live map.
-    if (hazards.length > 0) {
-      const activeIds = new Set(hazards.map((hazard) => hazard.hazard_id));
-      const existing = await listScoped<HazardRecord>(client, COLLECTIONS.kttvHazards, principal, { limit: 1000 }).catch(() => ({ items: [] as HazardRecord[], total: 0 }));
-      for (const row of existing.items) {
-        if (activeIds.has(row.hazard_id) || row.is_active === false) continue;
-        await client.base.updateDocument(COLLECTIONS.kttvHazards, row.id, {
-          data: { ...row, is_active: false, status: 'expired', updatedAt: new Date().toISOString() },
-        }).catch(() => undefined);
-      }
-    }
-    const sources = stats as unknown as Record<string, unknown>;
+    if (geo.length) await client.base.geoUpsert(COLLECTIONS.kttvHazards, geo).catch(() => { failedWrites++; });
+    // A bounded listing may omit a valid bulletin. The current feed applies
+    // a publication window instead of expiring another source's records.
+    const sources = { ...stats, persistence_failures: failedWrites };
     // A total source outage is not a successful run: keep the previous success
     // timestamp (the map stays on the last good data) and record the failure so
     // the status view and readiness report it. `hazards: 0` stays legitimate
     // when at least one source is reachable.
     const anySourceOk = stats.nchmf_ok === true || stats.sourceOk === true;
-    if (!anySourceOk) {
+    if (!anySourceOk || failedWrites) {
+      const reason = failedWrites ? 'crawler records could not be fully persisted' : 'all sources failed';
       await saveState(client, principal, {
         running: false,
         hazards: hazards.length,
         indexed,
         sources,
-        error: 'all sources failed',
+        error: reason,
       }).catch(() => undefined);
-      return { hazards: hazards.length, indexed, sources, error: 'all sources failed' };
+      return { hazards: hazards.length, indexed, sources, error: reason };
     }
+    const finishedAt = new Date().toISOString();
+    if (stats.nchmf_ok) successfulSources.nchmf = finishedAt;
+    if (stats.sourceOk) successfulSources.vndms = finishedAt;
     await saveState(client, principal, {
       running: false,
-      last_success_at: new Date().toISOString(),
+      last_success_at: finishedAt,
+      source_success_at: successfulSources,
       hazards: hazards.length,
       indexed,
       sources,
       error: null,
-    }).catch(() => undefined);
+    });
     return { hazards: hazards.length, indexed, sources, error: null };
   } catch (error) {
     const message = (error as Error)?.message || 'crawl failed';
@@ -420,7 +418,10 @@ export function hazardStatusView(
   // Some configured sources reported a failure while others succeeded.
   const partialOutage = known.length > 0 && known.some((ok) => !ok) && known.some((ok) => ok);
   let status: HazardStatusView['status'];
-  if (state?.running) status = 'running';
+  const runAt = state?.last_run_at ? Date.parse(state.last_run_at) : NaN;
+  const interrupted = !!state?.running && (!Number.isFinite(runAt) || now.getTime() - runAt > threshold * 60_000);
+  if (interrupted) status = 'error';
+  else if (state?.running) status = 'running';
   else if (latestFailed) status = 'error';
   else if (!state?.last_success_at) status = 'unconfigured';
   else if (partialOutage) status = 'degraded';
@@ -428,22 +429,70 @@ export function hazardStatusView(
   else status = 'ok';
   return {
     status,
-    stale: status === 'stale' || stale,
+    stale: interrupted || status === 'stale' || stale,
     last_success_age_seconds: ageSeconds,
     threshold_minutes: threshold,
-    error: state?.error || null,
+    error: interrupted ? 'latest crawl did not finish within the freshness window' : state?.error || null,
     sources: state?.sources ? { ...state.sources } : null,
   };
 }
 
+function publishedCrawlerStatus(state: CrawlStateRecord | null, staleMinutes: number) {
+  const status = hazardStatusView(state, new Date(), staleMinutes);
+  return {
+    status: status.status,
+    stale: status.stale || !state?.last_success_at,
+    threshold_minutes: status.threshold_minutes,
+    last_success_at: state?.last_success_at ?? null,
+    last_run_at: state?.last_run_at ?? null,
+    sources: sourceOutcomes(state),
+  };
+}
+
 export function registerHazardRoutes(app: Express, config: ServiceConfig): void {
+  app.get('/v1/capabilities/para/sos-crawler/:source', handler(async (req, res) => {
+    const { client, principal } = await authenticatedReadContext(req, config);
+    const source = SOS_CRAWLER_REFERENCES.find(ref => ref.id === req.params.source);
+    if (principal.workspaceApp !== 'sos' || !source) throw apiError(404, 'not_found', 'source not found');
+    const crawler = crawlerPrincipal();
+    const state = await crawlState(client, crawler);
+    const schedule = kttvScheduleState();
+    const status = hazardStatusView(state, new Date(), config.hazardStaleMinutes);
+    const page = parsePagination(req, 100);
+    const where = { tenant: crawler.tenantKey };
+    const result = source.id === 'kttv-warnings'
+      ? await queryDocuments<HazardRecord>(client, COLLECTIONS.kttvHazards, { ...page, where, orderBy: { field: 'published_at', direction: 'desc' } })
+          .then(rows => ({ ...rows, items: rows.items.map(({ data }) => ({
+            id: data.id, title: data.title, source: data.source, url: officialKttvUrl(data.url), publishedAt: data.published_at,
+            needsDateReview: needsPublicationDateReview({ ...data, publishedAt: data.published_at }),
+            observedAt: data.fetched_at, severity: data.severity, provinces: data.provinces,
+          })) }))
+      : await queryDocuments<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, { ...page, where, orderBy: { field: 'publishedAt', direction: 'desc' } })
+          .then(rows => ({ ...rows, items: rows.items.map(({ data }) => ({
+            id: data.id, title: data.title, source: data.source, url: officialKttvUrl(data.url), publishedAt: data.publishedAt, kind: data.kind,
+            needsDateReview: needsPublicationDateReview(data), unavailableAttachments: data.unavailableAttachments,
+          })) }));
+    res.setHeader('cache-control', 'private, no-store');
+    res.json({
+      ...result, status: status.status, stale: status.stale, lastRunAt: state?.last_run_at ?? null,
+      lastSuccessAt: state?.last_success_at ?? null, thresholdMinutes: status.threshold_minutes,
+      schedule: { enabled: schedule.enabled, provisioned: schedule.provisioned, intervalSeconds: config.kttvScheduleEverySeconds },
+      sources: { ...sourceOutcomes(state), lastSuccessAt: state?.source_success_at ?? {} },
+    });
+  }));
+
   app.get('/v1/capabilities/hazards/today', handler(async (req, res) => {
     const { client } = await authenticatedReadContext(req, config);
     const principal = crawlerPrincipal();
     const hours = Math.min(Math.max(Number((req.query as any).hours || 72), 1), 168);
     const limit = Math.min(Math.max(Number((req.query as any).limit || 200), 1), 500);
-    const hazards = await todayHazardRecords(client, principal, hours, limit);
-    res.json({ hazards, total: hazards.length, hours });
+    const [hazards, state] = await Promise.all([
+      todayHazardRecords(client, principal, hours, limit),
+      crawlState(client, principal),
+    ]);
+    const crawler = publishedCrawlerStatus(state, config.hazardStaleMinutes);
+    res.setHeader('cache-control', 'no-store');
+    res.json({ hazards, total: hazards.length, hours, crawler });
   }));
 
   app.get('/v1/capabilities/feeds/external/today', handler(async (req, res) => {
@@ -451,8 +500,13 @@ export function registerHazardRoutes(app: Express, config: ServiceConfig): void 
     const principal = crawlerPrincipal();
     const hours = Math.min(Math.max(Number((req.query as any).hours || 72), 1), 168);
     const limit = Math.min(Math.max(Number((req.query as any).limit || 200), 1), 500);
-    const items = await todayHazardRecords(client, principal, hours, limit);
-    res.json({ items, total: items.length, hours, source: 'nchmf+vndms' });
+    const [items, state] = await Promise.all([
+      todayHazardRecords(client, principal, hours, limit),
+      crawlState(client, principal),
+    ]);
+    const crawler = publishedCrawlerStatus(state, config.hazardStaleMinutes);
+    res.setHeader('cache-control', 'no-store');
+    res.json({ items, total: items.length, hours, source: 'nchmf+vndms', crawler });
   }));
 
   app.post('/v1/capabilities/hazards/brief', handler(async (req, res) => {
@@ -483,10 +537,10 @@ export function registerHazardRoutes(app: Express, config: ServiceConfig): void 
     const { client } = await authenticatedReadContext(req, config);
     const state = await crawlState(client, crawlerPrincipal());
     res.json({
+      ...(state || {}),
       ...hazardStatusView(state, new Date(), config.hazardStaleMinutes),
       configured: true,
       source: 'nchmf+vndms',
-      ...(state || {}),
     });
   }));
 
@@ -494,7 +548,12 @@ export function registerHazardRoutes(app: Express, config: ServiceConfig): void 
     const { principal } = await writeContext(req, config);
     if (!isAdmin(principal)) throw apiError(403, 'admin_required', 'only an admin credential can trigger the crawler');
     if (running) throw apiError(409, 'crawl_running', 'a KTTV crawl is already running');
-    void runKttvCrawl(config).catch((error) => console.error('[kttv] crawl failed:', error?.message || error));
+    void runKttvCrawl(config).then((result) => {
+      if (result.error) console.error('[kttv] crawl failed:', result.error);
+      else if (result.sources.nchmf_ok === false || result.sources.sourceOk === false) {
+        console.warn('[kttv] crawl completed with a source unavailable');
+      }
+    }).catch((error) => console.error('[kttv] crawl failed:', error?.message || error));
     res.status(202).json({ accepted: true, startedAt: new Date().toISOString() });
   }));
 

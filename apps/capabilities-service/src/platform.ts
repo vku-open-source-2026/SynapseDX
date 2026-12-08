@@ -31,6 +31,7 @@ export const COLLECTIONS = {
   paraShares: 'synapsedx_capability_para_shares',
   settings: 'synapsedx_capability_settings',
   approvals: 'synapsedx_capability_approvals',
+  sosResponseCases: 'synapsedx_sos_response_cases',
   plans: 'synapsedx_capability_plans',
   comments: 'synapsedx_capability_comments',
   inbox: 'synapsedx_capability_inbox',

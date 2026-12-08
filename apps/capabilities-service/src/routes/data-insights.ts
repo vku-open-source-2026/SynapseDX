@@ -12,6 +12,12 @@ import {
 } from '../threads';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { Express } from 'express';
+import type { CapabilityRecord } from '../platform';
+import type { SynapseOneClient } from '@synapseone/sdk';
+import type { CallerPrincipal } from '../auth';
+import type { ParaAnswer, ParaCitation } from '../para-assistant-contract';
+import { PARA_WORKFLOW_LIBRARY, SOS_CRAWLER_REFERENCES, SOS_PARA_FEEDS, SOS_PARA_REPORTS } from '../para-layout';
+import { generateAnswer, lexicalScore, tokenize } from '../rag';
 import { isAdmin, canAccessDataset, hasWriteScope, isTenantAdmin, isMachineCredential } from '../auth';
 import { ServiceConfig } from '../config';
 import { isValidCron, nextCronRun } from '../cron';
@@ -26,11 +32,12 @@ import { pipeline } from 'node:stream/promises';
 import { readDatasetArchive, readLegacyArchive, writeDatasetArchive } from '../dataset-archive';
 import { datasetFingerprint } from '../dataset-evidence';
 import {
-  listOwnPersonalParaFiles, loadPersonalParaFile, sendPersonalParaFileContent,
+  listOwnPersonalParaFiles, loadPersonalParaFile, readPersonalParaFileBytes, sendPersonalParaFileContent,
   type PersonalParaFile,
 } from './para-personal';
-import { ensureOcsBucket } from './files';
-import { DSS_DEMO_SOURCE, DSS_DEMO_SOVEREIGNTY, demoDssRows } from './dss-demo';
+import { ensureOcsBucket, loadFile, readFileBytes } from './files';
+import { DSS_DEMO_SOVEREIGNTY, demoDssScenario, demoDssRows } from './dss-demo';
+import { DSS_DATASET_SOURCES, DSS_TASK_SOURCE } from '../dss-source-catalog';
 import { dssRange, summarizeDss } from './dss-metrics';
 import { canAccessWorkspace, canEditWorkspace, loadPage, type PageRecord } from './collaboration';
 import { visibleRagSources, type RagDocumentRecord } from './intelligence';
@@ -344,7 +351,11 @@ async function deliverReport(
   }
 }
 
-export function registerDataInsightRoutes(app: Express, config: ServiceConfig): LookupAssistantPara {
+export type AskPara = (
+  client: SynapseOneClient, principal: CallerPrincipal, input: Record<string, unknown>,
+) => Promise<ParaAnswer>;
+
+export function registerDataInsightRoutes(app: Express, config: ServiceConfig): { askPara: AskPara; lookupAssistantPara: LookupAssistantPara } {
   // ---------------- contracts ----------------
   app.post('/v1/capabilities/datasets/:id/contract', handler(async (req, res) => {
     const { principal, client } = await writeContext(req, config);
@@ -930,7 +941,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   }
 
   const paraRoots: Record<ParaBucket, string> = {
-    projects: 'Dự án', areas: 'Lĩnh vực', resources: 'Tài nguyên', archive: 'Lưu trữ',
+    projects: 'Dự án', areas: 'Vận hành', resources: 'Tài nguyên', archive: 'Lưu trữ',
   };
   const personalFolder = 'personal:mine';
   const pinnedFolder = 'personal:pins';
@@ -969,7 +980,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
   }
 
-  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread'] as const;
+  const paraKinds = ['project', 'file', 'dataset', 'wiki', 'form', 'report', 'dashboard', 'warehouse', 'rag', 'snapshot', 'thread', 'feed', 'aar'] as const;
   type ParaKind = typeof paraKinds[number];
   type ParaQuery = {
     paraFilter?: ParaBucket; nodeFilter?: string; smart?: string; q?: string; kind?: ParaKind;
@@ -992,6 +1003,9 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       return { para: explicitPara, nodeId, inferred: false };
     }
     if (d.status === 'revoked') return { para: 'archive', nodeId: 'arch:revoked', inferred: true };
+    if (d.id === 'sos-hazard-layers' || d.id === 'sos-hazard-ingest-runs') {
+      return { para: 'areas', nodeId: SOS_PARA_FEEDS, inferred: false };
+    }
     if (d.public === true && d.status === 'published') return { para: 'resources', nodeId: 'res:open-data', inferred: true };
     const slug = String(d.slug || d.id || '');
     if (slug.startsWith('city-')) return { para: 'areas', nodeId: 'area:app:city', inferred: true };
@@ -1172,6 +1186,39 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         status: d.status,
         updatedAt: d.updatedAt || d.createdAt,
       });
+    }
+
+    if (principal.workspaceApp === 'sos') {
+      for (const source of SOS_CRAWLER_REFERENCES) {
+        allItems.push({
+          ...source, kind: 'feed', para: 'areas', paraNodeId: SOS_PARA_FEEDS, dataClass: 'structured',
+          canMove: false, immutable: false, downloadable: false,
+        });
+      }
+    }
+
+    if (principal.workspaceApp === 'sos' && (!params.kind || params.kind === 'aar') && !params.treeOnly) {
+      const dataset = datasetsRes.items.find(({ data }) => data.id === 'sos-after-action-reports')?.data;
+      const caller = { authenticated: true, principal } as const;
+      if (dataset && visibleDatasetIds.has(dataset.id)) {
+        const result = await readAll<CapabilityRecord>(client, COLLECTIONS.records, {
+          where: readableRecordsWhere(dataset, caller, {
+            'data.para_reference': 'sos-damage-report', 'data.status': 'archived', deletedAt: { exists: false },
+            ...(params.assetId && { id: params.assetId }),
+          }),
+        }, queryParaCollection);
+        const cases = await readAll<{ report?: { reportId?: string } }>(client, COLLECTIONS.sosResponseCases, {
+          where: { tenant, 'report.phase': 'complete', ...(params.assetId && { 'report.reportId': params.assetId }) },
+        }, queryParaCollection);
+        const archived = new Set(cases.items.map(({ data }) => data.report?.reportId));
+        for (const { data } of result.items) {
+          if (!archived.has(data.id)) continue;
+          allItems.push({ kind: 'aar', id: data.id, datasetId: dataset.id, title: String(data.data.title || data.id),
+            para: 'archive', paraNodeId: SOS_PARA_REPORTS, dataClass: 'structured', canMove: false,
+            immutable: false, downloadable: false, updatedAt: data.updatedAt,
+            subtitle: data.data.demo === true ? 'Báo cáo thiệt hại mẫu' : 'Báo cáo thiệt hại đã duyệt' });
+        }
+      }
     }
 
     const filesWithLegacyPaths = new Set<string>();
@@ -1399,7 +1446,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       if (!hasCommonAccess && node.source !== 'personal' && node.id !== 'root:resources' && node.id !== memberSharesFolder) return;
       const custom = customById.get(node.id);
       const canManage = canWrite && !!custom && (isTenantAdmin(principal) || custom.createdBy === principal.subject);
-      const canDeposit = canWrite && node.source !== 'personal' && !/^(wiki|path):/.test(node.id);
+      const canDeposit = canWrite && node.id !== PARA_WORKFLOW_LIBRARY && node.source !== 'personal' && !/^(wiki|path):/.test(node.id);
       treeNodes.push({ ...node, parentId: node.parentId ?? (node.id.startsWith('root:') || node.source === 'personal' ? undefined : `root:${node.para}`),
         count: 0, directCount: 0, canManage, canRename: canManage, canDelete: canManage, canDeposit,
         canReceiveShare: Boolean(identity) && (canDeposit || node.id === memberSharesFolder) });
@@ -1428,12 +1475,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     }
 
     // [A] Areas branches (Core + optional City/SOS app spaces + Org Units)
+    addNode({ id: PARA_WORKFLOW_LIBRARY, para: 'areas', name: 'Thư viện workflow', source: 'system' });
     addNode({ id: 'area:app:core', para: 'areas', name: 'Dữ liệu vận hành Lõi (DX Core)', source: 'app' });
     if (allItems.some(item => item.paraNodeId === 'area:app:city') || customNodes.some(node => node.parentId === 'area:app:city')) {
       addNode({ id: 'area:app:city', para: 'areas', name: 'SynapseCity', source: 'app' });
     }
-    if (allItems.some(item => item.paraNodeId === 'area:app:sos') || customNodes.some(node => node.parentId === 'area:app:sos')) {
+    if (principal.workspaceApp === 'sos' || allItems.some(item => [SOS_PARA_FEEDS, 'area:app:sos'].includes(item.paraNodeId)) || customNodes.some(node => node.parentId === 'area:app:sos')) {
       addNode({ id: 'area:app:sos', para: 'areas', name: 'SynapseCity SOS', source: 'app' });
+      addNode({ id: SOS_PARA_FEEDS, parentId: 'area:app:sos', para: 'areas', name: 'Nguồn cảnh báo và nhật ký nhập', source: 'system' });
     }
     for (const unit of orgUnits) {
       addNode({
@@ -1462,6 +1511,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     addNode({ id: 'arch:snapshots', para: 'archive', name: 'Snapshots Pháp lý Bất biến [WORM]', source: 'system' });
     addNode({ id: 'arch:worm', para: 'archive', name: 'Hồ sơ Niêm phong WORM', source: 'system' });
     addNode({ id: 'arch:revoked', para: 'archive', name: 'Datasets Đã thu hồi', source: 'system' });
+    if (principal.workspaceApp === 'sos') addNode({ id: SOS_PARA_REPORTS, para: 'archive', name: 'Báo cáo thiệt hại SOS', source: 'system' });
     addNode({ id: 'arch:projects', para: 'archive', name: 'Dự án Đã kết thúc & Lưu trữ', source: 'system' });
 
     // Mount each readable Wiki under its own folder when a page has no explicit
@@ -1666,6 +1716,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       rag: filtered.filter((i) => i.kind === 'rag').length,
       snapshot: filtered.filter((i) => i.kind === 'snapshot').length,
       thread: filtered.filter((i) => i.kind === 'thread').length,
+      feed: filtered.filter((i) => i.kind === 'feed').length,
+      aar: filtered.filter((i) => i.kind === 'aar').length,
     };
 
     return {
@@ -1719,6 +1771,102 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
 
   app.get('/v1/capabilities/para/hub', handleParaHub);
   app.get('/v1/capabilities/para/tree', handleParaHub);
+
+  const askPara: AskPara = async (client, principal, input) => {
+    const question = requiredString(input.question, 'question', 2, 2000);
+    const nodeFilter = optionalString(input.folderId, 'folderId', 200);
+    const assetId = optionalString(input.assetId, 'assetId', 256);
+    const rawKind = input.kind;
+    const kind = rawKind === 'wiki' || rawKind === 'rag' || rawKind === 'file' ? rawKind : undefined;
+    if ((!nodeFilter && !assetId) || (assetId && !kind) || (rawKind !== undefined && (!kind || !assetId))) {
+      throw apiError(400, 'invalid_request', 'Choose a P.A.R.A folder or a specific text document');
+    }
+
+    const payload = await buildParaTreePayload(client, principal, { nodeFilter, assetId, kind, includeReferences: true });
+    const supported = payload.items.filter(item => item.storageKind !== 'personal' && (
+      item.kind === 'wiki' || item.kind === 'rag' ||
+      (item.kind === 'file' && item.downloadable && Number(item.size) <= 65_536 &&
+        (/^text\/(plain|markdown)(?:;|$)/i.test(item.contentType || '') || /\.(txt|md)$/i.test(item.title)))
+    ));
+    if (assetId && !payload.items.length) throw apiError(404, 'not_found', 'P.A.R.A document not found');
+    if (assetId && !supported.length) throw apiError(400, 'invalid_request', 'Choose a Wiki, indexed text, Markdown or plain text file');
+    const tokens = [...new Set(tokenize(question))];
+    const files = new Set(supported.filter(item => item.kind === 'file').slice(0, 8).map(item => item.id));
+    const candidates = supported.filter(item => item.kind !== 'file' || files.has(item.id)).slice(0, 80);
+    // Read in small batches. A folder may contain many records and file retrieval
+    // uses a separate Tier-1 object request per source.
+    const passages: Array<{ source: Omit<ParaCitation, 'index'>; text: string; score: number }> = [];
+    for (let offset = 0; offset < candidates.length; offset += 8) {
+      const batch = await Promise.all(candidates.slice(offset, offset + 8).map(async item => {
+        let content = '';
+        try {
+          if (item.kind === 'wiki') {
+            const { page } = await loadPage(client, item.id, principal.tenantKey, principal.subject, isAdmin(principal));
+            content = page.markdown || '';
+          } else if (item.kind === 'rag') {
+            const doc = await getDocumentOrNull<RagDocumentRecord>(client, COLLECTIONS.ragDocuments, item.id);
+            if (doc?.data.tenant === principal.tenantKey && (await visibleRagSources(client, principal, [doc.data])).length) {
+              content = doc.data.text;
+            }
+          } else if (item.kind === 'file') {
+            let bytes: Uint8Array | undefined;
+            if (item.storageKind === 'shared') {
+              const reference = await getDocumentOrNull<ParaShare>(client, COLLECTIONS.paraShares, item.id);
+              if (reference?.data.tenant === principal.tenantKey && reference.data.nodeId === item.paraNodeId) {
+                const source = await loadShareSource(client, reference.data);
+                if (source && source.size <= 65_536) bytes = await readPersonalParaFileBytes(client, config, source);
+              }
+            } else {
+              const found = await loadFile(client, item.id, { principal });
+              if (found.data.tenant === principal.tenantKey && found.data.size <= 65_536) {
+                bytes = await readFileBytes(client, config, found);
+              }
+            }
+            if (bytes && bytes.length <= 65_536) {
+              try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+              catch (error) { if (!(error instanceof TypeError)) throw error; }
+            }
+          } else {
+            return [];
+          }
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) return [];
+          throw error;
+        }
+        if (!content.trim()) return [];
+        const source = { id: item.id, kind: item.kind, title: item.title, folderId: item.paraNodeId };
+        const ranked = (content.slice(0, 64_000).match(/[\s\S]{1,760}(?=\s|$)|[\s\S]{1,760}/g) || [])
+          .map(text => ({ source, text: text.trim(), score: lexicalScore(tokens, item.title + ' ' + text) }))
+          .filter(passage => passage.text && (assetId || passage.score > 0))
+          .sort((a, b) => b.score - a.score);
+        return ranked.slice(0, 2);
+      }));
+      for (const rows of batch) passages.push(...rows);
+    }
+    const sources = passages.sort((a, b) => b.score - a.score).slice(0, 6);
+    if (!sources.length) return { answer: 'Không tìm thấy nội dung liên quan trong phạm vi đã chọn.', citations: [], generator: 'none' };
+    const generated = await generateAnswer(config, question, sources.map(({ source, text }) => ({ title: source.title, text })));
+    const citedIndexes = generated ? new Set([...generated.answer.matchAll(/\[(\d+)\]/g)].map(match => Number(match[1]))) : null;
+    const citations = sources.map(({ source }, index) => ({ ...source, index: index + 1 }))
+      .filter(citation => !citedIndexes || citedIndexes.has(citation.index));
+    return {
+      answer: generated?.answer ?? sources.map(({ text }, index) => `[${index + 1}] ${text}`).join('\n\n'),
+      citations,
+      generator: generated ? 'llm' : 'extractive',
+      ...(generated && { model: generated.model }),
+    };
+  };
+
+  app.post('/v1/capabilities/para/assistant', handler(async (req, res) => {
+    const { principal, client } = await authenticatedReadContext(req, config);
+    const result = await askPara(client, principal, req.body ?? {});
+    await recordAudit(client, config, {
+      actor: principal.subject, tenant: principal.tenantKey, action: 'para.assistant.query',
+      correlationId: correlationIdOf(req), details: { generator: result.generator, citations: result.citations.length },
+    });
+    res.setHeader('cache-control', 'private, no-store');
+    res.json(result);
+  }));
 
   const lookupAssistantPara: LookupAssistantPara = async (client, principal, filters) => {
     if ('wikiId' in filters) {
@@ -2331,13 +2479,46 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
   }
 
   // ---------------- Chapter 7 Executive DSS & Sovereignty Endpoints ----------------
+  async function readDssDatasets({ principal, client }: Pick<Awaited<ReturnType<typeof authenticatedReadContext>>, 'principal' | 'client'>) {
+    const orgAggregate = !principal.workspaceApp && (isAdmin(principal) || isTenantAdmin(principal));
+    const datasetTenant = principal.sourceTenantKey || principal.tenantKey;
+    const caller = { authenticated: true, principal };
+    const inOrgScope = (tenant: string) => tenant === principal.tenantKey ||
+      (orgAggregate && tenant.startsWith(principal.tenantKey + ':'));
+    const datasetsRes = await readAll<any>(client, COLLECTIONS.datasets, orgAggregate
+      ? {} : { where: { or: [{ tenant: datasetTenant }, { tenant: { exists: false } }] } });
+    return datasetsRes.items
+      .map((d) => d.data)
+      .filter((dataset) => {
+        if (dataset.id === DSS_TASK_SOURCE.id || dataset.status === 'revoked' || (dataset.tenant && dataset.tenant !== datasetTenant && !inOrgScope(dataset.tenant))) return false;
+        const taggedProduct = dataset.product === 'city' || dataset.product === 'sos' ? dataset.product : undefined;
+        if (principal.workspaceApp && taggedProduct && taggedProduct !== principal.workspaceApp) return false;
+        const requiredApp = requiredDatasetApp(dataset.id, principal);
+        if (requiredApp && !principal.workspaceProducts?.includes(requiredApp)) return false;
+        if (taggedProduct && !isTenantAdmin(principal) && !isMachineCredential(principal)
+            && !principal.workspaceProducts?.includes(taggedProduct)) return false;
+        return canAccessDataset(dataset, caller) && canReadRecords(dataset, caller);
+      })
+      .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id), 'vi') || String(a.id).localeCompare(String(b.id)));
+  }
+
+  app.get('/v1/capabilities/dss/sources', handler(async (req, res) => {
+    const context = await authenticatedReadContext(req, config);
+    const datasets = await readDssDatasets(context);
+    res.setHeader('cache-control', 'no-store');
+    res.json({
+      tasks: DSS_TASK_SOURCE,
+      demo: demoDssScenario(context.principal.workspaceApp).source,
+      datasets: DSS_DATASET_SOURCES.filter(source =>
+        datasets.some(dataset => dataset.id === source.id || dataset.slug === source.id)),
+    });
+  }));
+
   async function executive({ principal, client }: Awaited<ReturnType<typeof authenticatedReadContext>>, query: Record<string, unknown>, legacyTenantTasks = false) {
     const range = dssRange(query);
     const { days, slaHours } = range;
     const requestedDatasetId = typeof query.datasetId === 'string' && query.datasetId.trim() ? query.datasetId.trim() : '';
     const orgAggregate = !principal.workspaceApp && (isAdmin(principal) || isTenantAdmin(principal));
-    const datasetTenant = principal.sourceTenantKey || principal.tenantKey;
-    const caller = { authenticated: true, principal };
     const inOrgScope = (docTenant: unknown) => {
       const t = String(docTenant || '');
       return t === principal.tenantKey || (orgAggregate && t.startsWith(`${principal.tenantKey}:`));
@@ -2349,7 +2530,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       approvalsRes,
       instancesRes,
       qualityRes,
-      datasetsRes,
+      visibleDatasets,
       filesRes,
       pagesRes,
       snapsRes,
@@ -2368,9 +2549,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         ? { limit: 1000 }
         : { where: { tenant: principal.tenantKey }, limit: 1000 }),
       readAll<QualityRunRecord>(client, COLLECTIONS.qualityRuns, { where: { tenant: principal.tenantKey } }),
-      readAll<any>(client, COLLECTIONS.datasets, !orgAggregate
-        ? { where: { or: [{ tenant: datasetTenant }, { tenant: { exists: false } }] } }
-        : {}),
+      readDssDatasets({ client, principal }),
       readAll<any>(client, COLLECTIONS.files, { where: { tenant: principal.tenantKey }, limit: 1000 }),
       readAll<any>(client, COLLECTIONS.pages, { where: { tenant: principal.tenantKey }, limit: 1000 }),
       readAll<any>(client, COLLECTIONS.datasetSnapshots, { where: { tenant: principal.tenantKey } }),
@@ -2386,18 +2565,6 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     const nowMs = Date.now();
     const TERMINAL_STATUS_RE = /^(done|closed|resolved|completed|approved|verified|archived)$/i;
 
-    const visibleDatasets = datasetsRes.items
-      .map((d) => d.data)
-      .filter((dataset) => {
-        if (dataset.status === 'revoked' || (dataset.tenant && dataset.tenant !== datasetTenant && !inOrgScope(dataset.tenant))) return false;
-        const taggedProduct = dataset.product === 'city' || dataset.product === 'sos' ? dataset.product : undefined;
-        if (principal.workspaceApp && taggedProduct && taggedProduct !== principal.workspaceApp) return false;
-        const requiredApp = requiredDatasetApp(dataset.id, principal);
-        if (requiredApp && !principal.workspaceProducts?.includes(requiredApp)) return false;
-        if (taggedProduct && !isTenantAdmin(principal) && !isMachineCredential(principal)
-            && !principal.workspaceProducts?.includes(taggedProduct)) return false;
-        return canAccessDataset(dataset, caller) && canReadRecords(dataset, caller);
-      });
     const visibleDatasetById = new Map<string, any>();
     for (const ds of visibleDatasets) {
       visibleDatasetById.set(String(ds.id), ds);
@@ -2438,12 +2605,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
     };
 
     let allNormalized = scopedTasks.map(normalizeTask);
-    let activeSource = { id: 'tasks', label: 'Công việc & Dự án vận hành (Tasks)' };
+    let activeSource = DSS_TASK_SOURCE;
 
+    const defaultDatasetId = principal.workspaceApp === 'sos' ? 'sos-emergency-events'
+      : principal.workspaceApp === 'city' ? 'city-incidents' : undefined;
+    const fallback = (defaultDatasetId && visibleDatasetById.get(defaultDatasetId)) || visibleDatasets[0];
     const targetDataset =
-      requestedDatasetId && requestedDatasetId !== 'tasks'
+      requestedDatasetId && requestedDatasetId !== DSS_TASK_SOURCE.id
         ? visibleDatasetById.get(requestedDatasetId)
-        : !requestedDatasetId && !allNormalized.length ? visibleDatasets[0] : undefined;
+        : !requestedDatasetId && !allNormalized.length ? fallback : undefined;
     if (requestedDatasetId && requestedDatasetId !== 'tasks' && !targetDataset) {
       throw apiError(404, 'dataset_not_found', 'Selected DSS dataset is unavailable');
     }
@@ -2460,21 +2630,22 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         .map(({ id: docId, data: rec }) => {
           const payload = (rec?.data && typeof rec.data === 'object' ? rec.data : {}) as Record<string, any>;
           const ds = visibleDatasetById.get(String(rec.datasetId || ''));
-          const createdAtStr = String(payload.createdAt || payload.reportedAt || rec.createdAt || '');
-          const updatedAtStr = String(rec.updatedAt || payload.updatedAt || createdAtStr);
+          const createdAtStr = String(payload.createdAt || payload.created_at || payload.reportedAt || payload.reported_at || rec.createdAt || '');
+          const updatedAtStr = String(payload.updatedAt || payload.updated_at || rec.updatedAt || createdAtStr);
           const createdMs = Date.parse(createdAtStr);
           const rawStatus = String(payload.status || payload.state || (rec.published ? 'published' : 'open'));
           const isDone = TERMINAL_STATUS_RE.test(rawStatus);
-          const closedMs = isDone ? Date.parse(String(payload.closedAt || payload.completedAt || payload.resolvedAt || '')) : undefined;
+          const closedMs = isDone ? Date.parse(String(payload.closedAt || payload.closed_at || payload.completedAt || payload.completed_at || payload.resolvedAt || payload.resolved_at || payload.verified_at || '')) : undefined;
           const currentLagHours = Math.max(0, Math.round(((closedMs ?? nowMs) - createdMs) / 3_600_000));
           const title = String(
-            payload.title || payload.name || payload.summary || payload.incidentType || payload.type || payload.code || docId,
+            payload.title || payload.task_title || payload.name || payload.summary || payload.incidentType || payload.type || payload.code || docId,
           );
           const priority = String(payload.priority || payload.severity || payload.urgency || 'medium');
           const assignee = String(
-            payload.assignee || payload.assignedTo || payload.owner || payload.reporter || payload.submittedBy || rec.createdBy || 'Chưa phân công',
+            payload.assignee || payload.assignedTo || payload.assigned_to || payload.assigned_resource_unit_id || payload.owner || 'Chưa phân công',
           );
-          const category = String(payload.category || payload.district || payload.ward || ds?.name || rec.datasetId || 'Dataset');
+          const skills = payload.requiredSkills ?? payload.required_skills ?? (payload.required_capability ? [payload.required_capability] : []);
+          const category = String(payload.category || payload.event_type || payload.district || payload.ward || ds?.name || rec.datasetId || 'Dataset');
           const handlingNote = String(payload.description || payload.notes || payload.resolution || payload.address || '');
           const slaBreached = !isDone && currentLagHours > slaHours;
           return {
@@ -2488,7 +2659,7 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
             updatedAt: updatedAtStr,
             closedAt: Number.isFinite(closedMs) ? new Date(closedMs!).toISOString() : undefined,
             handlingNote,
-            requiredSkills: Array.isArray(payload.requiredSkills) ? payload.requiredSkills : [],
+            requiredSkills: Array.isArray(skills) ? skills.filter(skill => typeof skill === 'string') : [],
             currentLagHours,
             slaBreached,
             createdMs,
@@ -2496,7 +2667,8 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         });
 
       allNormalized = datasetRecords;
-      activeSource = { id: String(targetDataset.id), label: String(targetDataset.name || targetDataset.id) };
+      const sourceName = DSS_DATASET_SOURCES.find(source => source.id === targetDataset.id || source.id === targetDataset.slug)?.name;
+      activeSource = { id: String(targetDataset.id), label: sourceName ?? String(targetDataset.name || targetDataset.id) };
     }
 
     const availableDatasets = visibleDatasets
@@ -2560,13 +2732,15 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       const nowMs = Date.now();
       const { qualityRunsPassed, qualityRunsTotal } = DSS_DEMO_SOVEREIGNTY;
       const trustScorePct = Math.round(qualityRunsPassed / qualityRunsTotal * 100);
-      const rows = demoDssRows(nowMs, range.slaHours);
+      const scenario = demoDssScenario(context.principal.workspaceApp);
+      const rows = demoDssRows(nowMs, range.slaHours, scenario);
       res.json({
         demo: true,
         generatedAt: new Date(nowMs).toISOString(),
         days: range.days,
         slaHours: range.slaHours,
-        activeSource: DSS_DEMO_SOURCE,
+        activeSource: scenario.source,
+        demoInputs: { note: scenario.note, resources: scenario.resources, hpdiScores: scenario.hpdiScores },
         availableDatasets: [],
         ...summarizeDss(rows, req.query, range, nowMs, { trustScorePct, pendingApprovals: 4, runningProcesses: 6 }),
         sovereignty: { ...DSS_DEMO_SOVEREIGNTY, trustScorePct },
@@ -2635,5 +2809,5 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       items: payload.items,
     });
   }));
-  return lookupAssistantPara;
+  return { askPara, lookupAssistantPara };
 }

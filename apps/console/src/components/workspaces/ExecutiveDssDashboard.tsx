@@ -10,7 +10,7 @@
  * - 7.3.4 / 7.3.5 3-2-1 Sovereign Pull Manifest export
  */
 import { useWorkspaceText } from "../../lib/workspace-copy";
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -31,6 +31,8 @@ import {
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
+import { DSS_DATASET_SOURCES, DSS_DEMO_OPTION, DSS_TASK_SOURCE } from '../../../../capabilities-service/src/dss-source-catalog';
+import type { HpdiScores } from '../../../../capabilities-service/src/hpdi-method';
 import { downloadChatAttachmentFile } from '../../lib/chatApi';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
@@ -76,6 +78,10 @@ export interface DssExecutiveResponse {
   generatedAt: string;
   slaHours: number;
   days: number;
+  demoInputs?: NonNullable<Parameters<typeof DssDecisionPanel>[0]['demoInputs']> & {
+    hpdiScores: HpdiScores;
+  };
+  suggestions?: Record<string, NonNullable<Parameters<typeof DssDecisionPanel>[0]['tasks'][number]['suggestion']>>;
   activeSource?: { id: string; label: string };
   availableDatasets?: Array<{ id: string; name: string }>;
   lagging: {
@@ -151,11 +157,20 @@ const crossFilterLabels = {
   assignee: 'Nhân sự',
   date: 'Ngày tiếp nhận (UTC)',
 };
-const demoSourceOption = ':demo';
+function rememberedDssSource(key: string) {
+  try { return sessionStorage.getItem(key) ?? DSS_TASK_SOURCE.id; }
+  catch { return DSS_TASK_SOURCE.id; }
+}
 
-function useExecutiveDss(queryParams: string) {
+function rememberDssSource(key: string, source: string) {
+  try { sessionStorage.setItem(key, source); }
+  catch { /* The URL still retains explicit workspace selections. */ }
+}
+
+function useExecutiveDss(queryParams: string, enabled = true) {
   const identity = useAuthStore(state => JSON.stringify([state.context?.tenant, state.context?.user?.id, state.session?.obtainedAt]));
   return useQuery({
+    enabled,
     queryKey: ['dss-executive', identity, getWorkspaceAppScope(), queryParams],
     queryFn: () => api.get<DssExecutiveResponse>(`/v1/capabilities/dss/executive?${queryParams}`),
     retry: false,
@@ -166,7 +181,7 @@ function useExecutiveDss(queryParams: string) {
 export function WorkspaceDssSummary({ product }: { product?: 'city' | 'sos' }) {
   const uiCopy = useWorkspaceText();
   const period = new Date().toISOString().slice(0, 7);
-  const query = useExecutiveDss(new URLSearchParams({ period, slaHours: '48' }).toString());
+  const query = useExecutiveDss(new URLSearchParams({ period, slaHours: '48', datasetId: DSS_TASK_SOURCE.id }).toString());
   const data = query.data;
   return <section aria-label={uiCopy("Tổng quan điều hành")} className="rounded-xl border border-dx-line bg-dx-surface p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -188,17 +203,44 @@ export function WorkspaceDssSummary({ product }: { product?: 'city' | 'sos' }) {
 
 export function ExecutiveDssDashboard({
   compact = false,
-  isDemo = false,
-  onDemoChange,
-}: { compact?: boolean; isDemo?: boolean; onDemoChange?: (enabled: boolean) => void }) {
+  isDemo: controlledDemo,
+  datasetId,
+  onSourceChange,
+}: { compact?: boolean; isDemo?: boolean; datasetId?: string; onSourceChange?: (source: { demo: boolean; datasetId?: string }) => void }) {
   const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
+  const identity = useAuthStore(state => JSON.stringify([state.context?.tenant, state.context?.user?.id, state.session?.obtainedAt]));
+  const workspace = getWorkspaceAppScope();
+  const storageKey = JSON.stringify(['synapsedx.dss.source.v2', identity, workspace]);
+  const [localSource, setLocalSource] = useState<{ key: string; id: string }>();
+  const explicitSource = controlledDemo === true ? DSS_DEMO_OPTION.id
+    : datasetId || (controlledDemo === false ? DSS_TASK_SOURCE.id : undefined);
+  const requestedSource = explicitSource ?? (localSource?.key === storageKey ? localSource.id : rememberedDssSource(storageKey));
+  const sources = useQuery({
+    queryKey: ['dss-sources', identity, workspace],
+    queryFn: () => api.get<{ datasets: NonNullable<DssExecutiveResponse['availableDatasets']> }>('/v1/capabilities/dss/sources'),
+    retry: false,
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
+  });
+  const offered = new Set((sources.data?.datasets ?? []).map(dataset => dataset.id));
+  const sourceOptions = [
+    { value: DSS_TASK_SOURCE.id, label: DSS_TASK_SOURCE.label },
+    ...DSS_DATASET_SOURCES.filter(source => offered.has(source.id)).map(source => ({ value: source.id, label: source.name })),
+    { value: DSS_DEMO_OPTION.id, label: DSS_DEMO_OPTION.label },
+  ];
+  const selectedSource = sourceOptions.find(source => source.value === requestedSource) ?? sourceOptions[0];
+  const sourceUnavailable = sources.isSuccess && requestedSource !== selectedSource.value;
+  const isDemo = selectedSource.value === DSS_DEMO_OPTION.id;
+  const waitingForSource = sources.isPending && DSS_DATASET_SOURCES.some(source => source.id === requestedSource);
+  useEffect(() => {
+    if (explicitSource && explicitSource === selectedSource.value) rememberDssSource(storageKey, explicitSource);
+  }, [explicitSource, selectedSource.value, storageKey]);
   const [days, setDays] = useState<number>(-1);
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [slaHours, setSlaHours] = useState<number>(48);
-  const [datasetSource, setDatasetSource] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [priorityFilter, setPriorityFilter] = useState<string>('');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('');
@@ -227,15 +269,27 @@ export function ExecutiveDssDashboard({
     }
     q.set('slaHours', String(slaHours));
     if (isDemo) q.set('demo', 'true');
-    else if (datasetSource) q.set('datasetId', datasetSource);
+    else q.set('datasetId', selectedSource.value);
     if (statusFilter) q.set('status', statusFilter);
     if (priorityFilter) q.set('priority', priorityFilter);
     if (assigneeFilter) q.set('assignee', assigneeFilter);
     return q.toString();
-  }, [days, period, onlyOverdue, crossFilter, slaHours, isDemo, datasetSource, statusFilter, priorityFilter, assigneeFilter]);
+  }, [days, period, onlyOverdue, crossFilter, slaHours, isDemo, selectedSource.value, statusFilter, priorityFilter, assigneeFilter]);
 
-  const dssQuery = useExecutiveDss(queryParams);
-  const data = dssQuery.data;
+  const dssQuery = useExecutiveDss(queryParams, !waitingForSource);
+  const data = waitingForSource ? undefined : dssQuery.data;
+  const selectSource = (source: string) => {
+    const nextDemo = source === DSS_DEMO_OPTION.id;
+    rememberDssSource(storageKey, source);
+    setPriorityFilter('');
+    setStatusFilter('');
+    setAssigneeFilter('');
+    setCrossFilter(null);
+    setOnlyOverdue(false);
+    setClosePreview(null);
+    if (onSourceChange) onSourceChange({ demo: nextDemo, datasetId: nextDemo ? undefined : source });
+    else setLocalSource({ key: storageKey, id: source });
+  };
 
   const visibleItems = data?.items ?? [];
   const pageSize = compact ? 12 : 50;
@@ -340,7 +394,7 @@ export function ExecutiveDssDashboard({
               isDemo ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
                 : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
             )}>
-              <Lock size={11} /> {isDemo ? 'Dữ liệu demo · Mô phỏng' : 'Single Source of Truth · Chỉ xem'}
+              <Lock size={11} /> {isDemo ? 'Dữ liệu demo · Mô phỏng' : 'Dữ liệu vận hành'}
             </span>
           </div>
           <h3 className={cn('mt-1.5 font-bold tracking-tight text-dx-fg', compact ? 'text-lg' : 'text-xl')}>
@@ -348,7 +402,7 @@ export function ExecutiveDssDashboard({
           </h3>
           <p className="mt-0.5 max-w-3xl text-xs text-dx-muted">
             {isDemo
-              ? 'Kịch bản điều phối hạ tầng với hồ sơ, nhân sự và chỉ số mô phỏng để trình diễn giao ban và lọc chéo.'
+              ? 'Hồ sơ, ghi chú và nguồn lực mô phỏng để thử lọc và lập phương án.'
               : 'Tách bạch Chỉ số Kết quả (Lagging) và Chỉ số Dẫn dắt (Leading), lọc chéo thời gian thực thay cho slide tĩnh khi giao ban, và chốt kỳ định dạng kép CSV/PDF vào P.A.R.A.'}
           </p>
         </div>
@@ -360,7 +414,7 @@ export function ExecutiveDssDashboard({
           >
             <MonitorPlay size={14} /> {briefingMode ? (isDemo ? 'Đang Giao ban demo' : 'Đang Giao ban (Live)') : 'Chế độ Giao ban'}
           </Button>
-          <Button type="button" variant="ghost" disabled={dssQuery.isFetching} onClick={() => void dssQuery.refetch()}>
+          <Button type="button" variant="ghost" disabled={dssQuery.isFetching} onClick={() => void Promise.all([dssQuery.refetch(), sources.refetch(), queryClient.invalidateQueries({ queryKey: ['hpdi-dss'] })])}>
             <RefreshCw size={14} className={dssQuery.isFetching ? 'animate-spin' : ''} /> {" "}{uiCopy("Làm mới")}
           </Button>
           <Button type="button" variant="ghost" onClick={() => window.print()}>
@@ -372,22 +426,7 @@ export function ExecutiveDssDashboard({
         </div>
       </div>
 
-      <DssHpdiSummary />
-      {data && (!isDemo && data.activeSource?.id === 'tasks' ? (
-        <TaskDecisionDesk />
-      ) : (
-        <div className="space-y-2">
-          {!isDemo && <Button type="button" variant="ghost" onClick={() => {
-            setDatasetSource('tasks');
-            setPriorityFilter(''); setStatusFilter(''); setAssigneeFilter(''); setCrossFilter(null);
-          }}>{uiCopy("Điều phối công việc dự án")}</Button>}
-          <DssDecisionPanel key={queryParams} sourceLabel={data.activeSource?.label ?? 'Dataset'} demo={isDemo}
-            resourceDatasets={data.availableDatasets} tasks={visibleItems.filter(item => item.status !== 'done').map(item => ({
-              id: item.id, title: item.title, priority: decisionPriority(item.priority), overdue: item.slaBreached,
-              assignee: item.assignee, skills: decisionSkills(item.requiredSkills),
-            }))} />
-        </div>
-      ))}
+      <DssHpdiSummary workspace={workspace} demo={isDemo} />
 
       {/* Period Close Legal Attestation Banner */}
       {!isDemo && lastAttestation ? (
@@ -425,30 +464,21 @@ export function ExecutiveDssDashboard({
           <span className="font-semibold text-dx-muted">{uiCopy("Nguồn:")}</span>
           <select
             aria-label={uiCopy("Nguồn dữ liệu DSS")}
-            value={isDemo ? demoSourceOption : datasetSource}
-            onChange={(e) => {
-              const nextDemo = e.target.value === demoSourceOption;
-              setDatasetSource(nextDemo ? '' : e.target.value);
-              setPriorityFilter(''); setStatusFilter(''); setAssigneeFilter('');
-              setCrossFilter(null);
-              if (isDemo !== nextDemo) {
-                setOnlyOverdue(false);
-                setClosePreview(null);
-                onDemoChange?.(nextDemo);
-              }
-            }}
-            className={`${selectClassName} max-w-[200px] py-1 text-xs`}
+            value={sources.isPending ? '' : selectedSource.value}
+            disabled={sources.isPending}
+            onChange={event => selectSource(event.target.value)}
+            className={`${selectClassName} max-w-[240px] py-1 text-xs`}
           >
-            <option value="">{isDemo ? 'Dữ liệu vận hành (tự động)' : `Tự động (${data?.activeSource?.label || 'Tasks / Datasets'})`}</option>
-            <option value="tasks">{uiCopy("Công việc & Dự án (Tasks)")}</option>
-            {onDemoChange && <option value={demoSourceOption}>{uiCopy("Dữ liệu demo · Hạ tầng")}</option>}
-            {(data?.availableDatasets ?? []).map((ds) => (
-              <option key={ds.id} value={ds.id}>
-                {uiCopy("Dataset:")}{" "} {ds.name}
-              </option>
-            ))}
+            {sources.isPending ? <option value="">Đang tải nguồn…</option> : sourceOptions.map(source =>
+              <option key={source.value} value={source.value}>{source.label}</option>
+            )}
           </select>
         </label>
+        {data?.activeSource && <span aria-live="polite" className="text-dx-muted"><span>Đang xem </span>{data.activeSource.label}</span>}
+        {sourceUnavailable && <span role="status" className="text-dx-muted">Nguồn đã lưu không còn trong danh sách. Đang xem Công việc và dự án.</span>}
+        {sources.isError && <button className="text-dx-accent underline" type="button" onClick={() => void sources.refetch()}>
+          Thử tải lại danh sách nguồn
+        </button>}
         <label className="flex items-center gap-1.5">
           <span className="font-semibold text-dx-muted">{uiCopy("Phạm vi:")}</span>
           <select
@@ -566,7 +596,7 @@ export function ExecutiveDssDashboard({
             <div>
               <h4 className="text-sm font-semibold">{uiCopy("Bản xem trước chốt kỳ")}</h4>
               <p className="mt-1 text-sm text-dx-muted">
-                {data.activeSource.label} · {period} (UTC) · {visibleItems.length} {" "}{uiCopy("bản ghi theo bộ lọc")}
+                {data.activeSource.label} · {period} {" "}{uiCopy("(UTC) ·")}{" "} {visibleItems.length} {" "}{uiCopy("bản ghi theo bộ lọc")}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -600,6 +630,18 @@ export function ExecutiveDssDashboard({
         </Card>
       )}
 
+      {data && (
+        <div className="space-y-2">
+          {!isDemo && data.activeSource?.id !== 'tasks' && <Button type="button" variant="ghost" onClick={() => selectSource('tasks')}>{uiCopy("Điều phối công việc dự án")}</Button>}
+          <DssDecisionPanel key={queryParams} sourceLabel={data.activeSource?.label ?? 'Dataset'} demo={isDemo} demoInputs={data.demoInputs}
+            resourceDatasets={data.availableDatasets} tasks={visibleItems.filter(item => item.status !== 'done').map(item => ({
+              id: item.id, title: item.title, priority: decisionPriority(item.priority), overdue: item.slaBreached,
+              assignee: item.assignee, skills: decisionSkills(item.requiredSkills), suggestion: data.suggestions?.[item.id],
+            }))} />
+          {!isDemo && data.activeSource?.id === 'tasks' && <TaskDecisionDesk />}
+        </div>
+      )}
+
       {!isDemo && closePreview && <Modal
         open
         title={closePreview.correcting ? uiCopy("Xác nhận đính chính bản chốt") : uiCopy("Xác nhận chốt kỳ DSS")}
@@ -616,9 +658,9 @@ export function ExecutiveDssDashboard({
           <dt>{uiCopy("Kỳ (UTC)")}</dt><dd>{period}</dd>
           <dt>{uiCopy("Số bản ghi")}</dt><dd>{closePreview.rowCount}</dd>
           <dt>{uiCopy("Ngưỡng SLA")}</dt><dd>{slaHours} {" "}{uiCopy("giờ")}</dd>
-          <dt>{uiCopy("Trạng thái")}</dt><dd>{statusFilter || 'Tất cả'}</dd>
-          <dt>{uiCopy("Ưu tiên")}</dt><dd>{priorityFilter || 'Tất cả'}</dd>
-          <dt>{uiCopy("Nhân sự")}</dt><dd>{assigneeFilter || 'Tất cả'}</dd>
+          <dt>{uiCopy("Trạng thái")}</dt><dd>{statusFilter || uiCopy("Tất cả")}</dd>
+          <dt>{uiCopy("Ưu tiên")}</dt><dd>{priorityFilter || uiCopy("Tất cả")}</dd>
+          <dt>{uiCopy("Nhân sự")}</dt><dd>{assigneeFilter || uiCopy("Tất cả")}</dd>
           {onlyOverdue && <><dt>{uiCopy("Quá hạn SLA")}</dt><dd>{uiCopy("Chỉ hồ sơ quá hạn")}</dd></>}
           {crossFilter && <><dt>{crossFilterLabels[crossFilter.dim]}</dt><dd>{crossFilter.value}</dd></>}
           {closePreview.correcting && <><dt>{uiCopy("Lý do")}</dt><dd>{correctionReason.trim()}</dd></>}
@@ -639,7 +681,7 @@ export function ExecutiveDssDashboard({
           title={uiCopy("Không tải được dữ liệu DSS Chương 7")}
           message={formatApiError(dssQuery.error, 'Kiểm tra kết nối tới capabilities-service và thử lại.')}
           action={
-            <Button type="button" variant="primary" onClick={() => void dssQuery.refetch()}>
+            <Button type="button" variant="primary" onClick={() => void Promise.all([dssQuery.refetch(), sources.refetch(), queryClient.invalidateQueries({ queryKey: ['hpdi-dss'] })])}>
               {uiCopy("Thử lại")}
             </Button>
           }

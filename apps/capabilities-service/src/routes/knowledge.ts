@@ -38,6 +38,7 @@ export interface KnowledgeDocumentRecord {
   source: string;
   url: string;
   publishedAt: string;
+  unavailableAttachments?: number;
   kind: 'text' | 'pdf' | 'html';
   tags: string[];
   hash: string;
@@ -131,6 +132,7 @@ export interface KnowledgeInput {
   source?: string;
   url?: string;
   publishedAt?: string;
+  unavailableAttachments?: number;
   kind?: 'text' | 'pdf' | 'html';
   tags?: string[];
   id?: string;
@@ -165,11 +167,13 @@ export async function indexKnowledgeDocument(
   if (existing && !isAdmin(principal) && existing.data.tenant !== principal.tenantKey) {
     throw apiError(409, 'record_already_exists', 'a document with this id belongs to another tenant');
   }
-  if (existing && existing.data.hash === hash) {
+  if (existing && existing.data.hash === hash && existing.data.url === url &&
+      (!input.publishedAt || existing.data.publishedAt === input.publishedAt) &&
+      (input.unavailableAttachments === undefined || existing.data.unavailableAttachments === input.unavailableAttachments)) {
     return { document: existing.data, chunks: 0, graph: { nodes: 0, edges: 0 } };
   }
   const document = existing
-    ? { ...existing.data, title, body, source, url, kind: input.kind || existing.data.kind || 'text', hash, updatedAt: new Date().toISOString() }
+    ? { ...existing.data, title, body, source, url, kind: input.kind || existing.data.kind || 'text', publishedAt: input.publishedAt || existing.data.publishedAt, ...(input.unavailableAttachments !== undefined && { unavailableAttachments: input.unavailableAttachments }), hash, updatedAt: new Date().toISOString() }
     : await createScoped<KnowledgeDocumentRecord>(client, COLLECTIONS.knowledgeDocuments, principal, {
         id,
         title,
@@ -177,6 +181,7 @@ export async function indexKnowledgeDocument(
         source,
         url,
         publishedAt: input.publishedAt || new Date().toISOString(),
+        ...(input.unavailableAttachments !== undefined && { unavailableAttachments: input.unavailableAttachments }),
         kind: input.kind || 'text',
         tags: input.tags || [],
         hash,

@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { Express, Request, Response } from 'express';
 import { SynapseOneClient, SynapseOneError } from '@synapseone/sdk';
-import { CallerPrincipal, isAdmin, isTenantAdmin } from '../auth';
+import { assertWriteScope, CallerPrincipal, isAdmin, isTenantAdmin } from '../auth';
 import { ServiceConfig } from '../config';
 import { apiError } from '../errors';
 import { handler } from '../http';
@@ -68,6 +68,7 @@ export interface ChatSharedResource {
 export interface ChatMemberInfo {
   subject: string;
   email?: string;
+  username?: string;
   displayName?: string;
   roles?: string[];
 }
@@ -214,7 +215,7 @@ function callerProfileOf(principal: CallerPrincipal): ChatMemberInfo {
   const email = principal.email || (subject.includes('@') ? subject : undefined);
   const displayName =
     (email ? email.split('@')[0] : '') || subject;
-  return { subject, ...(email ? { email } : {}), displayName };
+  return { subject, ...(email ? { email } : {}), ...(principal.username ? { username: principal.username } : {}), displayName };
 }
 
 function isUuidLike(value?: string): boolean {
@@ -223,12 +224,13 @@ function isUuidLike(value?: string): boolean {
 
 function mergeMemberProfile(
   map: Map<string, ChatMemberInfo>,
-  candidate: { subject?: string; email?: string; displayName?: string; roles?: string[] },
+  candidate: Partial<ChatMemberInfo>,
 ): void {
   const subject = String(candidate.subject || candidate.email || '').trim();
   if (!subject) return;
   const prev = map.get(subject);
   const email = candidate.email || prev?.email || (subject.includes('@') ? subject : undefined);
+  const username = candidate.username || prev?.username;
   const cleanCandidate =
     candidate.displayName && !isUuidLike(candidate.displayName) ? candidate.displayName.trim() : undefined;
   const cleanPrev = prev?.displayName && !isUuidLike(prev.displayName) ? prev.displayName.trim() : undefined;
@@ -238,12 +240,13 @@ function mergeMemberProfile(
   map.set(subject, {
     subject,
     ...(email ? { email } : {}),
+    ...(username ? { username } : {}),
     ...(displayName ? { displayName } : {}),
     ...(roles.length ? { roles } : {}),
   });
 }
 
-async function resolveOrgDirectory(
+export async function resolveOrgDirectory(
   config: ServiceConfig,
   client: SynapseOneClient,
   principal: CallerPrincipal,
@@ -265,6 +268,7 @@ async function resolveOrgDirectory(
     mergeMemberProfile(bySubject, {
       subject: String(d.subject || d.userId || d.email || d.id || ''),
       email: d.email ? String(d.email) : undefined,
+      username: d.username ? String(d.username) : undefined,
       displayName: d.displayName || d.name ? String(d.displayName || d.name) : undefined,
       roles: d.role ? [String(d.role)] : [],
     });
@@ -276,6 +280,7 @@ async function resolveOrgDirectory(
     mergeMemberProfile(bySubject, {
       subject: String(d.subject || d.userId || ''),
       email: d.email ? String(d.email) : undefined,
+      username: d.username ? String(d.username) : undefined,
       displayName: d.displayName ? String(d.displayName) : undefined,
       roles: Array.isArray(d.roles) ? d.roles.map(String) : [],
     });
@@ -294,6 +299,7 @@ async function resolveOrgDirectory(
           mergeMemberProfile(bySubject, {
             subject: String(u.id || u.userId || u.subject || u.email || ''),
             email: u.email ? String(u.email) : undefined,
+            username: u.username ? String(u.username) : undefined,
             displayName: u.displayName || u.name ? String(u.displayName || u.name) : undefined,
             roles: Array.isArray(u.roles) ? u.roles.map(String) : [],
           });
@@ -308,6 +314,65 @@ async function resolveOrgDirectory(
   return [...bySubject.values()].sort((a, b) =>
     (a.displayName || a.email || a.subject).localeCompare(b.displayName || b.email || b.subject),
   );
+}
+
+export function findChatMember(directory: ChatMemberInfo[], identity: string): ChatMemberInfo {
+  const handle = identity.trim().replace(/^@/, '').toLowerCase();
+  const bySubject = directory.find(member => member.subject === identity);
+  if (bySubject) return bySubject;
+  const exact = directory.filter(member =>
+    [member.username, member.email].some(value => value?.toLowerCase() === handle));
+  const matches = exact.length ? exact : directory.filter(member => member.email?.split('@')[0]?.toLowerCase() === handle);
+  if (matches.length !== 1) throw apiError(400, matches.length ? 'ambiguous_username' : 'username_not_found',
+    matches.length ? 'username matches multiple people; use the full email' : 'username was not found in this organization');
+  return matches[0];
+}
+
+export async function ensureApprovedSosRoom(
+  client: SynapseOneClient, principal: CallerPrincipal,
+  input: { eventId: string; title: string; eventCode?: string; planId: string; planTitle: string; planSummary: string; members: ChatMemberInfo[];
+    assignments: { task: string; priority: string; resource: string; resourceId: string | null; coordinator: string }[] },
+): Promise<ChatRoomRecord> {
+  await ensureChatCollectionsExist(client);
+  const orgKey = orgKeyOf(principal);
+  const id = 'sos-eop-' + createHash('sha256').update(orgKey + '\0' + input.planId).digest('hex').slice(0, 32);
+  const prior = await getDocumentOrNull<ChatRoomRecord>(client, COLLECTIONS.chatRooms, id);
+  if (prior) return prior.data;
+  const actor = callerProfileOf(principal);
+  const memberProfiles = Object.fromEntries([actor, ...input.members].map(profile => [profile.subject, profile]));
+  const now = nowIso();
+  const href = '/workspace?product=sos&page=sos-eop-console&resource=eop&widget=eop-table&record=' + encodeURIComponent(input.planId);
+  const columns = ['Nhiệm vụ', 'Ưu tiên', 'Đầu mối', 'Nguồn lực đề xuất'];
+  const rows = input.assignments.map(row => ({ 'Nhiệm vụ': row.task, 'Ưu tiên': row.priority,
+    'Đầu mối': row.coordinator, 'Nguồn lực đề xuất': row.resource }));
+  const links: ChatSharedResource[] = [
+    { id: 'plan', kind: 'synapse_link', title: input.planTitle, description: input.planSummary,
+      href, url: href, pinnedBy: actor.subject, pinnedAt: now },
+    { id: 'tasks', kind: 'sos_tasks', title: 'Nhiệm vụ và phân bổ nguồn lực', emergencyEventId: input.eventId,
+      href: '/workspace?product=sos&section=multitask&dataset=sos-dispatch-orders', columns, rows,
+      pinnedBy: actor.subject, pinnedAt: now },
+    { id: 'allocation', kind: 'resource_table', title: 'Phương án phân bổ đã duyệt',
+      columns, rows, pinnedBy: actor.subject, pinnedAt: now },
+    { id: 'resources', kind: 'sos_resources', title: 'Nguồn lực đề xuất đã duyệt', emergencyEventId: input.eventId,
+      href: '/workspace?product=sos&page=sos-resource-registry', columns,
+      rows: rows.filter((_, index) => input.assignments[index].resourceId !== null),
+      pinnedBy: actor.subject, pinnedAt: now },
+  ];
+  const room: ChatRoomRecord = { id, orgKey, tenant: orgKey, kind: 'sos_campaign',
+    name: ('SOS · ' + input.title).slice(0, 140), createdBy: actor.subject, createdAt: now, updatedAt: now,
+    memberSubjects: Object.keys(memberProfiles), memberProfiles, emergencyEventId: input.eventId,
+    eventCode: input.eventCode, eopId: input.planId, sharedResources: links, lastReadAtByUser: { [actor.subject]: now },
+  };
+  try {
+    await client.base.createDocument(COLLECTIONS.chatRooms, { id, data: room as unknown as Record<string, unknown> });
+  } catch (error) {
+    if (!isConflict(error)) throw error;
+    const existing = await getDocumentOrNull<ChatRoomRecord>(client, COLLECTIONS.chatRooms, id);
+    if (!existing || existing.data.orgKey !== orgKey || existing.data.eopId !== input.planId) throw error;
+    return existing.data;
+  }
+  await publishChatStreamEvent(client, orgKey, id, 'chat.room_created', { room });
+  return room;
 }
 
 function isRoomMember(room: ChatRoomRecord, principal: CallerPrincipal): boolean {
@@ -471,6 +536,7 @@ async function readSafeDatasetRows(
   datasetSlug: string,
   principal: CallerPrincipal,
   limit = 20,
+  filter: { eventId?: string; recordIds?: string[] } = {},
 ): Promise<{ dataset: DatasetRecord | null; records: Array<{ id: string; data: Record<string, any>; updatedAt?: string }> }> {
   try {
     const doc = await loadDataset(client, datasetSlug);
@@ -479,18 +545,20 @@ async function readSafeDatasetRows(
     if (!canReadRecords(ds, { authenticated: true, principal })) {
       return { dataset: ds, records: [] };
     }
-    const { items } = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
-      where: { datasetId: ds.id },
-      orderBy: { field: 'updatedAt', direction: 'desc' },
-      limit,
-    });
+    const items = filter.recordIds
+      ? await Promise.all(filter.recordIds.slice(0, limit).map(id => getDocumentOrNull<CapabilityRecord>(client, COLLECTIONS.records, id)))
+      : (await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
+        where: { datasetId: ds.id, deletedAt: { exists: false }, ...(filter.eventId && { 'data.emergency_event_id': filter.eventId }) },
+        orderBy: { field: 'updatedAt', direction: 'desc' },
+        limit,
+      })).items;
     return {
       dataset: ds,
-      records: items.map((item) => ({
+      records: items.flatMap(item => item && item.data.datasetId === ds.id && !item.data.deletedAt ? [{
         id: item.data.id || item.id,
         data: (item.data.data || {}) as Record<string, any>,
         updatedAt: item.data.updatedAt || item.updatedAt,
-      })),
+      }] : []),
     };
   } catch {
     return { dataset: null, records: [] };
@@ -502,23 +570,17 @@ async function resolveSosResourcesTable(
   principal: CallerPrincipal,
   emergencyEventId?: string,
 ) {
-  const [resRead, dispRead] = await Promise.all([
-    readSafeDatasetRows(client, 'sos-resource-units', principal, 40),
-    readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 30),
-  ]);
-  const dispatchedIds = new Set<string>();
+  const dispRead = await readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 30, { eventId: emergencyEventId });
   const dispatchPriority = new Map<string, string>();
   for (const d of dispRead.records) {
-    if (emergencyEventId && d.data.emergency_event_id && d.data.emergency_event_id !== emergencyEventId) {
-      continue;
-    }
-    const uid = String(d.data.resource_unit_id || '').trim();
-    if (uid) {
-      dispatchedIds.add(uid);
-      dispatchPriority.set(uid, `${String(d.data.priority || 'normal')} (${String(d.data.status || 'pending')})`);
-    }
+    const assigned = d.data.assigned_resource_unit_id || d.data.resource_unit_id;
+    const uid = String(assigned || d.data.proposed_resource_unit_id || '').trim();
+    if (uid && !dispatchPriority.has(uid)) dispatchPriority.set(uid,
+      `${assigned ? 'Điều động' : 'Đề xuất'} · ${String(d.data.priority || 'normal')} (${String(d.data.status || 'pending')})`);
   }
-  const rows = resRead.records.slice(0, 20).map((r) => {
+  const resRead = await readSafeDatasetRows(client, 'sos-resource-units', principal, 20,
+    { recordIds: emergencyEventId ? [...dispatchPriority.keys()] : undefined });
+  const rows = resRead.records.map((r) => {
     const d = r.data;
     const cap = d.available_quantity !== undefined && d.capacity !== undefined
       ? `${d.available_quantity}/${d.capacity} ${d.capacity_unit || ''}`.trim()
@@ -530,11 +592,9 @@ async function resolveSosResourcesTable(
       'Mã': String(d.resource_code || r.id),
       'Đơn vị / Điểm trú ẩn': String(d.name || r.id),
       'Loại': String(d.resource_type || 'resource'),
-      'Khu vực': [d.ward, d.district].filter(Boolean).join(', ') || 'Đà Nẵng',
+      'Khu vực': [d.ward, d.district].filter(Boolean).join(', ') || '—',
       'Sức chứa / SL': cap,
-      'Trạng thái': dispatchedIds.has(r.id)
-        ? `Điều động · ${dispatchPriority.get(r.id)}`
-        : String(d.status || 'available'),
+      'Trạng thái': dispatchPriority.get(r.id) || String(d.status || 'available'),
     };
   });
   return {
@@ -558,17 +618,15 @@ async function resolveSosTasksTable(
   emergencyEventId?: string,
 ) {
   const [eops, dispatches, sitreps, projTasks] = await Promise.all([
-    readSafeDatasetRows(client, 'sos-eop-plans', principal, 15),
-    readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 20),
-    readSafeDatasetRows(client, 'sos-sitreps', principal, 15),
-    queryDocuments<any>(client, COLLECTIONS.projectTasks, { limit: 30 }).catch(() => ({ items: [] })),
+    readSafeDatasetRows(client, 'sos-eop-plans', principal, 15, { eventId: emergencyEventId }),
+    readSafeDatasetRows(client, 'sos-dispatch-orders', principal, 20, { eventId: emergencyEventId }),
+    readSafeDatasetRows(client, 'sos-sitreps', principal, 15, { eventId: emergencyEventId }),
+    emergencyEventId ? { items: [] } : queryDocuments<any>(client, COLLECTIONS.projectTasks, { limit: 30 }).catch(() => ({ items: [] })),
   ]);
 
   const rows: Array<Record<string, unknown>> = [];
-  const matchesEv = (d: Record<string, any>) =>
-    !emergencyEventId || !d.emergency_event_id || d.emergency_event_id === emergencyEventId;
 
-  for (const r of eops.records.filter((x) => matchesEv(x.data))) {
+  for (const r of eops.records) {
     rows.push({
       id: r.id,
       'Phân loại': 'Kế hoạch EOP',
@@ -578,7 +636,7 @@ async function resolveSosTasksTable(
       'Cập nhật': String(r.updatedAt || r.data.updatedAt || '').slice(0, 16).replace('T', ' '),
     });
   }
-  for (const r of dispatches.records.filter((x) => matchesEv(x.data))) {
+  for (const r of dispatches.records) {
     rows.push({
       id: r.id,
       'Phân loại': 'Điều phối 4 mắt',
@@ -588,7 +646,7 @@ async function resolveSosTasksTable(
       'Cập nhật': String(r.updatedAt || r.data.updatedAt || '').slice(0, 16).replace('T', ' '),
     });
   }
-  for (const r of sitreps.records.filter((x) => matchesEv(x.data))) {
+  for (const r of sitreps.records) {
     rows.push({
       id: r.id,
       'Phân loại': 'Báo cáo SITREP',
@@ -801,9 +859,12 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
   app.post(
     '/v1/capabilities/chat/rooms',
     handler(async (req, res) => {
-      const { caller, principal, client } = await writeContext(req, config);
-      await ensureChatCollectionsExist(client);
       const body = (req.body || {}) as Record<string, unknown>;
+      const { caller, principal, client } = await authenticatedReadContext(req, config);
+      const groupInbox = body.kind === 'dm' && typeof body.username === 'string' && typeof body.sourceRoomId === 'string';
+      const human = principal.type === 'jwt' && (!principal.kind || principal.kind === 'user');
+      if (!groupInbox || !human) assertWriteScope(principal);
+      await ensureChatCollectionsExist(client);
       const kind = (String(body.kind || 'group') as ChatRoomKind);
       if (!['dm', 'group', 'topic', 'campaign'].includes(kind)) {
         throw apiError(400, 'invalid_request', 'kind must be dm, group, topic, or campaign');
@@ -814,6 +875,18 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
       const dirMap = new Map(directory.map((m) => [m.subject, m]));
 
       const rawMembers = stringArray(body.memberSubjects, 'memberSubjects', 100);
+      if (body.username !== undefined) {
+        if (kind !== 'dm' || rawMembers.length) throw apiError(400, 'invalid_request', 'username selects exactly one recipient for a direct message');
+        if (body.sourceRoomId !== undefined) {
+          const { room: source } = await loadChatRoom(client, requiredString(body.sourceRoomId, 'sourceRoomId', 1, 160), principal);
+          if (source.kind !== 'sos_campaign' && source.kind !== 'group' && source.kind !== 'campaign' && source.kind !== 'topic') {
+            throw apiError(400, 'invalid_request', 'select a group conversation');
+          }
+        }
+        const recipient = findChatMember(directory, requiredString(body.username, 'username', 1, 250));
+        if (recipient.subject === selfSub) throw apiError(400, 'invalid_request', 'select another member');
+        rawMembers.push(recipient.subject);
+      }
       const resolvedSubs = new Set<string>([selfSub]);
       for (const candidate of rawMembers) {
         const match =
@@ -838,7 +911,7 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
         const selfProfile = dirMap.get(selfSub) || callerProfileOf(principal);
         const now = nowIso();
         const room: ChatRoomRecord = {
-          id: newId(),
+          id: "dm-" + createHash("sha256").update(orgKey + "\0" + dmKey).digest("hex").slice(0, 40),
           orgKey,
           tenant: orgKey,
           kind: 'dm',
@@ -855,10 +928,17 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
           sharedResources: [],
           lastReadAtByUser: { [selfSub]: now },
         };
-        await client.base.createDocument(COLLECTIONS.chatRooms, {
-          id: room.id,
-          data: room as unknown as Record<string, unknown>,
-        });
+        try {
+          await client.base.createDocument(COLLECTIONS.chatRooms, {
+            id: room.id,
+            data: room as unknown as Record<string, unknown>,
+          });
+        } catch (error) {
+          if (!isConflict(error)) throw error;
+          const existingRoom = await getDocumentOrNull<ChatRoomRecord>(client, COLLECTIONS.chatRooms, room.id);
+          if (!existingRoom || existingRoom.data.orgKey !== orgKey || existingRoom.data.dmKey !== dmKey) throw error;
+          return res.json({ room: existingRoom.data, created: false });
+        }
         await publishChatStreamEvent(client, orgKey, room.id, 'chat.room_created', { room });
         return res.status(201).json({ room, created: true });
       }
@@ -1164,8 +1244,10 @@ export function registerChatRoutes(app: Express, config: ServiceConfig): void {
   app.post(
     '/v1/capabilities/chat/rooms/:id/messages',
     handler(async (req, res) => {
-      const { caller, principal, client } = await writeContext(req, config);
+      const { caller, principal, client } = await authenticatedReadContext(req, config);
       const { room } = await loadChatRoom(client, String(req.params.id), principal);
+      const human = principal.type === 'jwt' && (!principal.kind || principal.kind === 'user');
+      if (!human || !['dm', 'sos_campaign'].includes(room.kind)) assertWriteScope(principal);
       const body = (req.body || {}) as Record<string, unknown>;
       const rawAtts = Array.isArray(body.attachments) ? body.attachments : [];
       const attachments = rawAtts.map(sanitizeAttachment).filter((x): x is ChatAttachment => x !== null).slice(0, 10);

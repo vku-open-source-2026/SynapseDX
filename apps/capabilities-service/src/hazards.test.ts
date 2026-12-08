@@ -298,3 +298,66 @@ test('a partial KTTV source outage refreshes the success and degrades the feed (
     await harness.close();
   }
 });
+
+test('SOS PARA reads native crawler records and keeps their provenance when a crawl fails', async () => {
+  const harness = await startHarness();
+  try {
+    const folder = 'area:sos:hazard-feeds';
+    const headers = { 'x-workspace-app': 'sos' };
+    const token = 'admin-token';
+    const tree = await api(harness, '/v1/capabilities/para/tree?kind=feed&nodeId=' + encodeURIComponent(folder), { token, headers });
+    assert.equal(tree.status, 200);
+    assert.deepEqual(tree.body.items.map((item: { id: string }) => item.id).sort(), ['kttv-bulletins', 'kttv-warnings']);
+    const endpoint = '/v1/capabilities/para/sos-crawler/kttv-bulletins?limit=1';
+    assert.equal((await api(harness, endpoint)).status, 401);
+    assert.equal((await api(harness, endpoint, { token })).status, 404);
+    assert.equal((await api(harness, endpoint, { token, headers: { 'x-workspace-app': 'city' } })).status, 404);
+
+    const published = new Date().toISOString().slice(0, 10);
+    const document: CrawledDocument = {
+      document_id: 'k-test-sos-bulletin',
+      title: 'Bản tin theo ngày', text: 'Bản tin dự báo với ngày phát hành và liên kết bài viết gốc.',
+      source: 'nchmf', url: 'https://kttv.gov.vn/kttv/article-post1.html',
+      published_at: published, kind: 'html', tags: ['kttv'],
+    };
+    const legacyDate = new Date(Date.now() - 600_000).toISOString().replace(/\.\d{3}Z$/, '.268Z');
+    const legacy: CrawledHazard = {
+      hazard_id: 'nchmf-legacy-review', title: 'Bản cũ chưa xác minh ngày phát hành',
+      description: 'Cảnh báo đã lưu từ phiên bản crawler trước.',
+      source: 'nchmf', url: 'https://www.nchmf.gov.vn/kttv/article-post2.html',
+      published_at: legacyDate, event_type: 'flood', severity: 'medium', provinces: [],
+      text: 'Cảnh báo đã lưu từ phiên bản crawler trước.',
+      geometry: null, approximate_geometry: true, hash: 'legacy-review',
+    };
+    const crawl = () => runKttvCrawl(harness.config, async () => ({
+      hazards: [legacy], documents: [document], stats: {
+        nchmf: 0, vndms: 0, vndmsDocuments: 0, nchmf_ok: true, sourceOk: true,
+        startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+      },
+    }));
+    assert.equal((await crawl()).error, null);
+    const success = String((await readState(harness)).last_success_at);
+    const started = new Date(Date.parse(success) + 1000).toISOString();
+    await putState(harness, {
+      last_success_at: success, last_run_at: started, error: 'all sources failed',
+      sources: { nchmf_ok: false, sourceOk: false }, source_success_at: { nchmf: success, vndms: success },
+    });
+    const rows = await api(harness, endpoint, { token, headers });
+    assert.equal(rows.status, 200, JSON.stringify(rows.body));
+    assert.equal(rows.body.total, 1);
+    assert.equal(rows.body.items[0].url, document.url);
+    assert.equal(rows.body.items[0].publishedAt, published);
+    assert.equal(rows.body.items[0].body, undefined);
+    assert.equal(rows.body.lastSuccessAt, success);
+    assert.equal(rows.body.status, 'error');
+    const warnings = await api(harness, '/v1/capabilities/para/sos-crawler/kttv-warnings', { token, headers });
+    assert.equal(warnings.body.items[0].needsDateReview, true);
+    assert.equal(warnings.body.items[0].url, 'https://kttv.gov.vn/kttv/article-post2.html');
+    const today = await api(harness, '/v1/capabilities/hazards/today', { token });
+    assert.deepEqual(today.body.hazards, []);
+    assert.equal(today.body.crawler.status, 'error');
+    assert.equal(today.body.crawler.last_success_at, success);
+  } finally {
+    await harness.close();
+  }
+});

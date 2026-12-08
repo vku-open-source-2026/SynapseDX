@@ -36,6 +36,9 @@ export interface WorkflowArtifactSummary {
   version: number;
 }
 
+export type WorkflowLibraryEntry =
+  Pick<WorkflowArtifactSummary, 'id' | 'name' | 'description' | 'active' | 'revision' | 'nodeCount' | 'updatedAt' | 'syncState'>;
+
 export interface WorkflowArtifact extends Omit<WorkflowArtifactSummary, 'nodeCount'> {
   nodes: Array<Record<string, unknown>>;
   connections: Record<string, unknown>;

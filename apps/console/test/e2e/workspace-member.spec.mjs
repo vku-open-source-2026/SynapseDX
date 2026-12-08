@@ -37,6 +37,14 @@ async function mockMember(page, organizationModules, admin = false, options = {}
       json = { shares };
     } else if (path.endsWith('/dss/hpdi')) {
       json = { assessment: shares.org.value };
+    } else if (path.endsWith('/dss/sources')) {
+      json = { tasks: { id: 'tasks', label: 'Công việc và dự án' }, demo: { id: 'dss-demo', label: 'Dữ liệu demo · Hạ tầng' },
+        datasets: options.sourceFixture ? [
+          { id: 'sos-emergency-events', name: 'SynapseCitySOS emergency events' },
+          { id: 'city-assets', name: 'SynapseCity infrastructure assets' },
+          { id: 'city-incidents', name: 'SynapseCity infrastructure incidents' },
+          { id: 'city-ingest-jobs', name: 'SynapseCity ingest jobs' },
+        ] : [] };
     } else if (path.endsWith('/project-tasks/decision-context')) {
       const projectId = new URL(route.request().url()).searchParams.get('projectId');
       const items = options.noProjects ? [] : projectTasks.filter(task => !projectId || task.projectId === projectId);
@@ -81,7 +89,17 @@ async function mockMember(page, organizationModules, admin = false, options = {}
       }
       json = { items: assessments, total: assessments.length, permissions: { canSave: true } };
     } else if (path.endsWith('/dss/executive')) {
-      json = { activeSource: { id: 'tasks', label: 'Công việc thử nghiệm' }, items: rows, availableDatasets: [],
+      const query = new URL(route.request().url()).searchParams;
+      const mock = options.sourceFixture && query.get('demo') === 'true';
+      const incident = query.get('datasetId') === 'city-incidents';
+      const emergency = query.get('datasetId') === 'sos-emergency-events';
+      const activeSource = mock ? { id: 'dss-demo', label: 'Dữ liệu demo · Hạ tầng' }
+        : incident ? { id: 'city-incidents', label: 'Sự cố hạ tầng · City' }
+          : emergency ? { id: 'sos-emergency-events', label: 'Sự kiện khẩn cấp · SOS' }
+          : { id: 'tasks', label: 'Công việc thử nghiệm' };
+      json = { activeSource, items: rows, availableDatasets: [],
+        ...(mock && { demoInputs: { hpdiScores: [37, 23, 24, 16], note: 'Biên bản mô phỏng.',
+          resources: [{ id: 'demo-team', name: 'Đội diễn tập', skills: ['điện'], capacity: 2, available: true }] } }),
         permissions: { canClosePeriod: false }, generatedAt: new Date().toISOString(), days: 30, slaHours: 48,
         lagging: { totalReceived: 8, completionRatePct: 50, avgCycleHours: null, slaMetPct: null, trustScorePct: null },
         leading: { pendingApprovals: 1, backlogCount: 1, overdueCount: 1, backlogRatePct: 10, runningProcesses: 0, avgOpenLagHours: 50 },
@@ -313,4 +331,207 @@ test('organization DSS directs dispatchers to an installed Common task board whe
   const link = desk.getByRole('link', { name: 'Công việc SynapseCity' });
   await expect(link).toHaveAttribute('href', /product=city.*page=city-common-workspace.*section=tasks/);
   await expect(desk.getByRole('link', { name: 'Công việc SynapseCity SOS' })).toHaveCount(0);
+});
+
+
+test('DSS switches directly from demo to an authorized dataset and preserves the source on reload', async ({ page }) => {
+  await mockMember(page, ['reports', 'drive'], false, { sourceFixture: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workspace?section=dss&dssSource=demo');
+  const source = page.getByLabel('Nguồn dữ liệu DSS');
+  await expect(source).toHaveValue(':demo');
+  await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
+  await page.getByText('Phân bổ nguồn lực bằng GRASP', { exact: true }).click();
+  await expect(page.getByLabel('Tên hoặc mã nguồn lực')).toHaveValue('Đội diễn tập');
+  const optionValues = ['tasks', 'city-incidents', 'sos-emergency-events', ':demo'];
+  expect(await source.locator('option').evaluateAll(options => options.map(option => option.value))).toEqual(optionValues);
+  await source.selectOption('city-incidents');
+  await expect(page).toHaveURL(/dssDataset=city-incidents/);
+  await expect(page.getByText('Quản trị viên chưa chia sẻ đánh giá HPDI cho phạm vi này.')).toBeVisible();
+  await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toHaveCount(0);
+  await page.reload();
+  await expect(source).toHaveValue('city-incidents');
+  await expect(page.getByText('Đang xem Sự cố hạ tầng · City')).toBeVisible();
+  await source.selectOption('sos-emergency-events');
+  await expect(page.getByText('Đang xem Sự kiện khẩn cấp · SOS')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const navigation = page.getByRole('navigation', { name: 'App navigation' });
+  await navigation.getByRole('link', { name: 'Trang chủ', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Điều hành DSS', exact: true }).click();
+  await expect(source).toHaveValue('sos-emergency-events');
+  await expect(page.getByText('Đang xem Sự kiện khẩn cấp · SOS')).toBeVisible();
+  expect(await source.locator('option').evaluateAll(options => options.map(option => option.value))).toEqual(optionValues);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workspace?section=dss&dssSource=live&dssDataset=city-assets');
+  await expect(source).toHaveValue('tasks');
+  await expect(page.getByText('Nguồn đã lưu không còn trong danh sách. Đang xem Công việc và dự án.')).toBeVisible();
+  expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('PARA Agent answers for the active folder and opens a cited document', async ({ page }) => {
+  await mockMember(page, ['drive']);
+  const folder = { id: 'demo-folder', para: 'resources', source: 'custom', name: 'Tài liệu mô phỏng', count: 1 };
+  const doc = { id: 'notice', kind: 'file', para: 'resources', paraNodeId: folder.id, title: 'Nhat-ky.md',
+    contentType: 'text/markdown', downloadable: true, size: 30 };
+  await page.route('**/v1/capabilities/para/tree?*', route => route.fulfill({ json: {
+    nodes: [folder], items: [doc], total: 1, byKind: { file: 1 },
+    counts: { all: 1, projects: 0, areas: 0, resources: 1, archive: 0 },
+    permissions: { manageFolders: false, upload: false },
+  } }));
+  await page.route('**/v1/capabilities/para/assistant', route => {
+    expect(route.request().postDataJSON()).toEqual({ folderId: 'demo-folder', question: 'Tuyến nào cần xác minh?' });
+    return route.fulfill({ json: {
+      answer: 'Xác minh tuyến khu Bắc. [1]', generator: 'llm', model: 'fixture',
+      citations: [{ kind: 'file', id: 'notice', folderId: 'demo-folder', title: 'Nhat-ky.md', index: 1 }],
+    } });
+  });
+  await page.goto('/workspace?section=drive&folder=demo-folder');
+  await page.getByText('Hỏi Agent PARA', { exact: true }).click();
+  await page.getByLabel('Hỏi trong thư mục này và các thư mục con').fill('Tuyến nào cần xác minh?');
+  await page.getByRole('button', { name: 'Gửi câu hỏi' }).click();
+  await expect(page.getByText('Xác minh tuyến khu Bắc. [1]')).toBeVisible();
+  await page.getByRole('link', { name: '[1] Nhat-ky.md', exact: true }).click();
+  await expect(page).toHaveURL(/asset=file(?:%3A|:)notice/);
+  await expect(page.getByRole('heading', { name: 'Nhat-ky.md', exact: true })).toBeVisible();
+});
+
+for (const admin of [false, true]) {
+  test(`the PARA workflow opens in the workspace for ${admin ? 'admins' : 'members'}`, async ({ page }) => {
+    await mockMember(page, ['drive'], admin);
+    if (!admin) await page.setViewportSize({ width: 390, height: 844 });
+    const nodes = [
+      { id: 'root:areas', para: 'areas', source: 'system', name: 'Vận hành', count: 0 },
+      { id: 'root:resources', para: 'resources', source: 'system', name: 'Tài nguyên', count: 0 },
+      { id: 'area:workflows', parentId: 'root:areas', para: 'areas', source: 'system', name: 'Thư viện workflow', count: 0, canDeposit: false },
+    ];
+    await page.route('**/v1/capabilities/para/tree?*', route => route.fulfill({ json: {
+      nodes, items: [], total: 0, byKind: {},
+      counts: { all: 0, projects: 0, areas: 0, resources: 0, archive: 0 },
+      permissions: { manageFolders: true, upload: true },
+    } }));
+    const artifact = { id: 'workflow-fixture', name: 'Quy trình kiểm tra hiện trường', workflowId: 'one-flow',
+      revision: 1, active: true, nodeCount: 1, credentialRedactions: [],
+      updatedAt: '2026-12-06T09:00:00Z' };
+    await page.route('**/v1/capabilities/para/workflows?*', route => route.fulfill({ json: {
+      items: [artifact], total: 1,
+    } }));
+    await page.route('**/v1/capabilities/para/workflows/workflow-fixture', route => route.fulfill({ json: {
+      ...artifact, description: 'Hướng dẫn kiểm tra hiện trường',
+      nodes: [{ name: 'Tiếp nhận', type: 'n8n-nodes-base.manualTrigger' }],
+      connections: {},
+    } }));
+    await page.goto('/workspace?section=drive');
+    const folders = page.getByRole('list', { name: 'Thư mục con' });
+    await folders.getByRole('link', { name: /Tài nguyên/ }).click();
+    await expect(page.getByRole('heading', { name: 'Tài nguyên', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Thư viện workflow' })).toHaveCount(0);
+    await page.goto('/workspace?section=drive');
+    await folders.getByRole('link', { name: /Vận hành/ }).click();
+    await folders.getByRole('link', { name: 'Thư viện workflow' }).click();
+    await expect(page.getByRole('navigation', { name: 'Đường dẫn thư mục' })).toContainText('Vận hành');
+    await expect(page.getByRole('heading', { name: 'Thư viện workflow' })).toBeVisible();
+    const entry = page.getByRole('link', { name: /Quy trình kiểm tra hiện trường/ });
+    await expect(entry).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tải tệp lên' })).toHaveCount(0);
+    if (!admin) expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(390);
+    const administration = page.getByRole('link', { name: 'Administration', exact: true });
+    if (admin) await expect(administration).toBeVisible();
+    else await expect(administration).toHaveCount(0);
+    await entry.click();
+    await expect(page).toHaveURL(url => url.pathname === '/workspace' && url.searchParams.get('asset') === 'workflow:workflow-fixture');
+    const workflowTitle = page.getByRole('heading', { name: 'Quy trình kiểm tra hiện trường' });
+    await expect(workflowTitle).toBeVisible();
+    await expect(page.getByText('Hướng dẫn kiểm tra hiện trường')).toBeVisible();
+    await expect(page.getByRole('button', { name: /workflow JSON|Run workflow/i })).toHaveCount(0);
+    await page.reload();
+    await expect(workflowTitle).toBeVisible();
+    await page.goBack();
+    await expect(entry).toBeVisible();
+  });
+}
+
+
+test('Monitor HPDI refreshes the organization assessment while the DSS source changes', async ({ page }) => {
+  await mockMember(page, ['reports'], false, { sourceFixture: true });
+  await page.clock.install();
+  let count = 0;
+  await page.route('**/v1/capabilities/dss/hpdi', route => route.fulfill({ json: {
+    assessment: { assessmentId: 'assessment-1', period: '2026-12', scope: 'Tổ chức',
+      methodVersion: 'synapsedx-operational-v1', sharedAt: '2026-12-06T12:00:00Z',
+      scores: ++count === 1 ? [40, 24, 24, 12] : [38, 24, 24, 14] },
+  } }));
+  await page.goto('/workspace?section=dss');
+  await expect(page.getByRole('heading', { name: 'Monitor HPDI' })).toBeVisible();
+  await expect(page.getByRole('img', { name: /H 40%, P 24%, D 24%, I 12%/ })).toBeVisible();
+  await page.getByLabel('Nguồn dữ liệu DSS').selectOption('city-incidents');
+  await page.clock.fastForward(61_000);
+  await expect(page.getByRole('img', { name: /H 38%, P 24%, D 24%, I 14%/ })).toBeVisible();
+  await expect(page.getByText(/Kiểm tra thành công lúc/)).toBeVisible();
+  await page.getByRole('button', { name: 'Cập nhật HPDI' }).click();
+  await expect.poll(() => count).toBeGreaterThanOrEqual(3);
+  await page.getByLabel('Nguồn dữ liệu DSS').selectOption(':demo');
+  await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cập nhật HPDI' })).toHaveCount(0);
+});
+
+test('SOS response admin edits a generated allocation before sending it for approval', async ({ page }) => {
+  await mockMember(page, ['drive'], true);
+  await page.route('**/v1/capabilities/workspaces/access', route => route.fulfill({ json: {
+    products: ['sos'], productRoles: { sos: ['admin'] }, modules: [], organizationModules: ['drive'], isOrganizationAdmin: true,
+  } }));
+  const event = { id: 'demo-case', title: 'Diễn tập ngập lụt', status: 'monitoring', training: true, version: 3,
+    warning: { id: 'urn:ngsi-ld:HazardAlert:nchmf-fixture', title: 'Bản tin NCHMF', sent: '2026-12-01T08:00:00Z',
+      sourceUrl: 'https://kttv.gov.vn/' } };
+  let version = 0;
+  let plan;
+  await page.route('**/v1/capabilities/workspaces/sos-response?*', route => route.fulfill({ json: { events: [event], nextOffset: null } }));
+  await page.route('**/v1/capabilities/workspaces/sos-response/demo-case', route => route.fulfill({ json: {
+    version, event, actor: 'member-1', plan, resources: [
+      { id: 'crew', kind: 'personnel', name: 'Tổ diễn tập' },
+      { id: 'backup-crew', kind: 'personnel', name: 'Tổ dự phòng' },
+      { id: 'food', kind: 'food_supply', name: 'Gạo', quantity: 20, unit: 'kg' },
+    ],
+    people: [{ subject: 'peer', displayName: 'Chỉ huy', username: 'chi-huy' }],
+  } }));
+  await page.route('**/sos-response/demo-case/activate', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 3 });
+    event.status = 'active';
+    event.version++;
+    return route.fulfill({ json: { status: 'active' } });
+  });
+  await page.route('**/sos-response/demo-case/plan/generate', route => {
+    expect(route.request().postDataJSON().version).toBe(0);
+    version = 1;
+    plan = { phase: 'draft', author: 'member-1', model: 'fixture-ai', title: 'Kế hoạch diễn tập', summary: 'Xác minh thông tin.',
+      participantIds: [], tasks: [{ id: 'action-1', title: 'Phân công trực', description: 'Kiểm tra báo cáo', capability: 'personnel',
+        priority: 'high', resourceId: 'crew' }] };
+    return route.fulfill({ json: { version, plan } });
+  });
+  await page.route('**/sos-response/demo-case/plan/submit', route => {
+    const input = route.request().postDataJSON();
+    expect(input.version).toBe(1);
+    expect(input.plan).toMatchObject({ title: 'Kế hoạch đã rà', participantIds: ['peer'], tasks: [{ resourceId: 'backup-crew' }] });
+    version = 2;
+    plan = { ...plan, ...input.plan, phase: 'review' };
+    return route.fulfill({ json: { version, plan } });
+  });
+  await page.goto('/workspace?product=sos&section=response-ai&record=demo-case');
+  await expect(page.getByRole('heading', { name: 'Quy trình ứng phó SOS' })).toBeVisible();
+  await expect(page.getByText('Trước thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByRole('link', { name: 'Bản tin NCHMF' })).toBeVisible();
+  await page.getByLabel('Lọc theo loại nguồn lực').selectOption('food_supply');
+  await expect(page.getByRole('row', { name: /Gạo/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /Tổ diễn tập/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Kích hoạt chiến dịch diễn tập' }).click();
+  await expect(page.getByText('Trong thiên tai', { exact: true })).toHaveAttribute('aria-current', 'step');
+  await page.getByRole('button', { name: 'Soạn kế hoạch ứng phó' }).click();
+  await expect(page.getByLabel('Nguồn lực trong kế hoạch')).toHaveValue('crew');
+  await page.getByLabel('Nguồn lực trong kế hoạch').selectOption('backup-crew');
+  await expect(page.getByText(/Nguồn lực trước khi chỉnh sửa · Tổ diễn tập/)).toBeVisible();
+  await page.getByLabel('Tên kế hoạch').fill('Kế hoạch đã rà');
+  await page.getByRole('checkbox', { name: 'Chỉ huy · @chi-huy', exact: true }).check();
+  await page.getByRole('button', { name: 'Gửi duyệt kế hoạch' }).click();
+  await expect(page.getByText('Đang chờ một quản trị viên khác duyệt.')).toBeVisible();
+  await expect(page.getByText('Tổ dự phòng', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Mở nhóm chat SOS' })).toHaveCount(0);
 });

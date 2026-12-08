@@ -133,8 +133,12 @@ export function registerHpdiRoutes(app: Express, config: ServiceConfig): void {
     let value: HpdiDssShare | null = null;
     if (assessmentId) {
       const manual = await getDocumentOrNull<Stored<HpdiAssessment>>(client, COLLECTIONS.hpdiAssessments, assessmentId);
-      const assessment = manual?.data ?? (await getDocumentOrNull<Stored<SavedOperational>>(client, COLLECTIONS.hpdiOperational, assessmentId))?.data;
+      const operational = manual ? null : await getDocumentOrNull<Stored<SavedOperational>>(client, COLLECTIONS.hpdiOperational, assessmentId);
+      const assessment = manual?.data ?? operational?.data;
       if (!assessment || assessment.tenant !== tenant) throw apiError(404, 'not_found', 'HPDI assessment not found');
+      if (operational && operational.data.target !== target) {
+        throw apiError(409, 'version_conflict', 'Choose the DSS that matches the operational assessment target');
+      }
       if (!assessment.scores) throw apiError(409, 'version_conflict', 'HPDI has insufficient evidence for a complete radar');
       const { period, scope, methodVersion, scores } = assessment;
       value = { assessmentId, period, scope, methodVersion, scores, sharedAt: new Date().toISOString() };
@@ -161,6 +165,8 @@ export function registerHpdiRoutes(app: Express, config: ServiceConfig): void {
     const target = principal.workspaceApp ?? 'org';
     const found = await getDocumentOrNull<StoredShare>(client, COLLECTIONS.hpdiShares, fingerprint([tenant, target]));
     res.setHeader('cache-control', 'no-store');
-    res.json({ assessment: found?.data.tenant === tenant && found.data.target === target ? found.data.value : null });
+    const share = found?.data.tenant === tenant && found.data.target === target ? found.data.value : null;
+    const mismatched = share?.methodVersion === HPDI_OPERATIONAL_VERSION && share.scope !== HPDI_DSS_TARGETS[target];
+    res.json({ assessment: mismatched ? null : share });
   }));
 }

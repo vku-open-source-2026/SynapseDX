@@ -8,9 +8,12 @@ import {
   Archive, BookOpen, ChevronDown, ChevronRight, Database, Download, File as FileIcon, FileText, Folder,
   FolderInput, FolderOpen, FolderPlus, Link as LinkIcon, Lock, MessageSquare, Pin, Search, Share2, Upload,
 } from 'lucide-react';
+import { PARA_WORKFLOW_LIBRARY, SOS_PARA_FEEDS } from '../../../../../capabilities-service/src/para-layout';
+import { ParaWorkflowDetail, ParaWorkflowLibrary } from '../../../components/workspaces/ParaWorkflowLibrary';
 import { Modal } from '../../../components/Modal';
 import { Button, EmptyState, Field, Skeleton, inputClassName, selectClassName } from '../../../components/ui';
 import { downloadParaItem, ParaItemPreview, type ParaSourceItem } from '../../../components/workspaces/ParaItemPreview';
+import { ParaAssistant } from '../../../components/workspaces/ParaAssistant';
 import { FileSignaturePanel } from '../../../components/workspaces/FileSignaturePanel';
 import { api } from '../../../lib/api';
 import { formatApiError, httpClient } from '../../../lib/httpClient';
@@ -21,7 +24,7 @@ import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
 
 export type ParaBucket = 'projects' | 'areas' | 'resources' | 'archive';
-export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread';
+export type ParaAssetKind = 'project' | 'file' | 'dataset' | 'wiki' | 'form' | 'report' | 'dashboard' | 'warehouse' | 'rag' | 'snapshot' | 'thread' | 'feed' | 'aar';
 
 export interface ParaTreeNode {
   id: string;
@@ -74,6 +77,8 @@ const KIND_META = {
   project: { label: 'Dự án', icon: Folder },
   file: { label: 'Tệp', icon: FileIcon },
   dataset: { label: 'Bảng dữ liệu', icon: Database },
+  feed: { label: 'Dataset crawler · Tham chiếu trực tiếp', icon: Database },
+  aar: { label: 'Báo cáo thiệt hại đã duyệt', icon: Archive },
   wiki: { label: 'Wiki', icon: BookOpen },
   form: { label: 'Biểu mẫu', icon: FileText },
   report: { label: 'Báo cáo', icon: FileText },
@@ -86,7 +91,7 @@ const KIND_META = {
 
 const roots: Record<ParaBucket, { label: string; description: string }> = {
   projects: { label: 'Dự án', description: 'Hồ sơ và dữ liệu của các dự án đang thực hiện.' },
-  areas: { label: 'Vận hành', description: 'Dữ liệu nghiệp vụ và báo cáo theo dõi thường xuyên.' },
+  areas: { label: 'Vận hành', description: 'Workflow, dữ liệu nghiệp vụ và báo cáo theo dõi thường xuyên.' },
   resources: { label: 'Tài nguyên', description: 'Wiki, hướng dẫn, biểu mẫu và tài liệu dùng chung.' },
   archive: { label: 'Lưu trữ', description: 'Hồ sơ đã kết thúc và bản chụp đã niêm phong.' },
 };
@@ -155,7 +160,8 @@ function FolderTree({ nodes, active, onSelect, canSelect, renderLink }: {
           (selected ? 'bg-dx-accent-soft font-semibold text-dx-fg' : 'text-dx-muted hover:bg-dx-subtle hover:text-dx-fg') +
           (canSelect(node) ? '' : ' opacity-65');
         const title = <><Icon size={15} aria-hidden="true" className="shrink-0" /><span className="min-w-0 flex-1 break-words">{label}</span>
-          <span className="shrink-0 text-xs tabular-nums text-dx-muted" aria-label={`${node.count} mục`}>{node.count}</span></>;
+          {node.id !== PARA_WORKFLOW_LIBRARY &&
+            <span className="shrink-0 text-xs tabular-nums text-dx-muted" aria-label={`${node.count} mục`}>{node.count}</span>}</>;
         return <li key={node.id}>
           <div className="flex items-center gap-0.5">
             {hasChildren ? <button type="button" onClick={() => setExpanded(previous => ({ ...previous, [node.id]: !open }))}
@@ -228,6 +234,8 @@ export function DriveModule({
   const separator = assetKey?.indexOf(':') ?? -1;
   const assetKind = separator > 0 ? assetKey!.slice(0, separator) : '';
   const assetId = separator > 0 ? assetKey!.slice(separator + 1) : '';
+  const isWorkflowDetail = location.pathname === '/workspace' && product === 'dx' &&
+    folderId === PARA_WORKFLOW_LIBRARY && assetKind === 'workflow' && /^[A-Za-z0-9_-]{8,120}$/.test(assetId);
   const hasAssetKey = Boolean(Object.hasOwn(KIND_META, assetKind) && assetId);
   const [offset, setOffset] = useState(0);
   const [filterKind, setFilterKind] = useState('');
@@ -268,9 +276,11 @@ export function DriveModule({
     ...(hasAssetKey ? { gcTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
     placeholderData: (previous, query) => query?.queryKey[1] === storageScope && query?.queryKey[2] === product ? previous : undefined,
     retry: false,
+    refetchOnWindowFocus: 'always',
   });
   const nodes = directory.data?.nodes ?? [];
   const currentFolder = nodes.find(node => node.id === folderId);
+  const isWorkflowLibrary = !assetKey && currentFolder?.id === PARA_WORKFLOW_LIBRARY;
   const activeItem = directory.data?.items?.find(item => itemKey(item) === assetKey);
   const personalNodes = nodes.filter(node => node.source === 'personal');
   const commonNodes = nodes.filter(node => node.source !== 'personal');
@@ -532,7 +542,7 @@ export function DriveModule({
           <Button type="button" onClick={() => chooseAction({ type: 'linkThread' })}><LinkIcon size={16} /> {" "}{uiCopy("Dán liên kết thảo luận")}</Button>}
         {folderId === MINE && canUploadPersonal ?
           <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'uploadPersonal' })}><Upload size={16} /> {" "}{uiCopy("Tải tệp riêng lên")}</Button> :
-          canUpload && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> {" "}{uiCopy("Tải tệp lên")}</Button>}
+          canUpload && !isWorkflowLibrary && folderId !== PINS && folderId !== MINE && <Button type="button" variant="primary" onClick={() => chooseAction({ type: 'upload' })}><Upload size={16} /> {" "}{uiCopy("Tải tệp lên")}</Button>}
       </div>
     </header>
     {directory.isPending ? <Skeleton /> : directory.isError ? <div role="alert" className="rounded-xl border border-dx-line p-4">
@@ -588,9 +598,9 @@ export function DriveModule({
                   : currentFolder.description && <p className="text-sm text-dx-muted">{currentFolder.description}</p>}
               </div>
               <div className="flex flex-wrap items-center gap-1">
-                <Button type="button" variant="ghost" disabled={Boolean(folderDownload)} onClick={() => void exportFolder(currentFolder)}>
+                {!isWorkflowLibrary && <Button type="button" variant="ghost" disabled={Boolean(folderDownload)} onClick={() => void exportFolder(currentFolder)}>
                   <Download size={15} /> {folderDownload ? (folderDownload.total ? `Đang tải ${folderDownload.done}/${folderDownload.total}…` : 'Đang chuẩn bị…') : 'Tải thư mục (.zip)'}
-                </Button>
+                </Button>}
                 {currentFolder.source !== 'personal' &&
                   <Button type="button" variant="ghost" onClick={() => void copyLink(currentFolder.id)}><LinkIcon size={14} /> {" "}{uiCopy("Sao chép liên kết")}</Button>}
                 {currentFolder.canRename && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'rename', folder: currentFolder })}>{uiCopy("Đổi tên")}</Button>}
@@ -599,7 +609,7 @@ export function DriveModule({
                 {currentFolder.canDelete && <Button type="button" variant="ghost" onClick={() => chooseAction({ type: 'deleteFolder', folder: currentFolder })}>{uiCopy("Xóa")}</Button>}
               </div>
             </div>}
-            <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+            {!isWorkflowLibrary && <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
               event.preventDefault();
               setSearch(searchText.trim());
               setOffset(0);
@@ -616,11 +626,19 @@ export function DriveModule({
                 </select>
               </div>
               {search && <Button variant="ghost" type="button" onClick={() => { setSearch(''); setSearchText(''); }}>{uiCopy("Xóa tìm kiếm")}</Button>}
-            </form>
+            </form>}
           </>}
         </div>
         <div className="min-w-0 p-4">
-          {assetKey ? (
+          {!assetKey && !isWorkflowLibrary && currentFolder && currentFolder.source !== 'personal' && !directory.isPlaceholderData &&
+            <div className="mb-4"><ParaAssistant key={storageScope + currentFolder.id} scope={{ folderId: currentFolder.id }}
+              href={linkHref} onOpen={go} /></div>}
+          {isWorkflowLibrary && !directory.isPlaceholderData ? (
+            <ParaWorkflowLibrary product={productScope} identity={storageScope}
+              onOpen={location.pathname === '/workspace' ? id => go(PARA_WORKFLOW_LIBRARY, 'workflow:' + id) : undefined} />
+          ) : isWorkflowDetail ? (
+            <ParaWorkflowDetail id={assetId} identity={storageScope} />
+          ) : assetKey ? (
             directory.isPlaceholderData ? <Skeleton /> : activeItem ? <>
               <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -648,7 +666,12 @@ export function DriveModule({
               </header>
               {activeItem.kind === 'file' && !activeItem.storageKind && <FileSignaturePanel fileId={activeItem.id} />}
               <ParaItemPreview key={itemKey(activeItem)} item={activeItem} product={productScope} admin={mode === 'admin'} />
-              {activeItem.kind === 'dataset' && onOpenDataset &&
+              {activeItem.storageKind !== 'personal' && (activeItem.kind === 'wiki' || activeItem.kind === 'rag' ||
+                (activeItem.kind === 'file' && activeItem.downloadable && (activeItem.size ?? 0) <= 65_536 &&
+                  (/^text\/(plain|markdown)(?:;|$)/i.test(activeItem.contentType ?? '') || /\.(txt|md)$/i.test(activeItem.title)))) &&
+                <div className="mt-3"><ParaAssistant key={storageScope + assetKey} scope={{ kind: activeItem.kind, assetId: activeItem.id }}
+                  href={linkHref} onOpen={go} /></div>}
+              {activeItem.kind === 'dataset' && activeItem.paraNodeId !== SOS_PARA_FEEDS && onOpenDataset &&
                 <Button type="button" className="mt-3" onClick={() => onOpenDataset(activeItem.id)}>{uiCopy("Mở bảng công việc")}</Button>}
               {activeItem.storageKind === 'personal' && <Button type="button" variant="ghost" className="mt-2" onClick={() => chooseAction({ type: 'deleteFile', item: activeItem })}>{uiCopy("Xóa tệp riêng")}</Button>}
               {activeItem.kind === 'file' && !activeItem.storageKind && activeItem.canMove && !activeItem.immutable && <details className="mt-4 border-t border-dx-line pt-3 text-sm">
@@ -683,7 +706,7 @@ export function DriveModule({
                     <span className="block break-words text-sm font-semibold text-dx-fg">{folderName(node)}</span>
                     {node.id === 'root:' + node.para && <span className="mt-1 block text-xs text-dx-muted">{roots[node.para].description}</span>}
                   </span>
-                  <span className="shrink-0 text-xs tabular-nums text-dx-muted">{node.count} {" "}{uiCopy("mục")}</span>
+                  {node.id !== PARA_WORKFLOW_LIBRARY && <span className="shrink-0 text-xs tabular-nums text-dx-muted">{node.count} {" "}{uiCopy("mục")}</span>}
                 </a>
               </li>)}
             </ul>}

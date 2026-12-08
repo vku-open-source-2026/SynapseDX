@@ -10,6 +10,19 @@
 import { SynapseOneError } from "@synapseone/sdk";
 
 export type ErrorCode =
+  | "ambiguous_username"
+  | "username_not_found"
+  | "source_review_required"
+  | "ai_unavailable"
+  | "response_closed"
+  | "exercise_not_active"
+  | "exercise_not_preparing"
+  | "draft_exists"
+  | "draft_locked"
+  | "event_not_closed"
+  | "response_incomplete"
+  | "ai_report_pending"
+  | "resource_allocation_changed"
   | "action_not_registered"
   | "action_governance"
   | "query_source_invalid"

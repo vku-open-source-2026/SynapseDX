@@ -63,6 +63,8 @@ async function startWorkflowHarness(): Promise<WorkflowHarness> {
     tokens: {
       'user-token': { sub: 'user-1', account: 'acct-a', org: 'org-a', scopes: ['write'] },
       'peer-token': { sub: 'peer-1', account: 'acct-a', org: 'org-a', scopes: ['write'] },
+      'library-admin-token': { sub: 'library-admin', account: 'acct-a', org: 'org-a', scopes: ['*'], is_org_admin: true },
+      'org-reader': { sub: 'org-reader', account: 'acct-a', org: 'org-a', scopes: ['read'] },
       'read-token': { sub: 'reader', account: 'acct-a', scopes: ['read'] },
       'admin-token': { sub: 'admin-1', account: 'acct-a', org: 'org-a', scopes: ['*'] },
       'other-token': { sub: 'user-b', account: 'acct-b', org: 'org-b', scopes: ['write'] },
@@ -441,6 +443,11 @@ test('workflow artifacts enforce tenant isolation and owner-only mutation', asyn
     const adminList = await call(harness, '/v1/capabilities/workflow-artifacts', { apiKey: 'service-key' });
     assert.equal(adminList.status, 200);
     assert.equal(adminList.body.total, 1);
+    const organizationList = await call(harness, '/v1/capabilities/workflow-artifacts?scope=organization', { apiKey: 'service-key' });
+    assert.equal(organizationList.status, 200);
+    assert.equal(organizationList.body.total, 0);
+    const ownerLibrary = await call(harness, '/v1/capabilities/workflow-artifacts?scope=organization', { token: 'peer-token' });
+    assert.deepEqual(ownerLibrary.body.items.map((item: { id: string }) => item.id), [id]);
     const adminPut = await call(harness, `/v1/capabilities/workflow-artifacts/${id}`, {
       method: 'PUT',
       apiKey: 'service-key',
@@ -1412,6 +1419,46 @@ test('existing Tier-1 workflows can be snapshotted into an artifact', async () =
       { token: 'user-token' },
     );
     assert.equal(missing.status, 404);
+  } finally {
+    await harness.close();
+  }
+});
+
+
+test('PARA workflow library returns an organization-scoped, read-only diagram', async () => {
+  const harness = await startWorkflowHarness();
+  try {
+    const now = new Date().toISOString();
+    const flow = {
+      id: 'library-workflow', tenant: 'org-a', createdBy: 'user-1', name: 'Documented workflow',
+      description: 'Production runbook', active: true, revision: 2, updatedAt: now,
+      workflowId: 'tier-one-id', credentialBindings: [{ credentialId: 'bound-credential' }],
+      nodes: [
+        { name: 'Intake', type: 'httpRequest', parameters: { url: 'https://example.com', headers: SECRET } },
+        { name: 'Handoff', type: 'n8n-nodes-base.set', credentials: { api: 'bound-credential' } },
+      ],
+      connections: { Intake: { main: [[{ node: 'Handoff', index: 0, extra: SECRET }]], credentials: SECRET } },
+      settings: { secret: SECRET },
+    };
+    harness.fake.collections.set(ARTIFACT_COLLECTION, new Map([
+      [flow.id, { id: flow.id, data: flow, version: 1, createdAt: now, updatedAt: now }],
+      ['other-workflow', { id: 'other-workflow', data: { ...flow, id: 'other-workflow', tenant: 'org-b' }, version: 1, createdAt: now, updatedAt: now }],
+    ]));
+
+    const path = '/v1/capabilities/para/workflows';
+    assert.equal((await call(harness, path)).status, 401);
+    const result = await call(harness, path, { token: 'org-reader' });
+    assert.equal(result.status, 200, result.text);
+    assert.deepEqual(result.body.items.map((item: { id: string }) => item.id), [flow.id]);
+    assert.equal(result.body.items[0].credentialBindings, undefined);
+    const view = await call(harness, path + '/' + flow.id, { token: 'org-reader' });
+    assert.equal(view.status, 200, view.text);
+    assert.equal(view.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(view.body.nodes, [{ name: 'Intake', type: 'httpRequest' }, { name: 'Handoff', type: 'n8n-nodes-base.set' }]);
+    assert.deepEqual(view.body.connections, { Intake: { main: [[{ node: 'Handoff' }]] } });
+    assert.doesNotMatch(view.text, /super-secret-value|bound-credential|tier-one-id/);
+    assert.equal((await call(harness, path + '/other-workflow', { token: 'org-reader' })).status, 404);
+    assert.equal((await call(harness, path + '/other-workflow', { token: 'library-admin-token' })).status, 404);
   } finally {
     await harness.close();
   }

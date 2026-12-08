@@ -53,6 +53,8 @@ test('DSS parses model output and retains only source-grounded suggestions', asy
     process.env.FAKE_TIER1_CHAT_REPLY = 'plain text';
     assert.equal((await api(harness, path, { method: 'POST', token: 'read-token', body: { text: 'Việc A' } })).status, 502);
     assert.equal(harness.fake.chatRequests.length, 4);
+    process.env.FAKE_TIER1_CHAT_REPLY = JSON.stringify({ tasks: [{ title: 'Việc B', quote: 'Việc B' }] });
+    assert.equal((await api(harness, path, { method: 'POST', token: 'read-token', body: { text: 'Việc A' } })).status, 502);
   } finally {
     if (env === undefined) delete process.env.FAKE_TIER1_CHAT_REPLY;
     else process.env.FAKE_TIER1_CHAT_REPLY = env;

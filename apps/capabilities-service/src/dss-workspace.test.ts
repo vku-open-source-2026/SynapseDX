@@ -53,6 +53,12 @@ test('DSS uses organization and app permissions for data, task scope and period 
     assert.deepEqual(city.body.items.map((row: any) => row.title), ['city scoped task']);
     assert.deepEqual(city.body.availableDatasets.map((row: any) => row.id), ['city-fleet']);
     assert.equal(city.body.permissions.canClosePeriod, true);
+    const sources = await api(harness, '/v1/capabilities/dss/sources', {
+      token: 'read-token', headers: { 'X-Workspace-App': 'city' },
+    });
+    assert.equal(sources.status, 200);
+    assert.deepEqual(sources.body.datasets, []);
+    assert.equal(sources.body.tasks.label, city.body.activeSource.label);
     const cityDataset = await get('read-token', 'city', 'city-fleet');
     assert.equal(cityDataset.status, 200);
     assert.deepEqual(cityDataset.body.items.map((row: any) => row.title), ['city-fleet row']);
@@ -99,6 +105,14 @@ test('the DSS demo supports live filters without becoming a source for official 
     assert.equal(demo.body.workloadByAssignee.length, 5);
     assert.ok(demo.body.items.every((row: { id: string }) => row.id.startsWith('DEMO-')));
 
+    assert.deepEqual(demo.body.demoInputs.hpdiScores, [37, 23, 24, 16]);
+    assert.ok(demo.body.demoInputs.resources.some((resource: any) => resource.available === false));
+    assert.ok(Object.values(demo.body.suggestions).some((suggestion: any) => suggestion.riskPct !== null && suggestion.sampleSize >= 5));
+    const sosDemo = await api(harness, path + '&demo=true', { token, headers: { 'X-Workspace-App': 'sos' } });
+    assert.match(sosDemo.body.activeSource.label, /Diễn tập/);
+    assert.match(sosDemo.body.demoInputs.note, /sơ tán/);
+    assert.deepEqual(sosDemo.body.demoInputs.hpdiScores, [48, 22, 18, 12]);
+
     const filtered = await api(harness, path + '&demo=true&crossDim=priority&crossValue=urgent', { token });
     assert.equal(filtered.status, 200);
     assert.ok(filtered.body.lagging.totalReceived > 0);
@@ -112,4 +126,29 @@ test('the DSS demo supports live filters without becoming a source for official 
   } finally {
     await harness.close();
   }
+});
+
+
+test('DSS source catalog offers only the primary City and SOS datasets in a fixed order', async () => {
+  const harness = await startHarness();
+  try {
+    for (const id of ['sos-emergency-events', 'city-incidents', 'city-assets', 'city-ingest-jobs', 'sos-eop-plans']) {
+      const result = await api(harness, '/v1/capabilities/datasets', {
+        method: 'POST', token: 'admin-token',
+        body: { slug: id, name: 'Source ' + id, entityType: 'Event', license: 'LicenseRef-Proprietary', public: false },
+      });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+    }
+    const list = (workspace?: 'city' | 'sos') => api(harness, '/v1/capabilities/dss/sources', {
+      token: 'admin-token', headers: workspace ? { 'X-Workspace-App': workspace } : {},
+    });
+    const org = await list();
+    assert.deepEqual(org.body.datasets, [
+      { id: 'city-incidents', name: 'Sự cố hạ tầng · City' },
+      { id: 'sos-emergency-events', name: 'Sự kiện khẩn cấp · SOS' },
+    ]);
+    assert.deepEqual((await list('city')).body.datasets, [org.body.datasets[0]]);
+    assert.deepEqual((await list('sos')).body.datasets, [org.body.datasets[1]]);
+    assert.deepEqual((await list()).body.datasets, org.body.datasets);
+  } finally { await harness.close(); }
 });

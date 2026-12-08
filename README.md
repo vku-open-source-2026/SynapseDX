@@ -43,6 +43,19 @@ End-to-end screen recording (33.5s, 1280×720, English captions) with real inter
 
 Full-quality video: [synapsedx.mp4](docs/demos/synapsedx.mp4) · Poster: [synapsedx-poster.png](docs/demos/synapsedx-poster.png). Recorded 2026-12-02 against `synapsedx.sbs`.
 
+To try DSS with simulated work, switch **Nguồn** to **Dữ liệu demo** in the
+City or SOS workspace. The scenario supplies a brief, a resource roster for
+GRASP, and a sample HPDI radar. Live DSS displays the assessment shared to
+that workspace.
+
+To populate a PARA exercise folder, export `DX_DEMO_BASE_URL` and
+`DX_DEMO_TOKEN` for the exercise organization, then run
+`node scripts/seed-para-demo.mjs city` or `node scripts/seed-para-demo.mjs sos`.
+Open the printed folder link and select **Hỏi Agent PARA**. The agent reads
+Wiki pages, indexed knowledge, and UTF-8 TXT/Markdown files up to 64 KiB that
+the caller can access in the selected folder tree. Citations open the source
+in PARA.
+
 ## Architecture & H-P-D-I Modules
 
 <p align="center">

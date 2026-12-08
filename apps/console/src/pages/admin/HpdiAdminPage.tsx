@@ -64,6 +64,7 @@ function HpdiAdmin({ scope }: { scope: string }) {
   });
   const items = listed.data?.items ?? [];
   const current = (collect.data?.id === selected ? collect.data : items.find(item => item.id === selected)) ?? items[0];
+  const operationalTarget = current?.target ?? targets.find(([, label]) => label === current?.scope)?.[0];
   const shareAssessment = (assessmentId: string) => publish.mutate({ target, assessmentId });
 
   return <div className="space-y-4">
@@ -131,9 +132,12 @@ function HpdiAdmin({ scope }: { scope: string }) {
             </div>
             {current.scores ? <Radar scores={current.scores} /> : <p className="text-sm text-dx-muted">Chưa đủ dữ liệu để vẽ cả bốn trục.</p>}
           </div>
-          {current.scores && <Button variant="primary" disabled={!shares.isSuccess || publish.isPending} onClick={() => shareAssessment(current.id)}>
+          {current.scores && <Button variant="primary" disabled={!shares.isSuccess || publish.isPending || target !== operationalTarget} onClick={() => shareAssessment(current.id)}>
             Chia sẻ kết quả vào DSS {HPDI_DSS_TARGETS[target]}
           </Button>}
+          {current.scores && operationalTarget && target !== operationalTarget && <p className="text-sm text-dx-muted">
+            Chọn DSS {HPDI_DSS_TARGETS[operationalTarget]} để chia sẻ đánh giá này.
+          </p>}
         </div>}
       </Card>}
   </div>;
