@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { HPDI_AXIS_MAX } from '../../../../capabilities-service/src/hpdi-method';
 import type { HpdiScores } from '../../../../capabilities-service/src/hpdi-method';
 
@@ -55,16 +56,17 @@ export function Radar({ scores, color = '#17a895', compact = false }: {
 }
 
 export function HpdiArchetypes({ scores }: { scores?: HpdiScores | null }) {
+  const uiCopy = useWorkspaceText();
   const matching = scores && patterns.find(pattern => pattern.matches(scores));
-  return <section className="rounded-xl border border-dx-line bg-dx-surface p-4" aria-label="Cách đọc radar HPDI">
-    <h2 className="font-semibold">Bốn mẫu hình HPDI</h2>
-    <p className="mt-1 text-sm text-dx-muted">Các ngưỡng dưới đây giúp đối chiếu hình radar. Hồ sơ thực tế có thể nằm giữa các mẫu.</p>
-    {scores && !matching && <p className="mt-2 text-sm font-medium">Hồ sơ hỗn hợp. Đọc kết quả theo từng trục.</p>}
+  return <section className="rounded-xl border border-dx-line bg-dx-surface p-4" aria-label={uiCopy("Cách đọc radar HPDI")}>
+    <h2 className="font-semibold">{uiCopy("Bốn mẫu hình HPDI")}</h2>
+    <p className="mt-1 text-sm text-dx-muted">{uiCopy("Các ngưỡng dưới đây giúp đối chiếu hình radar. Hồ sơ thực tế có thể nằm giữa các mẫu.")}</p>
+    {scores && !matching && <p className="mt-2 text-sm font-medium">{uiCopy("Hồ sơ hỗn hợp. Đọc kết quả theo từng trục.")}</p>}
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       {patterns.map(pattern => <article key={pattern.title}
         className={'rounded-lg border p-3 ' + (matching === pattern ? 'border-dx-accent bg-dx-subtle' : 'border-dx-line')}>
         <h3 className="text-sm font-semibold">{pattern.title}</h3>
-        {matching === pattern && <p className="mt-1 text-xs font-semibold text-dx-accent">Kết quả gần mẫu này</p>}
+        {matching === pattern && <p className="mt-1 text-xs font-semibold text-dx-accent">{uiCopy("Kết quả gần mẫu này")}</p>}
         <Radar scores={pattern.example} color={pattern.color} compact />
         <p className="text-sm text-dx-muted">{pattern.description}</p>
       </article>)}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import {
@@ -82,6 +83,7 @@ function rawAxis(entry: AxisDraft) {
 function AxisEditor({ axis, entry, profile, onChange }: {
   axis: typeof HPDI_AXES[number]; entry: AxisDraft; profile: Draft['profile']; onChange: (value: AxisDraft) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const changeRow = (id: string, patch: Partial<CriterionDraft>) =>
     onChange({ ...entry, criteria: entry.criteria.map(row => row.id === id ? { ...row, ...patch } : row) });
   const criteria = rawAxis(entry).criteria.map(parseHpdiCriterion).filter((row): row is HpdiCriterion => row !== null);
@@ -93,49 +95,49 @@ function AxisEditor({ axis, entry, profile, onChange }: {
     <div className="my-3 space-y-3">
       {entry.criteria.map((row, index) => <div key={row.id} className="grid grid-cols-2 gap-2 rounded-lg border border-dx-line p-3 text-sm"
         role="group" aria-label={axis.key + ' · Tiêu chí ' + (index + 1)}>
-        <label className="col-span-2">Mã tiêu chí và nội dung
+        <label className="col-span-2">{uiCopy("Mã tiêu chí và nội dung")}
           <input className={input} maxLength={HPDI_LIMITS.text} value={row.reference}
             onChange={event => changeRow(row.id, { reference: event.target.value })} />
         </label>
-        <label className="col-span-2">Áp dụng
+        <label className="col-span-2">{uiCopy("Áp dụng")}
           <select className={input} value={row.status}
             onChange={event => changeRow(row.id, { status: event.target.value === 'scored' ? 'scored' : 'not-applicable' })}>
-            <option value="scored">Có chấm điểm</option>
-            <option value="not-applicable">Không áp dụng</option>
+            <option value="scored">{uiCopy("Có chấm điểm")}</option>
+            <option value="not-applicable">{uiCopy("Không áp dụng")}</option>
           </select>
         </label>
         {row.status === 'scored' ? <>
-          <label>Điểm đạt
+          <label>{uiCopy("Điểm đạt")}
             <input type="number" min="0" step="any" max={HPDI_LIMITS.point} className={input} value={row.earned}
               onChange={event => changeRow(row.id, { earned: event.target.value })} />
           </label>
-          <label>Điểm tối đa
+          <label>{uiCopy("Điểm tối đa")}
             <input type="number" min="0" step="any" max={HPDI_LIMITS.point} className={input} value={row.max}
               onChange={event => changeRow(row.id, { max: event.target.value })} />
           </label>
           {row.max && (+row.max <= 0 || (row.earned !== '' && (+row.earned < 0 || +row.earned > +row.max))) &&
-            <p className="col-span-2 text-sm text-red-600">Điểm tối đa phải dương. Điểm đạt phải nằm trong thang điểm của tiêu chí.</p>}
-        </> : <label className="col-span-2">Lý do không áp dụng
+            <p className="col-span-2 text-sm text-red-600">{uiCopy("Điểm tối đa phải dương. Điểm đạt phải nằm trong thang điểm của tiêu chí.")}</p>}
+        </> : <label className="col-span-2">{uiCopy("Lý do không áp dụng")}
           <input className={input} maxLength={HPDI_LIMITS.text} value={row.reason}
             onChange={event => changeRow(row.id, { reason: event.target.value })} />
         </label>}
         {entry.criteria.length > 1 && <button type="button" className={action + ' col-span-2 justify-self-end'}
           aria-label={'Xóa tiêu chí ' + (index + 1) + ' trục ' + axis.key}
-          onClick={() => onChange({ ...entry, criteria: entry.criteria.filter(item => item.id !== row.id) })}>Xóa tiêu chí</button>}
+          onClick={() => onChange({ ...entry, criteria: entry.criteria.filter(item => item.id !== row.id) })}>{uiCopy("Xóa tiêu chí")}</button>}
       </div>)}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <button type="button" className={action} disabled={entry.criteria.length >= HPDI_LIMITS.criteria}
-        onClick={() => onChange({ ...entry, criteria: [...entry.criteria, emptyCriterion()] })}>Thêm tiêu chí</button>
-      {max > 0 && <p className="text-sm font-semibold">Tổng dòng hợp lệ {format(earned)} / {format(max)}</p>}
+        onClick={() => onChange({ ...entry, criteria: [...entry.criteria, emptyCriterion()] })}>{uiCopy("Thêm tiêu chí")}</button>
+      {max > 0 && <p className="text-sm font-semibold">{uiCopy("Tổng dòng hợp lệ")}{" "} {format(earned)} / {format(max)}</p>}
     </div>
-    <label className="mt-4 block text-sm">Hệ số thực chứng
+    <label className="mt-4 block text-sm">{uiCopy("Hệ số thực chứng")}
       <select className={input} value={entry.factor} onChange={event => onChange({ ...entry, factor: event.target.value })}>
-        <option value="">Chọn theo bằng chứng vận hành</option>
+        <option value="">{uiCopy("Chọn theo bằng chứng vận hành")}</option>
         {axis.levels.map(([value, label]) => <option key={value} value={value}>{value.toLocaleString('vi-VN')} · {label}</option>)}
       </select>
     </label>
-    <label className="mt-3 block text-sm">Bằng chứng và lý do chọn hệ số
+    <label className="mt-3 block text-sm">{uiCopy("Bằng chứng và lý do chọn hệ số")}
       <textarea className={input} rows={3} maxLength={HPDI_LIMITS.evidence} value={entry.evidence}
         onChange={event => onChange({ ...entry, evidence: event.target.value })} />
       <span className="text-xs text-dx-muted">{axis.evidence}</span>
@@ -144,6 +146,7 @@ function AxisEditor({ axis, entry, profile, onChange }: {
 }
 
 function HpdiResult({ scores, quick }: { scores: HpdiScores | null; quick: boolean }) {
+  const uiCopy = useWorkspaceText();
   return <section className={panel} aria-labelledby="hpdi-result">
     <h2 id="hpdi-result" tabIndex={-1} className="scroll-mt-24 font-semibold">{quick ? 'HPDI sơ bộ' : 'Tỷ trọng điều hành HPDI'}</h2>
     <p className="mt-1 text-sm text-dx-muted">{quick ? 'Mỗi câu đóng góp từ 0% đến 30%. H là phần còn lại của 100%.'
@@ -155,13 +158,14 @@ function HpdiResult({ scores, quick }: { scores: HpdiScores | null; quick: boole
         </div>)}
       </dl>
       <Radar scores={scores} />
-      <p className="text-xs text-dx-muted">Tâm là 0%. Vành ngoài là H 100% và P/D/I 30%.</p>
+      <p className="text-xs text-dx-muted">{uiCopy("Tâm là 0%. Vành ngoài là H 100% và P/D/I 30%.")}</p>
       {quick && <p className="mt-2 text-sm font-semibold">{quickHpdiLevel(scores[0])}</p>}
     </> : <p className="mt-4 text-sm">{quick ? 'Trả lời đủ ba câu để xem kết quả.' : 'Hoàn tất điểm, hệ số và bằng chứng cho cả ba trục để xem kết quả.'}</p>}
   </section>;
 }
 
 function DssReference({ scope }: { scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const evidence = useQuery({
     queryKey: ['hpdi', 'executive-evidence', scope],
     queryFn: () => api.get<{
@@ -172,40 +176,41 @@ function DssReference({ scope }: { scope?: string }) {
     }>('/v1/capabilities/dss/executive'),
   });
   return <section className={panel + ' text-sm'}>
-    <h2 className="font-semibold">Dữ liệu đối chiếu từ DSS</h2>
-    {evidence.isPending && <p role="status">Đang tải dữ liệu vận hành…</p>}
+    <h2 className="font-semibold">{uiCopy("Dữ liệu đối chiếu từ DSS")}</h2>
+    {evidence.isPending && <p role="status">{uiCopy("Đang tải dữ liệu vận hành…")}</p>}
     {evidence.isError && <p role="alert">{formatApiError(evidence.error)}</p>}
-    {evidence.data?.demo && <p className="text-dx-muted">Dữ liệu minh họa không dùng để chấm thực chứng.</p>}
+    {evidence.data?.demo && <p className="text-dx-muted">{uiCopy("Dữ liệu minh họa không dùng để chấm thực chứng.")}</p>}
     {evidence.data && !evidence.data.demo && <>
       <p>{evidence.data.activeSource.label}</p>
-      <p>Đã tiếp nhận {evidence.data.lagging.totalReceived ?? '—'} · Tỷ lệ hoàn thành {
+      <p>{uiCopy("Đã tiếp nhận")}{" "} {evidence.data.lagging.totalReceived ?? '—'} {" "}{uiCopy("· Tỷ lệ hoàn thành")}{" "} {
         evidence.data.lagging.completionRatePct == null ? '—' : percent(evidence.data.lagging.completionRatePct)
       }</p>
-      <p>Yêu cầu chờ duyệt {evidence.data.leading.pendingApprovals ?? '—'}</p>
+      <p>{uiCopy("Yêu cầu chờ duyệt")}{" "} {evidence.data.leading.pendingApprovals ?? '—'}</p>
     </>}
-    {!evidence.data?.demo && <p className="mt-2 text-dx-muted">Đối chiếu kỳ và phạm vi trước khi dùng số liệu DSS làm bằng chứng.</p>}
+    {!evidence.data?.demo && <p className="mt-2 text-dx-muted">{uiCopy("Đối chiếu kỳ và phạm vi trước khi dùng số liệu DSS làm bằng chứng.")}</p>}
   </section>;
 }
 
 function AssessmentHistory({ history, offset, setOffset, onShare }: {
   history?: HistoryPage; offset: number; setOffset: (offset: number) => void; onShare?: (id: string) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   if (!history) return null;
   return <section className={panel}>
-    <h2 className="font-semibold">Hồ sơ đã lưu của tổ chức</h2>
-    {!history.items.length && <p className="mt-2 text-sm text-dx-muted">Chưa có hồ sơ ở trang này.</p>}
+    <h2 className="font-semibold">{uiCopy("Hồ sơ đã lưu của tổ chức")}</h2>
+    {!history.items.length && <p className="mt-2 text-sm text-dx-muted">{uiCopy("Chưa có hồ sơ ở trang này.")}</p>}
     {history.items.map(item => <details key={item.id} className="mt-3 rounded-lg border border-dx-line px-3 py-2 text-sm">
-      <summary className="cursor-pointer font-semibold">{item.period} · {item.scope} · H {percent(item.scores[0])}</summary>
+      <summary className="cursor-pointer font-semibold">{item.period} · {item.scope} {" "}{uiCopy("· H")}{" "} {percent(item.scores[0])}</summary>
       <p className="mt-2 break-words">{HPDI_PROFILES[item.profile]} · {item.industry} · {item.methodVersion}</p>
-      <p className="break-words">Nguồn DTI {item.dtiSource}</p>
-      <p className="break-words text-dx-muted">Người lưu {item.createdBy} · {new Date(item.createdAt).toLocaleString('vi-VN')}</p>
-      {onShare && <button type="button" className={action + ' mt-2'} onClick={() => onShare(item.id)}>Chia sẻ hồ sơ vào DSS đã chọn</button>}
+      <p className="break-words">{uiCopy("Nguồn DTI")}{" "} {item.dtiSource}</p>
+      <p className="break-words text-dx-muted">{uiCopy("Người lưu")}{" "} {item.createdBy} · {new Date(item.createdAt).toLocaleString('vi-VN')}</p>
+      {onShare && <button type="button" className={action + ' mt-2'} onClick={() => onShare(item.id)}>{uiCopy("Chia sẻ hồ sơ vào DSS đã chọn")}</button>}
       {HPDI_AXES.map(({ key, title }, index) => {
         const axis = item.axes[key];
         const { earned, max } = summarizeHpdiCriteria(axis.criteria);
         return <div key={key} className="mt-3 break-words border-t border-dx-line pt-2">
           <h3 className="font-semibold">{key} · {title} · {percent(item.scores[index + 1])}</h3>
-          <p>{earned} / {max} · Hệ số {axis.factor.toLocaleString('vi-VN')}</p>
+          <p>{earned} / {max} {" "}{uiCopy("· Hệ số")}{" "} {axis.factor.toLocaleString('vi-VN')}</p>
           <p className="whitespace-pre-wrap">{axis.evidence}</p>
           <ul className="mt-1 list-disc ps-5 text-dx-muted">{axis.criteria.map(row => <li key={row.reference}>
             {row.reference} · {row.status === 'scored' ? row.earned + ' / ' + row.max : 'Không áp dụng · ' + row.reason}
@@ -214,13 +219,14 @@ function AssessmentHistory({ history, offset, setOffset, onShare }: {
       })}
     </details>)}
     {(offset > 0 || offset + pageSize < history.total) && <div className="mt-3 flex gap-2">
-      <button type="button" className={action} disabled={offset === 0} onClick={() => setOffset(offset - pageSize)}>Trang trước</button>
-      <button type="button" className={action} disabled={offset + pageSize >= history.total} onClick={() => setOffset(offset + pageSize)}>Trang sau</button>
+      <button type="button" className={action} disabled={offset === 0} onClick={() => setOffset(offset - pageSize)}>{uiCopy("Trang trước")}</button>
+      <button type="button" className={action} disabled={offset + pageSize >= history.total} onClick={() => setOffset(offset + pageSize)}>{uiCopy("Trang sau")}</button>
     </div>}
   </section>;
 }
 
 export function HpdiDashboard({ draftScope, onShare }: { draftScope?: string; onShare?: (id: string) => void }) {
+  const uiCopy = useWorkspaceText();
   const draftKey = draftScope ? 'synapsedx.hpdi.v2:' + draftScope : undefined;
   const [draft, setDraft] = useState(() => loadDraft(draftKey));
   const [legacy] = useState(() => loadLegacyDraft(draftScope));
@@ -261,61 +267,59 @@ export function HpdiDashboard({ draftScope, onShare }: { draftScope?: string; on
     if (!save.isPending) save.reset();
   }
   return <div className="space-y-4">
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Phương thức đánh giá HPDI">
+    <div className="flex flex-wrap gap-2" role="group" aria-label={uiCopy("Phương thức đánh giá HPDI")}>
       <button type="button" className={mode === 'detail' ? primary : action} aria-pressed={mode === 'detail'}
-        onClick={() => setMode('detail')}>Đánh giá theo DTI</button>
+        onClick={() => setMode('detail')}>{uiCopy("Đánh giá theo DTI")}</button>
       <button type="button" className={mode === 'quick' ? primary : action} aria-pressed={mode === 'quick'}
-        onClick={() => setMode('quick')}>Khảo sát nhanh</button>
+        onClick={() => setMode('quick')}>{uiCopy("Khảo sát nhanh")}</button>
     </div>
     <div className="grid items-start gap-4 xl:grid-cols-2">
       <div className="min-w-0 space-y-4">
         {mode === 'detail' ? <>
           <section className={panel}>
-            <h2 className="font-semibold">Nguồn điểm DTI và phạm vi</h2>
-            <p className="mt-1 text-sm text-dx-muted">Chọn cùng kỳ và phạm vi cho cả ba trục. Đối chiếu câu trả lời giữa lãnh đạo,
-              quản lý và nhân viên thực thi trước khi dùng điểm.</p>
+            <h2 className="font-semibold">{uiCopy("Nguồn điểm DTI và phạm vi")}</h2>
+            <p className="mt-1 text-sm text-dx-muted">{uiCopy("Chọn cùng kỳ và phạm vi cho cả ba trục. Đối chiếu câu trả lời giữa lãnh đạo, quản lý và nhân viên thực thi trước khi dùng điểm.")}</p>
             <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-              <label>Bộ tiêu chí DTI
+              <label>{uiCopy("Bộ tiêu chí DTI")}
                 <select className={input} value={draft.profile}
                   onChange={event => change({ profile: event.target.value as Draft['profile'] })}>
-                  <option value="">Chọn bộ tiêu chí</option>
+                  <option value="">{uiCopy("Chọn bộ tiêu chí")}</option>
                   {Object.entries(HPDI_PROFILES).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
                 </select>
               </label>
-              <label>Kỳ đánh giá
+              <label>{uiCopy("Kỳ đánh giá")}
                 <input className={input} type="month" value={draft.period} onChange={event => change({ period: event.target.value })} />
               </label>
-              <label>Ngành hoặc lĩnh vực
+              <label>{uiCopy("Ngành hoặc lĩnh vực")}
                 <input className={input} value={draft.industry} maxLength={HPDI_LIMITS.text} onChange={event => change({ industry: event.target.value })} />
               </label>
-              <label>Phạm vi tổ chức hoặc luồng việc
+              <label>{uiCopy("Phạm vi tổ chức hoặc luồng việc")}
                 <input className={input} value={draft.scope} maxLength={HPDI_LIMITS.text} onChange={event => change({ scope: event.target.value })} />
               </label>
-              <label className="sm:col-span-2">Mã, liên kết hoặc phiên bản bảng điểm DTI
+              <label className="sm:col-span-2">{uiCopy("Mã, liên kết hoặc phiên bản bảng điểm DTI")}
                 <input className={input} value={draft.dtiSource} maxLength={HPDI_LIMITS.text} onChange={event => change({ dtiSource: event.target.value })} />
               </label>
             </div>
             <details className="mt-3 text-sm">
-              <summary className="cursor-pointer font-medium">Cách ghi tiêu chí và cộng điểm</summary>
+              <summary className="cursor-pointer font-medium">{uiCopy("Cách ghi tiêu chí và cộng điểm")}</summary>
               <ul className="mt-2 list-disc space-y-1 ps-5 text-dx-muted">
-                <li>Dùng Phụ lục I và nhóm ngành tương ứng cho SME. Với doanh nghiệp lớn, ghi mã tiêu chí thực tế theo Phụ lục II và đối chiếu nội dung với từng trục.</li>
-                <li>Chép điểm đạt và điểm tối đa từ cùng bảng điểm. Với mã dùng chung như 2.3 hoặc 7.2, ghi rõ mục con và chỉ lấy phần điểm tương ứng với từng trục.</li>
-                <li>Ghi 0 điểm khi tiêu chí áp dụng nhưng chưa đạt. Nếu không áp dụng, ghi lý do. Trục chỉ cộng các dòng có chấm điểm và cần ít nhất một dòng hợp lệ.</li>
-                <li>Chọn mức cao nhất có bằng chứng đáp ứng đầy đủ trong phạm vi đánh giá. Nếu tổng điểm đạt của P bằng 0, dùng hệ số P thấp nhất để ghi nhận P bằng 0%.</li>
+                <li>{uiCopy("Dùng Phụ lục I và nhóm ngành tương ứng cho SME. Với doanh nghiệp lớn, ghi mã tiêu chí thực tế theo Phụ lục II và đối chiếu nội dung với từng trục.")}</li>
+                <li>{uiCopy("Chép điểm đạt và điểm tối đa từ cùng bảng điểm. Với mã dùng chung như 2.3 hoặc 7.2, ghi rõ mục con và chỉ lấy phần điểm tương ứng với từng trục.")}</li>
+                <li>{uiCopy("Ghi 0 điểm khi tiêu chí áp dụng nhưng chưa đạt. Nếu không áp dụng, ghi lý do. Trục chỉ cộng các dòng có chấm điểm và cần ít nhất một dòng hợp lệ.")}</li>
+                <li>{uiCopy("Chọn mức cao nhất có bằng chứng đáp ứng đầy đủ trong phạm vi đánh giá. Nếu tổng điểm đạt của P bằng 0, dùng hệ số P thấp nhất để ghi nhận P bằng 0%.")}</li>
               </ul>
-              <p className="mt-2 text-dx-muted">Ví dụ đầy đủ với P 8/10 × 0,66, D 6/10 × 0,50 và I 5/10 × 0,33.
-                Sau khi nhân mỗi trục với 30%, kết quả là P 15,84%, D 9%, I 4,95% và H 70,21%.</p>
+              <p className="mt-2 text-dx-muted">{uiCopy("Ví dụ đầy đủ với P 8/10 × 0,66, D 6/10 × 0,50 và I 5/10 × 0,33. Sau khi nhân mỗi trục với 30%, kết quả là P 15,84%, D 9%, I 4,95% và H 70,21%.")}</p>
             </details>
             <p className="mt-3 flex flex-wrap gap-4 text-sm">
-              <a className="text-dx-accent underline" href={nationalDti} target="_blank" rel="noreferrer">Bộ tiêu chí 1567/QĐ-BKHCN</a>
-              <a className="text-dx-accent underline" href={guideScoring} target="_blank" rel="noreferrer">Phương pháp DX-OS §2.4</a>
+              <a className="text-dx-accent underline" href={nationalDti} target="_blank" rel="noreferrer">{uiCopy("Bộ tiêu chí 1567/QĐ-BKHCN")}</a>
+              <a className="text-dx-accent underline" href={guideScoring} target="_blank" rel="noreferrer">{uiCopy("Phương pháp DX-OS §2.4")}</a>
             </p>
           </section>
           {legacy && <details className={panel + ' text-sm'}>
-            <summary className="cursor-pointer font-medium">Điểm từ bản nháp trước đây</summary>
-            <p className="mt-2 text-dx-muted">Đối chiếu các số đã nhập với bảng điểm nguồn khi điền từng tiêu chí.</p>
+            <summary className="cursor-pointer font-medium">{uiCopy("Điểm từ bản nháp trước đây")}</summary>
+            <p className="mt-2 text-dx-muted">{uiCopy("Đối chiếu các số đã nhập với bảng điểm nguồn khi điền từng tiêu chí.")}</p>
             <ul className="mt-1 space-y-1">{HPDI_AXES.map(({ key }, index) => <li key={key}>
-              {key} · {legacy[index].earned || '—'} / {legacy[index].max || '—'} · Hệ số {legacy[index].supp || '—'}
+              {key} · {legacy[index].earned || '—'} / {legacy[index].max || '—'} {" "}{uiCopy("· Hệ số")}{" "} {legacy[index].supp || '—'}
             </li>)}</ul>
           </details>}
           <DssReference scope={draftScope} />
@@ -323,24 +327,23 @@ export function HpdiDashboard({ draftScope, onShare }: { draftScope?: string; on
             onChange={value => changeAxis(axis.key, value)} />)}
           <div className={panel + ' space-y-2 text-sm'}>
             <p role="status">{completeAxes}/3 trục đã có điểm và bằng chứng</p>
-            {scores && <a className="block text-dx-accent underline xl:hidden" href="#hpdi-result">Xem kết quả HPDI</a>}
+            {scores && <a className="block text-dx-accent underline xl:hidden" href="#hpdi-result">{uiCopy("Xem kết quả HPDI")}</a>}
             {history.data?.permissions?.canSave && <button type="button" className={primary}
               disabled={!assessment || save.isPending} onClick={() => assessment && save.mutate(assessment)}>
               {save.isPending ? 'Đang lưu…' : 'Lưu hồ sơ cho tổ chức'}
             </button>}
-            {history.data?.permissions?.canSave === false && <p className="text-dx-muted">Tài khoản này có quyền xem hồ sơ. Người có quyền ghi báo cáo có thể lưu kết quả.</p>}
-            {save.isSuccess && <p role="status">Đã lưu hồ sơ kỳ {save.data.period}.</p>}
+            {history.data?.permissions?.canSave === false && <p className="text-dx-muted">{uiCopy("Tài khoản này có quyền xem hồ sơ. Người có quyền ghi báo cáo có thể lưu kết quả.")}</p>}
+            {save.isSuccess && <p role="status">{uiCopy("Đã lưu hồ sơ kỳ")}{" "} {save.data.period}.</p>}
             {save.isError && <p role="alert">{formatApiError(save.error)}</p>}
           </div>
-          {draftScope && history.isPending && <p className={panel + ' text-sm'} role="status">Đang tải hồ sơ của tổ chức…</p>}
+          {draftScope && history.isPending && <p className={panel + ' text-sm'} role="status">{uiCopy("Đang tải hồ sơ của tổ chức…")}</p>}
           {history.isError && <p role="alert" className={panel + ' text-sm'}>{formatApiError(history.error)}</p>}
           <AssessmentHistory history={history.data} offset={offset} setOffset={setOffset} onShare={onShare} />
         </> : <>
           <section className={panel}>
-            <h2 className="font-semibold">Ba câu hỏi về vận hành thực tế</h2>
-            <p className="mt-1 text-sm text-dx-muted">Dùng cùng một luồng việc và chọn theo những gì đã diễn ra trong kỳ quan sát gần nhất.
-              Kết quả là ước tính sơ bộ theo bài khảo sát DX-OS §2.6.</p>
-            <a className="mt-2 inline-block text-sm text-dx-accent underline" href={guideQuick} target="_blank" rel="noreferrer">Xem bài khảo sát DX-OS §2.6</a>
+            <h2 className="font-semibold">{uiCopy("Ba câu hỏi về vận hành thực tế")}</h2>
+            <p className="mt-1 text-sm text-dx-muted">{uiCopy("Dùng cùng một luồng việc và chọn theo những gì đã diễn ra trong kỳ quan sát gần nhất. Kết quả là ước tính sơ bộ theo bài khảo sát DX-OS §2.6.")}</p>
+            <a className="mt-2 inline-block text-sm text-dx-accent underline" href={guideQuick} target="_blank" rel="noreferrer">{uiCopy("Xem bài khảo sát DX-OS §2.6")}</a>
           </section>
           {HPDI_AXES.map((axis, index) => <fieldset key={axis.key} className={panel}>
             <legend className="px-2 font-semibold">{axis.key} · {axis.title}</legend>
@@ -351,7 +354,7 @@ export function HpdiDashboard({ draftScope, onShare }: { draftScope?: string; on
               <span>{HPDI_QUICK_POINTS[level]}% · {label}</span>
             </label>)}
           </fieldset>)}
-          {scores && <a className="block text-sm text-dx-accent underline xl:hidden" href="#hpdi-result">Xem HPDI sơ bộ</a>}
+          {scores && <a className="block text-sm text-dx-accent underline xl:hidden" href="#hpdi-result">{uiCopy("Xem HPDI sơ bộ")}</a>}
         </>}
       </div>
       <div className="min-w-0 space-y-4">

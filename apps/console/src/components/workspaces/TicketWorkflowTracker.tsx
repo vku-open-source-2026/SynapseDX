@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useEffect, useState } from "react";
 import {
   Archive,
@@ -1102,6 +1103,7 @@ export function TicketStagePill({
   row: Record<string, unknown>;
   showProgress?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const flow = resolveTicketFlow(resource, row);
   if (!flow.supported) {
     return (
@@ -1137,7 +1139,7 @@ export function TicketStagePill({
             {flow.isRejected ? "×" : `${flow.currentIndex + 1}/${flow.totalSteps}`}
           </span>
           <span>
-            {flow.isRejected ? "Từ chối" : flow.currentStep?.label}
+            {flow.isRejected ? uiCopy("Từ chối") : uiCopy(flow.currentStep?.label || "")}
           </span>
         </span>
 
@@ -1150,12 +1152,12 @@ export function TicketStagePill({
           ) : flow.aiTriage?.status === "suggested_approve" ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
               <Sparkles size={10} />
-              AI: Duyệt{pct}
+              {uiCopy("AI: Duyệt")}{pct}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
               <Clock size={10} />
-              Chờ AI
+              {uiCopy("Chờ AI")}
             </span>
           )
         ) : null}
@@ -1188,6 +1190,7 @@ export function TicketWorkflowStepper({
   compact?: boolean;
   onNodeAction?: (actionKey: string) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const flow = resolveTicketFlow(resource, record);
   const topology = getProcessTopology(resource);
   const [viewMode, setViewMode] = useState<"graph" | "steps">(
@@ -1227,7 +1230,7 @@ export function TicketWorkflowStepper({
             ) : (
               <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold", activeColor.pill)}>
                 <span className={cn("h-2 w-2 rounded-full", activeColor.dot, !flow.isTerminal && "animate-pulse")} />
-                Bước {flow.currentIndex + 1}/{flow.totalSteps}: {flow.currentStep?.label}
+                {uiCopy("Bước")}{" "} {flow.currentIndex + 1}/{flow.totalSteps}: {uiCopy(flow.currentStep?.label || "")}
               </span>
             )}
             {flow.aiTriage?.suggestedAction ? (
@@ -1240,7 +1243,7 @@ export function TicketWorkflowStepper({
                 )}
               >
                 <Sparkles size={11} />
-                AI gợi ý: {flow.aiTriage.suggestedAction === "reject" ? "Từ chối" : "Phê duyệt"}
+                {uiCopy("AI gợi ý:")}{" "} {flow.aiTriage.suggestedAction === "reject" ? uiCopy("Từ chối") : uiCopy("Phê duyệt")}
               </span>
             ) : null}
           </div>
@@ -1258,7 +1261,7 @@ export function TicketWorkflowStepper({
                     : "text-dx-muted hover:text-dx-fg",
                 )}
               >
-                Đồ thị quy trình
+                {uiCopy("Đồ thị quy trình")}
               </button>
               <button
                 type="button"
@@ -1270,12 +1273,12 @@ export function TicketWorkflowStepper({
                     : "text-dx-muted hover:text-dx-fg",
                 )}
               >
-                Các bước ({flow.totalSteps})
+                {uiCopy("Các bước (")}{flow.totalSteps})
               </button>
             </div>
           ) : null}
           <span className="rounded-full border border-dx-line bg-dx-surface px-3 py-1 font-mono text-xs font-bold text-dx-fg shadow-2xs">
-            {flow.progressPct}% hoàn tất
+            {flow.progressPct}{uiCopy("% hoàn tất")}
           </span>
         </div>
       </div>
@@ -1366,18 +1369,18 @@ export function TicketWorkflowStepper({
                           {done ? <CheckCircle2 size={13} /> : <Icon size={13} />}
                         </span>
                         <span className="text-xs font-bold leading-tight text-dx-fg">
-                          {step.label}
+                          {uiCopy(step.label)}
                         </span>
                       </div>
                       {current ? (
                         <span className="shrink-0 rounded-full bg-white/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-dx-fg shadow-2xs dark:bg-slate-900">
-                          Hiện tại
+                          {uiCopy("Hiện tại")}
                         </span>
                       ) : null}
                     </div>
                     {!compact ? (
                       <p className="mt-1.5 line-clamp-2 text-[11px] leading-4 text-dx-muted">
-                        {step.description}
+                        {uiCopy(step.description)}
                       </p>
                     ) : null}
                     {step.timestamp ? (
@@ -1407,6 +1410,7 @@ export function DecisionPreReviewCard({
   autoEvaluate?: boolean;
   onApplySuggestion?: (suggestion: "approve" | "reject", result: DecisionRouteResult) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const row = record || {};
   const { m } = useI18n();
   const savedTriage = extractAiTriage(row);
@@ -1488,7 +1492,7 @@ export function DecisionPreReviewCard({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-dx-fg">
-                Synapse Decision Model · Duyệt trước
+                {uiCopy("Synapse Decision Model · Duyệt trước")}
               </h4>
               <span className="rounded-md bg-white/80 px-2 py-0.5 font-mono text-[10px] text-dx-muted dark:bg-slate-900">
                 {effectiveModel}
@@ -1532,14 +1536,13 @@ export function DecisionPreReviewCard({
         <div className="mt-3 space-y-2">
           <div className="flex items-center justify-between text-[11px] font-medium text-dx-muted">
             <span>
-              Độ tin cậy:{" "}
+              {uiCopy("Độ tin cậy:")}{" "}
               <strong className="text-dx-fg">
                 {Math.round(effectiveConfidence * 100)}%
               </strong>
             </span>
             <span>
-              Approve {approveProb !== undefined ? `${Math.round(approveProb * 100)}%` : "—"} ·
-              Reject {rejectProb !== undefined ? `${Math.round(rejectProb * 100)}%` : "—"}
+              {uiCopy("Approve")}{" "} {approveProb !== undefined ? `${Math.round(approveProb * 100)}%` : "—"} {" "}{uiCopy("· Reject")}{" "} {rejectProb !== undefined ? `${Math.round(rejectProb * 100)}%` : "—"}
             </span>
           </div>
           <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/70 dark:bg-slate-900">

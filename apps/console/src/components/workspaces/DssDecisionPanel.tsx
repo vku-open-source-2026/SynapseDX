@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../../lib/api';
@@ -51,6 +52,7 @@ export function decisionSkills(value: unknown): string[] {
 export function DssDecisionPanel({ sourceLabel, tasks, resourceDatasets = [], demo = false }: {
   sourceLabel: string; tasks: DecisionTask[]; resourceDatasets?: DecisionDataset[]; demo?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const [resources, setResources] = useState<Resource[]>([]);
   const [resourceDataset, setResourceDataset] = useState('');
   const [text, setText] = useState('');
@@ -117,23 +119,23 @@ export function DssDecisionPanel({ sourceLabel, tasks, resourceDatasets = [], de
   };
 
   return <Card className="space-y-3 p-4 print:hidden">
-    <h2 className="font-semibold">Gợi ý xử lý và phân bổ công việc</h2>
-    <p className="text-sm text-dx-muted">Nguồn công việc {sourceLabel || 'Dataset đang chọn'}{demo ? ' · Dữ liệu mô phỏng' : ''}. Phương án dành cho người điều phối xem xét.</p>
+    <h2 className="font-semibold">{uiCopy("Gợi ý xử lý và phân bổ công việc")}</h2>
+    <p className="text-sm text-dx-muted">{uiCopy("Nguồn công việc")}{" "} {sourceLabel || 'Dataset đang chọn'}{demo ? ' · Dữ liệu mô phỏng' : ''}{uiCopy(". Phương án dành cho người điều phối xem xét.")}</p>
     <details className="rounded-lg border border-dx-line p-3">
-      <summary className="cursor-pointer text-sm font-semibold">Xếp thứ tự công việc từ dữ liệu có cấu trúc</summary>
-      <p className="mt-2 text-sm text-dx-muted">Việc quá hạn tăng một mức ưu tiên, tối đa 5. Có thể chọn các việc cần phân bổ.</p>
-      {demands.length < 1 ? <p className="mt-2 text-sm">Chưa có công việc mở trong nguồn này.</p> : <ul className="mt-2 max-h-60 divide-y divide-dx-line overflow-auto">
+      <summary className="cursor-pointer text-sm font-semibold">{uiCopy("Xếp thứ tự công việc từ dữ liệu có cấu trúc")}</summary>
+      <p className="mt-2 text-sm text-dx-muted">{uiCopy("Việc quá hạn tăng một mức ưu tiên, tối đa 5. Có thể chọn các việc cần phân bổ.")}</p>
+      {demands.length < 1 ? <p className="mt-2 text-sm">{uiCopy("Chưa có công việc mở trong nguồn này.")}</p> : <ul className="mt-2 max-h-60 divide-y divide-dx-line overflow-auto">
         {demands.map(item => <li key={item.id} className="py-2 text-sm">
           <label className="flex items-start gap-2">
             <input type="checkbox" className="mt-1" checked={selected.includes(item.id)} onChange={() => selectTask(item.id)} />
-            <span>{item.title} · Ưu tiên {byPriority(item)}{item.overdue ? ' · Quá hạn' : ''}{item.skills?.length ? ' · ' + item.skills.join(', ') : ''}</span>
+            <span>{item.title} {" "}{uiCopy("· Ưu tiên")}{" "} {byPriority(item)}{item.overdue ? ' · Quá hạn' : ''}{item.skills?.length ? ' · ' + item.skills.join(', ') : ''}</span>
           </label>
         </li>)}
       </ul>}
     </details>
     <details className="rounded-lg border border-dx-line p-3">
-      <summary className="cursor-pointer text-sm font-semibold">Trích công việc từ nội dung phi cấu trúc</summary>
-      <label className="mt-3 block text-sm">Biên bản, yêu cầu hoặc nhật ký
+      <summary className="cursor-pointer text-sm font-semibold">{uiCopy("Trích công việc từ nội dung phi cấu trúc")}</summary>
+      <label className="mt-3 block text-sm">{uiCopy("Biên bản, yêu cầu hoặc nhật ký")}
         <textarea className={inputClassName + ' mt-1 w-full'} rows={4} maxLength={8000} value={text}
           onChange={event => { setText(event.target.value); extract.reset(); }} />
       </label>
@@ -142,24 +144,24 @@ export function DssDecisionPanel({ sourceLabel, tasks, resourceDatasets = [], de
       </Button>
       {extract.isError && <p className="mt-2 text-sm" role="alert">{formatApiError(extract.error)}</p>}
       {extract.data && <div className="mt-2 space-y-2 text-sm">
-        {extract.data.model && <p className="text-dx-muted">Mô hình {extract.data.model}</p>}
-        {!extract.data.tasks.length && <p>Chưa tìm được việc có trích dẫn trong nội dung nguồn.</p>}
+        {extract.data.model && <p className="text-dx-muted">{uiCopy("Mô hình")}{" "} {extract.data.model}</p>}
+        {!extract.data.tasks.length && <p>{uiCopy("Chưa tìm được việc có trích dẫn trong nội dung nguồn.")}</p>}
         {extract.data.tasks.map(task => <div key={task.title} className="rounded-lg bg-dx-subtle p-3">
-          <p className="font-semibold">{task.title} · Ưu tiên {task.priority}</p>
+          <p className="font-semibold">{task.title} {" "}{uiCopy("· Ưu tiên")}{" "} {task.priority}</p>
           <blockquote className="mt-1 whitespace-pre-wrap break-words text-dx-muted">{task.quote}</blockquote>
           <Button variant="ghost" disabled={accepted.some(item => item.title === task.title)} onClick={() => addExtracted(task)}>
-            Thêm vào phương án
+            {uiCopy("Thêm vào phương án")}
           </Button>
         </div>)}
       </div>}
     </details>
     <details className="rounded-lg border border-dx-line p-3">
-      <summary className="cursor-pointer text-sm font-semibold">Phân bổ nguồn lực bằng GRASP</summary>
-      <p className="mt-2 text-sm text-dx-muted">Xác nhận số việc đồng thời, trạng thái và kỹ năng của nguồn lực. Thuật toán ưu tiên xếp được nhiều việc rồi xét độ ưu tiên, chi phí đổi người và độ cân tải.</p>
+      <summary className="cursor-pointer text-sm font-semibold">{uiCopy("Phân bổ nguồn lực bằng GRASP")}</summary>
+      <p className="mt-2 text-sm text-dx-muted">{uiCopy("Xác nhận số việc đồng thời, trạng thái và kỹ năng của nguồn lực. Thuật toán ưu tiên xếp được nhiều việc rồi xét độ ưu tiên, chi phí đổi người và độ cân tải.")}</p>
       {!demo && resourceDatasets.length > 0 && <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="text-sm">Dataset nguồn lực
+        <label className="text-sm">{uiCopy("Dataset nguồn lực")}
           <select className={selectClassName + ' mt-1 block'} value={resourceDataset} onChange={event => setResourceDataset(event.target.value)}>
-            <option value="">Chọn dataset</option>
+            <option value="">{uiCopy("Chọn dataset")}</option>
             {resourceDatasets.map(dataset => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}
           </select>
         </label>
@@ -167,39 +169,39 @@ export function DssDecisionPanel({ sourceLabel, tasks, resourceDatasets = [], de
           {loadResources.isPending ? 'Đang tải…' : 'Nạp danh sách nguồn lực'}
         </Button>
         {loadResources.isError && <p role="alert" className="text-sm">{formatApiError(loadResources.error)}</p>}
-        {loadResources.isSuccess && !loadResources.data.length && <p className="text-sm">Dataset chưa có bản ghi nguồn lực.</p>}
+        {loadResources.isSuccess && !loadResources.data.length && <p className="text-sm">{uiCopy("Dataset chưa có bản ghi nguồn lực.")}</p>}
       </div>}
       <div className="mt-3 space-y-3">
         {resources.map((row, index) => <fieldset key={row.id} className="grid gap-2 rounded-lg bg-dx-subtle p-3 sm:grid-cols-[1.5fr_1fr_1.5fr]">
-          <legend className="px-1 text-sm font-medium">Nguồn lực {index + 1}</legend>
-          <label className="text-sm">Tên hoặc mã nguồn lực<input className={inputClassName + ' mt-1 w-full'} maxLength={120}
+          <legend className="px-1 text-sm font-medium">{uiCopy("Nguồn lực")}{" "} {index + 1}</legend>
+          <label className="text-sm">{uiCopy("Tên hoặc mã nguồn lực")}<input className={inputClassName + ' mt-1 w-full'} maxLength={120}
             value={row.name} onChange={event => editResource(row.id, { name: event.target.value })} /></label>
-          <label className="text-sm">Số việc đồng thời<input className={inputClassName + ' mt-1 w-full'} type="number" min={1} max={20}
+          <label className="text-sm">{uiCopy("Số việc đồng thời")}<input className={inputClassName + ' mt-1 w-full'} type="number" min={1} max={20}
             value={row.capacity} onChange={event => editResource(row.id, { capacity: event.target.value })} /></label>
-          <label className="text-sm">Kỹ năng, cách nhau bằng dấu phẩy<input className={inputClassName + ' mt-1 w-full'}
+          <label className="text-sm">{uiCopy("Kỹ năng, cách nhau bằng dấu phẩy")}<input className={inputClassName + ' mt-1 w-full'}
             value={row.skills} onChange={event => editResource(row.id, { skills: event.target.value })} /></label>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={row.available} onChange={event => editResource(row.id, { available: event.target.checked })} /> Khả dụng
+            <input type="checkbox" checked={row.available} onChange={event => editResource(row.id, { available: event.target.checked })} /> {" "}{uiCopy("Khả dụng")}
           </label>
-          <Button variant="ghost" onClick={() => { setResources(current => current.filter(item => item.id !== row.id)); suggest.reset(); }}>Xóa nguồn lực</Button>
+          <Button variant="ghost" onClick={() => { setResources(current => current.filter(item => item.id !== row.id)); suggest.reset(); }}>{uiCopy("Xóa nguồn lực")}</Button>
         </fieldset>)}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button variant="ghost" disabled={resources.length >= LIMIT} onClick={() => {
           setResources(current => [...current, emptyResource()]); suggest.reset();
-        }}>Thêm nguồn lực</Button>
+        }}>{uiCopy("Thêm nguồn lực")}</Button>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={retainAssignee} onChange={event => { setRetainAssignee(event.target.checked); suggest.reset(); }} /> Ưu tiên giữ người đang phụ trách
+          <input type="checkbox" checked={retainAssignee} onChange={event => { setRetainAssignee(event.target.checked); suggest.reset(); }} /> {" "}{uiCopy("Ưu tiên giữ người đang phụ trách")}
         </label>
       </div>
-      <p className="mt-3 text-sm text-dx-muted">{allocationTasks.length} việc trong phương án. {selected.length ? 'Dùng danh sách đã chọn.' : 'Dùng toàn bộ việc mở.'}</p>
-      {allocationTasks.length > LIMIT && <p className="text-sm">Chọn tối đa {LIMIT} việc để chạy một phương án.</p>}
+      <p className="mt-3 text-sm text-dx-muted">{allocationTasks.length} {" "}{uiCopy("việc trong phương án.")}{" "} {selected.length ? 'Dùng danh sách đã chọn.' : 'Dùng toàn bộ việc mở.'}</p>
+      {allocationTasks.length > LIMIT && <p className="text-sm">{uiCopy("Chọn tối đa")}{" "} {LIMIT} {" "}{uiCopy("việc để chạy một phương án.")}</p>}
       <Button className="mt-2" variant="primary" disabled={!validResources || !allocationTasks.length || allocationTasks.length > LIMIT || suggest.isPending}
         onClick={() => suggest.mutate()}>{suggest.isPending ? 'Đang tìm phương án…' : 'Chạy gợi ý phân bổ'}</Button>
       {suggest.isError && <p role="alert" className="mt-2 text-sm">{formatApiError(suggest.error)}</p>}
       {allocation && <div className="mt-3 space-y-2 text-sm">
-        <p role="status" className="font-semibold">Đã gợi ý {allocation.result.assignedCount}/{allocation.result.demandCount} việc · GRASP</p>
-        <ul className="space-y-1">{allocation.result.resourceUsage.map(row => <li key={row.resourceId}>{allocation.names.get(row.resourceId)} · {row.used}/{row.capacity} suất</li>)}</ul>
+        <p role="status" className="font-semibold">{uiCopy("Đã gợi ý")}{" "} {allocation.result.assignedCount}/{allocation.result.demandCount} {" "}{uiCopy("việc · GRASP")}</p>
+        <ul className="space-y-1">{allocation.result.resourceUsage.map(row => <li key={row.resourceId}>{allocation.names.get(row.resourceId)} · {row.used}/{row.capacity} {" "}{uiCopy("suất")}</li>)}</ul>
         <ul className="divide-y divide-dx-line">{allocation.result.assignments.map(row => <li key={row.demandId} className="py-1">
           {allocation.titles.get(row.demandId)} → {allocation.names.get(row.resourceId)}</li>)}
           {allocation.result.unassigned.map(row => <li key={row.demandId} className="py-1 text-dx-muted">

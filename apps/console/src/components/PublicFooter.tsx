@@ -32,7 +32,7 @@ function Ext({ href, children }: { href: string; children: React.ReactNode }) {
 
 /** Footer shared by the public pages (same columns as the other Synapse sites). */
 export function PublicFooter() {
-  const { m } = useI18n();
+  const { m, lang } = useI18n();
   const f = m.footer;
   const l = f.links;
   return (
@@ -57,6 +57,8 @@ export function PublicFooter() {
           <Ext href={SDK}>{l.sdk}</Ext>
         </Column>
         <Column title={f.support}>
+          <Link to="/wiki/$product" params={{ product: 'city' }} className={LINK}>{lang === 'vi' ? 'Hướng dẫn SynapseCity' : 'SynapseCity guide'}</Link>
+          <Link to="/wiki/$product" params={{ product: 'sos' }} className={LINK}>{lang === 'vi' ? 'Hướng dẫn SynapseCity SOS' : 'SynapseCity SOS guide'}</Link>
           <Ext href={SELF_HOST}>{l.selfHost}</Ext>
           <Ext href={`${REPO}/issues`}>{l.issues}</Ext>
           <Ext href={`${REPO}/blob/main/CONTRIBUTING.md`}>{l.contributing}</Ext>

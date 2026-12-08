@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** A workspace sidebar row with an inline icon personalisation action. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
+import { useAdminLang } from "../../lib/i18n-context";
 import { Pencil } from "lucide-react";
 import { LockedService } from "../LockedService";
 import { cn } from "../../lib/utils";
@@ -38,6 +40,8 @@ export function WorkspaceSidebarItem({
   product: string;
   userKey: string;
 }) {
+  const uiCopy = useWorkspaceText();
+  const lang = useAdminLang();
   const { icon: resolvedIcon } = useWorkspaceIconPreference(
     userKey,
     product,
@@ -120,8 +124,8 @@ export function WorkspaceSidebarItem({
             current: resolvedIcon,
           })
         }
-        aria-label={`Change icon for ${label}`}
-        title="Change icon"
+        aria-label={lang === "vi" ? `Đổi biểu tượng cho ${label}` : `Change icon for ${label}`}
+        title={uiCopy("Change icon")}
         className={cn(
           "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md",
           "text-dx-muted opacity-0 transition group-hover:opacity-100 hover:bg-dx-surface hover:text-teal-600",

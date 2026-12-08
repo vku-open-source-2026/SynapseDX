@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Assistant lane: grounded Q&A with numbered citations, RAG source explorer & quick indexing. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles, Loader2, Database, Plus, FileText } from 'lucide-react';
@@ -52,6 +53,7 @@ function retrievalLabel(retrieval?: string): string {
 }
 
 export function AssistantModule() {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const lang = useAdminLang();
@@ -136,7 +138,7 @@ export function AssistantModule() {
     <section className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">{uiCopy("CAPABILITY MODULE")}</p>
           <h2 className="text-lg font-semibold tracking-tight text-dx-fg">
             {t('Trợ lý AI có trích dẫn nguồn', 'Grounded assistant')}
           </h2>
@@ -192,12 +194,12 @@ export function AssistantModule() {
           id="rag-question"
           className={`${inputClassName} min-w-0 flex-1`}
           placeholder={t('Đặt câu hỏi về workspace, dataset hoặc tệp tin…', 'Ask a question about accessible workspace, datasets or files…')}
-          aria-label="Question"
+          aria-label={uiCopy("Question")}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
         />
         <Button variant="primary" type="submit" disabled={busy || !question.trim()}>
-          {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />} Ask
+          {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />} {" "}{uiCopy("Ask")}
         </Button>
       </form>
 
@@ -226,7 +228,7 @@ export function AssistantModule() {
           <p className="text-sm text-dx-muted">{t('Đang truy xuất nguồn dữ liệu khả dụng…', 'Retrieving accessible sources…')}</p>
         ) : answer ? (
           <>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">Answer</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dx-muted">{uiCopy("Answer")}</p>
             <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-dx-fg">
               {answer.noAnswer ? 'No grounded answer' : !answer.citations?.length || answer.grounded === false ? 'Conversational answer without sources' : `Confidence ${Math.round((answer.confidence || 0) * 100)}%`}
             </h3>
@@ -281,7 +283,7 @@ export function AssistantModule() {
             <EmptyState
               title={t('Không tải được danh sách tài liệu RAG', 'RAG documents could not be loaded')}
               message={formatApiError(docsQuery.error, t('Kiểm tra kết nối và thử lại.', 'Check your connection and retry.'))}
-              action={<Button type="button" variant="primary" onClick={() => void docsQuery.refetch()}>Retry</Button>}
+              action={<Button type="button" variant="primary" onClick={() => void docsQuery.refetch()}>{uiCopy("Retry")}</Button>}
             />
           </div>
         ) : docs.length === 0 ? (
@@ -314,12 +316,12 @@ export function AssistantModule() {
 
       {usage.isError ? (
         <p role="alert" className="text-xs text-red-700 dark:text-red-300">
-          Usage could not be loaded: {(usage.error as Error)?.message}{' '}
-          <button type="button" className="font-semibold underline" onClick={() => void usage.refetch()}>Retry</button>
+          {uiCopy("Usage could not be loaded:")}{" "} {(usage.error as Error)?.message}{' '}
+          <button type="button" className="font-semibold underline" onClick={() => void usage.refetch()}>{uiCopy("Retry")}</button>
         </p>
       ) : (
         <p className="text-xs text-dx-muted">
-          {stats.queries || 0} queries · ${Number(stats.costUsd || 0).toFixed(6)} metered · {stats.noAnswer || 0} no-answer paths
+          {stats.queries || 0} {" "}{uiCopy("queries · $")}{Number(stats.costUsd || 0).toFixed(6)} {" "}{uiCopy("metered ·")}{" "} {stats.noAnswer || 0} {" "}{uiCopy("no-answer paths")}
         </p>
       )}
     </section>

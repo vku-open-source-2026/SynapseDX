@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useContext, useMemo, useState } from "react";
 import { ArrowUpDown, Download, Eye } from "lucide-react";
 import {
@@ -14,7 +15,8 @@ import {
 import { WorkspaceActions } from "./WorkspaceActions";
 import { RecordSelection } from "./RecordSelection";
 import { useI18n, fill } from "../../lib/i18n-context";
-import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { workspaceFieldLabel } from "../../lib/workspace-copy";
+import type { Lang } from "../../lib/i18n-context";
 import { relativeTime } from "../../lib/format";
 import { EmptyState, ScrollRegion, Skeleton } from "../ui";
 import { SemanticBadge, summarizeCompactValue } from "./StructuredFieldView";
@@ -27,8 +29,8 @@ import {
 } from "./TicketWorkflowTracker";
 import { cn } from "../../lib/utils";
 
-export function fieldLabel(name: string) {
-  return formatFieldLabel(name);
+export function fieldLabel(name: string, lang: Lang = "en") {
+  return workspaceFieldLabel(name, lang);
 }
 
 function formatCompactCell(column: string, raw: unknown): string {
@@ -67,12 +69,13 @@ export function RecordTable({
   error?: string | null;
   preview?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const actions = useContext(WorkspaceActions);
   // Null-safe outside the member runtime (the admin builder preview renders
   // real data without a RecordSelection provider).
   const selection = useContext(RecordSelection);
   const select = selection?.select;
-  const { m } = useI18n();
+  const { m, lang } = useI18n();
   const [sort, setSort] = useState<{ field: string; asc: boolean } | null>(
     null,
   );
@@ -125,7 +128,7 @@ export function RecordTable({
     return (
       <div className="rounded-xl border border-dx-line bg-dx-subtle p-5 text-xs text-dx-muted">
         {fill(m.workspace.searchPreview, {
-          columns: columns.map(fieldLabel).join(" / "),
+          columns: columns.map(column => fieldLabel(column, lang)).join(" / "),
         })}
       </div>
     );
@@ -160,7 +163,7 @@ export function RecordTable({
                 onClick={() => setStageFilter(tab.key)}
                 className="inline-flex items-center gap-1.5 rounded-full border border-dx-line bg-dx-surface px-3 py-1 text-[11px] font-semibold text-dx-muted"
               >
-                <span>{tab.label}</span>
+                <span>{uiCopy(tab.label)}</span>
               </button>
             ))}
           </div>
@@ -219,7 +222,7 @@ export function RecordTable({
                     : "border-dx-line bg-dx-surface text-dx-muted hover:text-dx-fg",
                 )}
               >
-                <span>{tab.label}</span>
+                <span>{uiCopy(tab.label)}</span>
                 <span className="rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-900/70">
                   {count}
                 </span>
@@ -277,7 +280,7 @@ export function RecordTable({
                     type="button"
                     className="flex items-center gap-1.5"
                     aria-label={fill(m.workspace.sortBy, {
-                      field: fieldLabel(column),
+                      field: fieldLabel(column, lang),
                     })}
                     onClick={() =>
                       setSort({
@@ -286,7 +289,7 @@ export function RecordTable({
                       })
                     }
                   >
-                    {fieldLabel(column)}
+                    {fieldLabel(column, lang)}
                     <ArrowUpDown size={11} />
                   </button>
                 </th>
@@ -458,7 +461,7 @@ export function RecordTable({
                           onClick={open}
                         >
                           <Eye size={13} />
-                          <span>Xem</span>
+                          <span>{uiCopy("Xem")}</span>
                         </button>
                       );
                     }
@@ -483,7 +486,7 @@ export function RecordTable({
                         }}
                       >
                         <Eye size={13} />
-                        <span>Xem</span>
+                        <span>{uiCopy("Xem")}</span>
                       </a>
                     );
                   })()}

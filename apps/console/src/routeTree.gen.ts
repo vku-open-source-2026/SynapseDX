@@ -33,6 +33,7 @@ import { Route as AdminWorkflowsRouteImport } from './routes/admin/workflows'
 import { Route as AdminWorkspacesRouteImport } from './routes/admin/workspaces'
 import { Route as FormsFormIdRouteImport } from './routes/forms.$formId'
 import { Route as OidcCallbackRouteImport } from './routes/oidc.callback'
+import { Route as WikiProductRouteImport } from './routes/wiki.$product'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -154,6 +155,11 @@ const OidcCallbackRoute = OidcCallbackRouteImport.update({
   path: '/oidc/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WikiProductRoute = WikiProductRouteImport.update({
+  id: '/wiki/$product',
+  path: '/wiki/$product',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -179,6 +185,7 @@ export interface FileRoutesByFullPath {
   '/admin/workspaces': typeof AdminWorkspacesRoute
   '/forms/$formId': typeof FormsFormIdRoute
   '/oidc/callback': typeof OidcCallbackRoute
+  '/wiki/$product': typeof WikiProductRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRoutesByTo {
@@ -204,6 +211,7 @@ export interface FileRoutesByTo {
   '/admin/workspaces': typeof AdminWorkspacesRoute
   '/forms/$formId': typeof FormsFormIdRoute
   '/oidc/callback': typeof OidcCallbackRoute
+  '/wiki/$product': typeof WikiProductRoute
   '/admin': typeof AdminIndexRoute
 }
 export interface FileRoutesById {
@@ -231,6 +239,7 @@ export interface FileRoutesById {
   '/admin/workspaces': typeof AdminWorkspacesRoute
   '/forms/$formId': typeof FormsFormIdRoute
   '/oidc/callback': typeof OidcCallbackRoute
+  '/wiki/$product': typeof WikiProductRoute
   '/admin/': typeof AdminIndexRoute
 }
 export interface FileRouteTypes {
@@ -259,6 +268,7 @@ export interface FileRouteTypes {
     | '/admin/workspaces'
     | '/forms/$formId'
     | '/oidc/callback'
+    | '/wiki/$product'
     | '/admin/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -284,6 +294,7 @@ export interface FileRouteTypes {
     | '/admin/workspaces'
     | '/forms/$formId'
     | '/oidc/callback'
+    | '/wiki/$product'
     | '/admin'
   id:
     | '__root__'
@@ -310,6 +321,7 @@ export interface FileRouteTypes {
     | '/admin/workspaces'
     | '/forms/$formId'
     | '/oidc/callback'
+    | '/wiki/$product'
     | '/admin/'
   fileRoutesById: FileRoutesById
 }
@@ -324,6 +336,7 @@ export interface RootRouteChildren {
   WorkspaceRoute: typeof WorkspaceRoute
   FormsFormIdRoute: typeof FormsFormIdRoute
   OidcCallbackRoute: typeof OidcCallbackRoute
+  WikiProductRoute: typeof WikiProductRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -496,6 +509,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OidcCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/wiki/$product': {
+      id: '/wiki/$product'
+      path: '/wiki/$product'
+      fullPath: '/wiki/$product'
+      preLoaderRoute: typeof WikiProductRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -546,6 +566,7 @@ const rootRouteChildren: RootRouteChildren = {
   WorkspaceRoute: WorkspaceRoute,
   FormsFormIdRoute: FormsFormIdRoute,
   OidcCallbackRoute: OidcCallbackRoute,
+  WikiProductRoute: WikiProductRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

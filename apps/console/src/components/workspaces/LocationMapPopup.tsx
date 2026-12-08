@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Click address -> popup map focused on that location. Incidents show red. */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -49,6 +50,7 @@ export function AddressMapPopup({
   address?: string;
   isIncident?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const node = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   useEffect(() => {
@@ -72,7 +74,7 @@ export function AddressMapPopup({
     };
   }, [open, lat, lng, title, address, isIncident]);
   return (
-    <Modal open={open} onClose={onClose} title={title} eyebrow="Bản đồ vị trí" wide>
+    <Modal open={open} onClose={onClose} title={title} eyebrow={uiCopy("Bản đồ vị trí")} wide>
       <p className="mb-2 flex items-center gap-1.5 text-xs text-dx-muted">
         <MapPin size={13} className={isIncident ? "text-red-600" : "text-teal-600"} />
         {address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}

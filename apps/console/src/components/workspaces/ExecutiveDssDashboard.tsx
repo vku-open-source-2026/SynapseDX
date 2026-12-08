@@ -9,6 +9,7 @@
  * - 7.2.4 / 7.6.3 Dual-Format Period Close (Immutable CSV -> 41. Structured_Data + Audit + PDF Print)
  * - 7.3.4 / 7.3.5 3-2-1 Sovereign Pull Manifest export
  */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -163,17 +164,18 @@ function useExecutiveDss(queryParams: string) {
 }
 
 export function WorkspaceDssSummary({ product }: { product?: 'city' | 'sos' }) {
+  const uiCopy = useWorkspaceText();
   const period = new Date().toISOString().slice(0, 7);
   const query = useExecutiveDss(new URLSearchParams({ period, slaHours: '48' }).toString());
   const data = query.data;
-  return <section aria-label="Tổng quan điều hành" className="rounded-xl border border-dx-line bg-dx-surface p-4">
+  return <section aria-label={uiCopy("Tổng quan điều hành")} className="rounded-xl border border-dx-line bg-dx-surface p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="flex items-center gap-2 text-sm font-semibold"><Gauge size={16} /> Điều hành tháng {period.slice(5)}/{period.slice(0, 4)}</h2>
+      <h2 className="flex items-center gap-2 text-sm font-semibold"><Gauge size={16} /> {" "}{uiCopy("Điều hành tháng")}{" "} {period.slice(5)}/{period.slice(0, 4)}</h2>
       <Link to="/workspace" search={{ product, section: 'dss', module: undefined, page: undefined, record: undefined, resource: undefined, widget: undefined }}
-        className="inline-flex min-h-10 items-center text-sm font-semibold text-dx-accent underline underline-offset-4">Mở bảng điều hành DSS</Link>
+        className="inline-flex min-h-10 items-center text-sm font-semibold text-dx-accent underline underline-offset-4">{uiCopy("Mở bảng điều hành DSS")}</Link>
     </div>
     {query.isPending ? <Skeleton className="mt-2 h-12" /> : query.isError ?
-      <button type="button" className="min-h-10 text-sm text-dx-accent" onClick={() => void query.refetch()}>Chưa tải được số liệu · Thử lại</button>
+      <button type="button" className="min-h-10 text-sm text-dx-accent" onClick={() => void query.refetch()}>{uiCopy("Chưa tải được số liệu · Thử lại")}</button>
       : data?.lagging && data.leading ? <>
         {data.activeSource && <p className="text-xs text-dx-muted">{data.activeSource.label}</p>}
         <dl className="mt-3 grid grid-cols-3 gap-3">
@@ -189,6 +191,7 @@ export function ExecutiveDssDashboard({
   isDemo = false,
   onDemoChange,
 }: { compact?: boolean; isDemo?: boolean; onDemoChange?: (enabled: boolean) => void }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
@@ -323,14 +326,14 @@ export function ExecutiveDssDashboard({
         'space-y-4',
         briefingMode && 'rounded-3xl border-2 border-indigo-500/40 bg-dx-surface p-5 shadow-xl',
       )}
-      aria-label="Bảng điều khiển Quản trị DSS Chuẩn Chương 7"
+      aria-label={uiCopy("Bảng điều khiển Quản trị DSS Chuẩn Chương 7")}
     >
       {/* Header & Governance Action Strip */}
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-dx-line bg-dx-surface p-4">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-              <Gauge size={12} /> [D] Executive DSS · Chương 7 DX-OS
+              <Gauge size={12} /> {" "}{uiCopy("[D] Executive DSS · Chương 7 DX-OS")}
             </span>
             <span className={cn(
               'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold',
@@ -341,7 +344,7 @@ export function ExecutiveDssDashboard({
             </span>
           </div>
           <h3 className={cn('mt-1.5 font-bold tracking-tight text-dx-fg', compact ? 'text-lg' : 'text-xl')}>
-            Bảng điều khiển Trợ giúp Ra Quyết định (DSS) &amp; Chủ quyền Dữ liệu
+            {uiCopy("Bảng điều khiển Trợ giúp Ra Quyết định (DSS) & Chủ quyền Dữ liệu")}
           </h3>
           <p className="mt-0.5 max-w-3xl text-xs text-dx-muted">
             {isDemo
@@ -358,13 +361,13 @@ export function ExecutiveDssDashboard({
             <MonitorPlay size={14} /> {briefingMode ? (isDemo ? 'Đang Giao ban demo' : 'Đang Giao ban (Live)') : 'Chế độ Giao ban'}
           </Button>
           <Button type="button" variant="ghost" disabled={dssQuery.isFetching} onClick={() => void dssQuery.refetch()}>
-            <RefreshCw size={14} className={dssQuery.isFetching ? 'animate-spin' : ''} /> Làm mới
+            <RefreshCw size={14} className={dssQuery.isFetching ? 'animate-spin' : ''} /> {" "}{uiCopy("Làm mới")}
           </Button>
           <Button type="button" variant="ghost" onClick={() => window.print()}>
-            <Printer size={14} /> In bảng điều hành
+            <Printer size={14} /> {" "}{uiCopy("In bảng điều hành")}
           </Button>
           {!isDemo && <Button type="button" variant="ghost" disabled={manifestBusy} onClick={() => void handleExportManifest321()}>
-            <HardDriveDownload size={14} /> Manifest 3-2-1
+            <HardDriveDownload size={14} /> {" "}{uiCopy("Manifest 3-2-1")}
           </Button>}
         </div>
       </div>
@@ -377,7 +380,7 @@ export function ExecutiveDssDashboard({
           {!isDemo && <Button type="button" variant="ghost" onClick={() => {
             setDatasetSource('tasks');
             setPriorityFilter(''); setStatusFilter(''); setAssigneeFilter(''); setCrossFilter(null);
-          }}>Điều phối công việc dự án</Button>}
+          }}>{uiCopy("Điều phối công việc dự án")}</Button>}
           <DssDecisionPanel key={queryParams} sourceLabel={data.activeSource?.label ?? 'Dataset'} demo={isDemo}
             resourceDatasets={data.availableDatasets} tasks={visibleItems.filter(item => item.status !== 'done').map(item => ({
               id: item.id, title: item.title, priority: decisionPriority(item.priority), overdue: item.slaBreached,
@@ -392,18 +395,18 @@ export function ExecutiveDssDashboard({
           <span className="flex items-center gap-2">
             <ShieldCheck size={15} className="shrink-0 text-emerald-600" />
             <span>
-              Đã niêm phong <strong>{lastAttestation.filename}</strong> ({lastAttestation.rowCount} dòng) vào{' '}
-              <code className="font-mono">[R] 41. Structured_Data</code> · SHA-256:{' '}
-              <code className="font-mono">{lastAttestation.sha256.slice(0, 16)}…</code> · Xác thực bởi{' '}
+              {uiCopy("Đã niêm phong")}{" "} <strong>{lastAttestation.filename}</strong> ({lastAttestation.rowCount} {" "}{uiCopy("dòng) vào")}{' '}
+              <code className="font-mono">{uiCopy("[R] 41. Structured_Data")}</code> {" "}{uiCopy("· SHA-256:")}{' '}
+              <code className="font-mono">{lastAttestation.sha256.slice(0, 16)}…</code> {" "}{uiCopy("· Xác thực bởi")}{' '}
               <strong>{lastAttestation.attestedBy}</strong> · {lastAttestation.attestedAt} · {lastAttestation.pdfFilename}
-              {lastAttestation.supersedesFileId && <span className="block break-all">Đính chính cho {lastAttestation.supersedesFileId}</span>}
+              {lastAttestation.supersedesFileId && <span className="block break-all">{uiCopy("Đính chính cho")}{" "} {lastAttestation.supersedesFileId}</span>}
             </span>
           </span>
           <div className="flex gap-2">
             <Button type="button" variant="ghost" onClick={() => void navigator.clipboard.writeText(lastAttestation.fileId)
               .then(() => pushToast('Đã sao chép mã tệp CSV', 'ok'))
               .catch(err => pushToast(formatApiError(err, 'Không thể sao chép mã tệp'), 'bad'))}>
-              Sao chép mã CSV
+              {uiCopy("Sao chép mã CSV")}
             </Button>
             {[[lastAttestation.fileId, lastAttestation.filename, 'Tải CSV'],
               [lastAttestation.pdfFileId, lastAttestation.pdfFilename, 'Tải PDF']].map(([id, name, label]) => id && (
@@ -419,9 +422,9 @@ export function ExecutiveDssDashboard({
       {/* Interactive Controls Bar (7.2.2 Bước 4 & 7.6.1 Bước 5) */}
       <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-dx-line bg-dx-surface px-4 py-3 text-xs print:hidden">
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-dx-muted">Nguồn:</span>
+          <span className="font-semibold text-dx-muted">{uiCopy("Nguồn:")}</span>
           <select
-            aria-label="Nguồn dữ liệu DSS"
+            aria-label={uiCopy("Nguồn dữ liệu DSS")}
             value={isDemo ? demoSourceOption : datasetSource}
             onChange={(e) => {
               const nextDemo = e.target.value === demoSourceOption;
@@ -437,41 +440,41 @@ export function ExecutiveDssDashboard({
             className={`${selectClassName} max-w-[200px] py-1 text-xs`}
           >
             <option value="">{isDemo ? 'Dữ liệu vận hành (tự động)' : `Tự động (${data?.activeSource?.label || 'Tasks / Datasets'})`}</option>
-            <option value="tasks">Công việc &amp; Dự án (Tasks)</option>
-            {onDemoChange && <option value={demoSourceOption}>Dữ liệu demo · Hạ tầng</option>}
+            <option value="tasks">{uiCopy("Công việc & Dự án (Tasks)")}</option>
+            {onDemoChange && <option value={demoSourceOption}>{uiCopy("Dữ liệu demo · Hạ tầng")}</option>}
             {(data?.availableDatasets ?? []).map((ds) => (
               <option key={ds.id} value={ds.id}>
-                Dataset: {ds.name}
+                {uiCopy("Dataset:")}{" "} {ds.name}
               </option>
             ))}
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-dx-muted">Phạm vi:</span>
+          <span className="font-semibold text-dx-muted">{uiCopy("Phạm vi:")}</span>
           <select
-            aria-label="Phạm vi ngày"
+            aria-label={uiCopy("Phạm vi ngày")}
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
             className={`${selectClassName} py-1 text-xs`}
           >
-            <option value={-1}>Tháng dương lịch (UTC)</option>
-            <option value={7}>7 ngày qua</option>
-            <option value={30}>30 ngày qua</option>
-            <option value={90}>90 ngày qua</option>
-            <option value={0}>Toàn bộ thời gian</option>
+            <option value={-1}>{uiCopy("Tháng dương lịch (UTC)")}</option>
+            <option value={7}>{uiCopy("7 ngày qua")}</option>
+            <option value={30}>{uiCopy("30 ngày qua")}</option>
+            <option value={90}>{uiCopy("90 ngày qua")}</option>
+            <option value={0}>{uiCopy("Toàn bộ thời gian")}</option>
           </select>
         </label>
-        {days === -1 && <input type="month" aria-label="Tháng chốt kỳ (UTC)" value={period}
+        {days === -1 && <input type="month" aria-label={uiCopy("Tháng chốt kỳ (UTC)")} value={period}
           onChange={(e) => { setPeriod(e.target.value); setCrossFilter(null); }} />}
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-dx-muted">Trạng thái:</span>
+          <span className="font-semibold text-dx-muted">{uiCopy("Trạng thái:")}</span>
           <select
-            aria-label="Lọc trạng thái"
+            aria-label={uiCopy("Lọc trạng thái")}
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className={`${selectClassName} py-1 text-xs`}
           >
-            <option value="">Tất cả trạng thái</option>
+            <option value="">{uiCopy("Tất cả trạng thái")}</option>
             {(data?.facets.statuses ?? ['todo', 'doing', 'done']).map((st) => (
               <option key={st} value={st}>
                 {st}
@@ -480,14 +483,14 @@ export function ExecutiveDssDashboard({
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-dx-muted">Ưu tiên:</span>
+          <span className="font-semibold text-dx-muted">{uiCopy("Ưu tiên:")}</span>
           <select
-            aria-label="Lọc mức độ ưu tiên"
+            aria-label={uiCopy("Lọc mức độ ưu tiên")}
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
             className={`${selectClassName} py-1 text-xs`}
           >
-            <option value="">Tất cả mức độ</option>
+            <option value="">{uiCopy("Tất cả mức độ")}</option>
             {(data?.facets.priorities ?? []).map((pr) => (
               <option key={pr} value={pr}>
                 {pr}
@@ -496,14 +499,14 @@ export function ExecutiveDssDashboard({
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-dx-muted">Nhân sự:</span>
+          <span className="font-semibold text-dx-muted">{uiCopy("Nhân sự:")}</span>
           <select
-            aria-label="Lọc nhân sự phụ trách"
+            aria-label={uiCopy("Lọc nhân sự phụ trách")}
             value={assigneeFilter}
             onChange={(e) => setAssigneeFilter(e.target.value)}
             className={`${selectClassName} py-1 text-xs`}
           >
-            <option value="">Tất cả nhân sự</option>
+            <option value="">{uiCopy("Tất cả nhân sự")}</option>
             {(data?.facets.assignees ?? []).map((asg) => (
               <option key={asg} value={asg}>
                 {asg}
@@ -512,16 +515,16 @@ export function ExecutiveDssDashboard({
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-dx-muted">Ngưỡng SLA:</span>
+          <span className="font-semibold text-dx-muted">{uiCopy("Ngưỡng SLA:")}</span>
           <select
-            aria-label="Ngưỡng SLA giờ"
+            aria-label={uiCopy("Ngưỡng SLA giờ")}
             value={slaHours}
             onChange={(e) => setSlaHours(Number(e.target.value))}
             className={`${selectClassName} py-1 text-xs`}
           >
-            <option value={24}>24 giờ</option>
-            <option value={48}>48 giờ</option>
-            <option value={72}>72 giờ</option>
+            <option value={24}>{uiCopy("24 giờ")}</option>
+            <option value={48}>{uiCopy("48 giờ")}</option>
+            <option value={72}>{uiCopy("72 giờ")}</option>
           </select>
         </label>
         <button
@@ -536,7 +539,7 @@ export function ExecutiveDssDashboard({
           )}
         >
           {onlyOverdue ? <Check size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
-          Quá hạn SLA{data ? ` (${data.leading.overdueCount})` : ''}
+          {uiCopy("Quá hạn SLA")}{data ? ` (${data.leading.overdueCount})` : ''}
         </button>
       </div>
 
@@ -544,15 +547,15 @@ export function ExecutiveDssDashboard({
       {crossFilter ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-300 bg-blue-50/80 px-3.5 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200">
           <span>
-            Đang lọc theo <strong>{crossFilterLabels[crossFilter.dim]}</strong> ={' '}
-            <code className="font-mono font-bold">{crossFilter.value}</code> · Còn {visibleItems.length} bản ghi khớp
+            {uiCopy("Đang lọc theo")}{" "} <strong>{crossFilterLabels[crossFilter.dim]}</strong> ={' '}
+            <code className="font-mono font-bold">{crossFilter.value}</code> {" "}{uiCopy("· Còn")}{" "} {visibleItems.length} {" "}{uiCopy("bản ghi khớp")}
           </span>
           <button
             type="button"
             onClick={() => setCrossFilter(null)}
             className="inline-flex items-center gap-1 font-semibold underline"
           >
-            <FilterX size={12} /> Xóa bộ lọc chéo
+            <FilterX size={12} /> {" "}{uiCopy("Xóa bộ lọc chéo")}
           </button>
         </div>
       ) : null}
@@ -561,9 +564,9 @@ export function ExecutiveDssDashboard({
         <Card className="space-y-3 p-4 print:hidden">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h4 className="text-sm font-semibold">Bản xem trước chốt kỳ</h4>
+              <h4 className="text-sm font-semibold">{uiCopy("Bản xem trước chốt kỳ")}</h4>
               <p className="mt-1 text-sm text-dx-muted">
-                {data.activeSource.label} · {period} (UTC) · {visibleItems.length} bản ghi theo bộ lọc
+                {data.activeSource.label} · {period} (UTC) · {visibleItems.length} {" "}{uiCopy("bản ghi theo bộ lọc")}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -583,15 +586,15 @@ export function ExecutiveDssDashboard({
               event.preventDefault();
               openClosePreview(true);
             }}>
-              <label className="grid gap-1">Mã tệp CSV của bản cần đính chính
+              <label className="grid gap-1">{uiCopy("Mã tệp CSV của bản cần đính chính")}
                 <input required maxLength={72} pattern="dss-[a-f0-9]{64}-csv" value={supersedesFileId}
                   onChange={event => setSupersedesFileId(event.target.value)} className="rounded border border-dx-line bg-dx-surface p-2" />
               </label>
-              <label className="grid gap-1">Lý do đính chính
+              <label className="grid gap-1">{uiCopy("Lý do đính chính")}
                 <input required maxLength={300} value={correctionReason} onChange={event => setCorrectionReason(event.target.value)}
                   className="rounded border border-dx-line bg-dx-surface p-2" />
               </label>
-              <Button type="submit" variant="primary" disabled={!canClose || !correctionReason.trim()}>Xem trước bản đính chính</Button>
+              <Button type="submit" variant="primary" disabled={!canClose || !correctionReason.trim()}>{uiCopy("Xem trước bản đính chính")}</Button>
             </form>
           )}
         </Card>
@@ -599,30 +602,30 @@ export function ExecutiveDssDashboard({
 
       {!isDemo && closePreview && <Modal
         open
-        title={closePreview.correcting ? 'Xác nhận đính chính bản chốt' : 'Xác nhận chốt kỳ DSS'}
+        title={closePreview.correcting ? uiCopy("Xác nhận đính chính bản chốt") : uiCopy("Xác nhận chốt kỳ DSS")}
         onClose={() => setClosePreview(null)}
         footer={<>
-          <Button type="button" variant="ghost" onClick={() => setClosePreview(null)}>Quay lại</Button>
+          <Button type="button" variant="ghost" onClick={() => setClosePreview(null)}>{uiCopy("Quay lại")}</Button>
           <Button type="button" variant="primary" disabled={!canClose || previewChanged} onClick={() => void handlePeriodClose()}>
             {closePreview.rowCount === 0 ? 'Xác nhận chốt 0 bản ghi' : 'Xác nhận và lưu CSV + PDF'}
           </Button>
         </>}
       >
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm [&>dt]:text-dx-muted [&>dd]:break-words">
-          <dt>Nguồn</dt><dd>{data?.activeSource?.label}</dd>
-          <dt>Kỳ (UTC)</dt><dd>{period}</dd>
-          <dt>Số bản ghi</dt><dd>{closePreview.rowCount}</dd>
-          <dt>Ngưỡng SLA</dt><dd>{slaHours} giờ</dd>
-          <dt>Trạng thái</dt><dd>{statusFilter || 'Tất cả'}</dd>
-          <dt>Ưu tiên</dt><dd>{priorityFilter || 'Tất cả'}</dd>
-          <dt>Nhân sự</dt><dd>{assigneeFilter || 'Tất cả'}</dd>
-          {onlyOverdue && <><dt>Quá hạn SLA</dt><dd>Chỉ hồ sơ quá hạn</dd></>}
+          <dt>{uiCopy("Nguồn")}</dt><dd>{data?.activeSource?.label}</dd>
+          <dt>{uiCopy("Kỳ (UTC)")}</dt><dd>{period}</dd>
+          <dt>{uiCopy("Số bản ghi")}</dt><dd>{closePreview.rowCount}</dd>
+          <dt>{uiCopy("Ngưỡng SLA")}</dt><dd>{slaHours} {" "}{uiCopy("giờ")}</dd>
+          <dt>{uiCopy("Trạng thái")}</dt><dd>{statusFilter || 'Tất cả'}</dd>
+          <dt>{uiCopy("Ưu tiên")}</dt><dd>{priorityFilter || 'Tất cả'}</dd>
+          <dt>{uiCopy("Nhân sự")}</dt><dd>{assigneeFilter || 'Tất cả'}</dd>
+          {onlyOverdue && <><dt>{uiCopy("Quá hạn SLA")}</dt><dd>{uiCopy("Chỉ hồ sơ quá hạn")}</dd></>}
           {crossFilter && <><dt>{crossFilterLabels[crossFilter.dim]}</dt><dd>{crossFilter.value}</dd></>}
-          {closePreview.correcting && <><dt>Lý do</dt><dd>{correctionReason.trim()}</dd></>}
+          {closePreview.correcting && <><dt>{uiCopy("Lý do")}</dt><dd>{correctionReason.trim()}</dd></>}
         </dl>
-        <p className="mt-4 text-sm text-dx-muted">CSV và PDF sẽ được niêm phong và lưu vào Drive.</p>
-        {closePreview.rowCount === 0 && <p className="mt-2 text-sm font-semibold">Không có bản ghi khớp bộ lọc. Hãy xác nhận nếu bạn muốn lưu bản chốt 0 dòng.</p>}
-        {previewChanged && <p role="alert" className="mt-2 text-sm font-semibold">Dữ liệu xem trước đã thay đổi. Quay lại để kiểm tra trước khi chốt.</p>}
+        <p className="mt-4 text-sm text-dx-muted">{uiCopy("CSV và PDF sẽ được niêm phong và lưu vào Drive.")}</p>
+        {closePreview.rowCount === 0 && <p className="mt-2 text-sm font-semibold">{uiCopy("Không có bản ghi khớp bộ lọc. Hãy xác nhận nếu bạn muốn lưu bản chốt 0 dòng.")}</p>}
+        {previewChanged && <p role="alert" className="mt-2 text-sm font-semibold">{uiCopy("Dữ liệu xem trước đã thay đổi. Quay lại để kiểm tra trước khi chốt.")}</p>}
       </Modal>}
 
       {dssQuery.isLoading ? (
@@ -633,11 +636,11 @@ export function ExecutiveDssDashboard({
         </div>
       ) : dssQuery.isError ? (
         <EmptyState
-          title="Không tải được dữ liệu DSS Chương 7"
+          title={uiCopy("Không tải được dữ liệu DSS Chương 7")}
           message={formatApiError(dssQuery.error, 'Kiểm tra kết nối tới capabilities-service và thử lại.')}
           action={
             <Button type="button" variant="primary" onClick={() => void dssQuery.refetch()}>
-              Thử lại
+              {uiCopy("Thử lại")}
             </Button>
           }
         />
@@ -649,16 +652,16 @@ export function ExecutiveDssDashboard({
             <Card className="space-y-3 p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                  1. Nhóm Chỉ số Kết quả (Lagging · Đã hoàn tất)
+                  {uiCopy("1. Nhóm Chỉ số Kết quả (Lagging · Đã hoàn tất)")}
                 </span>
                 <DssIndicatorBadge role="lagging" />
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
-                  <p className="text-[11px] font-medium text-dx-muted">Tổng tiếp nhận</p>
+                  <p className="text-[11px] font-medium text-dx-muted">{uiCopy("Tổng tiếp nhận")}</p>
                   <p className="mt-1 font-mono text-2xl font-bold text-dx-fg">{data.lagging.totalReceived}</p>
                   <p className="mt-0.5 text-[11px] text-dx-muted">
-                    {data.lagging.completedCount} hoàn thành ({data.lagging.completionRatePct == null ? '—' : `${data.lagging.completionRatePct}%`})
+                    {data.lagging.completedCount} {" "}{uiCopy("hoàn thành (")}{data.lagging.completionRatePct == null ? '—' : `${data.lagging.completionRatePct}%`})
                   </p>
                 </div>
                 <div
@@ -669,19 +672,19 @@ export function ExecutiveDssDashboard({
                       : 'border-dx-line bg-dx-subtle/30',
                   )}
                 >
-                  <p className="text-[11px] font-medium text-dx-muted">Thời gian xử lý TB</p>
+                  <p className="text-[11px] font-medium text-dx-muted">{uiCopy("Thời gian xử lý TB")}</p>
                   <p className="mt-1 font-mono text-2xl font-bold">{data.lagging.avgCycleHours == null ? '—' : `${data.lagging.avgCycleHours}h`}</p>
                   <p className="mt-0.5 text-[11px]">
                     {lagAlert ? `⚠ Vượt ngưỡng ${slaHours}h` : data.lagging.slaMetPct == null ? 'Chưa có dữ liệu SLA' : `Đạt SLA ${data.lagging.slaMetPct}%`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
-                  <p className="text-[11px] font-medium text-dx-muted">Hệ số Niềm tin (Trust)</p>
+                  <p className="text-[11px] font-medium text-dx-muted">{uiCopy("Hệ số Niềm tin (Trust)")}</p>
                   <p className="mt-1 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                     {data.lagging.trustScorePct == null ? '—' : `${data.lagging.trustScorePct}%`}
                   </p>
                   <p className="mt-0.5 text-[11px] text-dx-muted">
-                    {data.sovereignty.qualityRunsPassed}/{data.sovereignty.qualityRunsTotal} Quality Gates
+                    {data.sovereignty.qualityRunsPassed}/{data.sovereignty.qualityRunsTotal} {" "}{uiCopy("Quality Gates")}
                   </p>
                 </div>
               </div>
@@ -691,7 +694,7 @@ export function ExecutiveDssDashboard({
             <Card className="space-y-3 p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
-                  2. Nhóm Chỉ số Dẫn dắt (Leading · Cảnh báo sớm)
+                  {uiCopy("2. Nhóm Chỉ số Dẫn dắt (Leading · Cảnh báo sớm)")}
                 </span>
                 <DssIndicatorBadge role="leading" />
               </div>
@@ -704,9 +707,9 @@ export function ExecutiveDssDashboard({
                       : 'border-dx-line bg-dx-subtle/30',
                   )}
                 >
-                  <p className="text-[11px] font-medium text-dx-muted">Tỷ lệ tồn đọng</p>
+                  <p className="text-[11px] font-medium text-dx-muted">{uiCopy("Tỷ lệ tồn đọng")}</p>
                   <p className="mt-1 font-mono text-2xl font-bold">{data.leading.backlogRatePct == null ? '—' : `${data.leading.backlogRatePct}%`}</p>
-                  <p className="mt-0.5 text-[11px]">{data.leading.backlogCount} ca chưa đóng</p>
+                  <p className="mt-0.5 text-[11px]">{data.leading.backlogCount} {" "}{uiCopy("ca chưa đóng")}</p>
                 </div>
                 <div
                   className={cn(
@@ -719,16 +722,16 @@ export function ExecutiveDssDashboard({
                   <p className="text-[11px] font-medium">{isDemo ? 'Quá hạn SLA (demo)' : 'Quá hạn SLA thực tế'}</p>
                   <p className="mt-1 font-mono text-2xl font-bold">{data.leading.overdueCount}</p>
                   <p className="mt-0.5 text-[11px]">
-                    Độ trễ mở TB: {data.leading.avgOpenLagHours == null ? '—' : `${data.leading.avgOpenLagHours}h`}
+                    {uiCopy("Độ trễ mở TB:")}{" "} {data.leading.avgOpenLagHours == null ? '—' : `${data.leading.avgOpenLagHours}h`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
-                  <p className="text-[11px] font-medium text-dx-muted">Dự báo &amp; HITL</p>
+                  <p className="text-[11px] font-medium text-dx-muted">{uiCopy("Dự báo & HITL")}</p>
                   <p className="mt-1 inline-flex items-center gap-1 font-mono text-2xl font-bold text-indigo-600 dark:text-indigo-300">
                     <TrendingUp size={18} /> {data.maturity.nextPeriodForecast ?? '—'}
                   </p>
                   <p className="mt-0.5 text-[11px] text-dx-muted">
-                    {data.leading.pendingApprovals} chờ duyệt · {data.maturity.trendDeltaPct == null ? '—' : `${data.maturity.trendDeltaPct >= 0 ? '+' : ''}${data.maturity.trendDeltaPct}%`} xu hướng
+                    {data.leading.pendingApprovals} {" "}{uiCopy("chờ duyệt ·")}{" "} {data.maturity.trendDeltaPct == null ? '—' : `${data.maturity.trendDeltaPct >= 0 ? '+' : ''}${data.maturity.trendDeltaPct}%`} {" "}{uiCopy("xu hướng")}
                   </p>
                 </div>
               </div>
@@ -738,11 +741,11 @@ export function ExecutiveDssDashboard({
           {/* Zone 2: Analytical Charts (Cross-filtering enabled) + Data Sovereignty Card */}
           <div className="grid gap-4 lg:grid-cols-2">
             <Card className="space-y-3 p-4">
-              <h4 className="text-sm font-semibold text-dx-fg">Tiếp nhận và hoàn tất theo ngày UTC</h4>
-              <p className="text-xs text-dx-muted">Số hoàn tất tính theo ngày đóng trong tập hồ sơ đang lọc.</p>
+              <h4 className="text-sm font-semibold text-dx-fg">{uiCopy("Tiếp nhận và hoàn tất theo ngày UTC")}</h4>
+              <p className="text-xs text-dx-muted">{uiCopy("Số hoàn tất tính theo ngày đóng trong tập hồ sơ đang lọc.")}</p>
               <DssDailyTrend rows={data.timeSeries} />
               <label className="flex flex-wrap items-center gap-2 text-xs text-dx-muted">
-                Lọc theo ngày tiếp nhận (UTC)
+                {uiCopy("Lọc theo ngày tiếp nhận (UTC)")}
                 <input type="date" className={selectClassName}
                   min={days === -1 && period ? `${period}-01` : undefined}
                   max={days === -1 && period
@@ -757,10 +760,10 @@ export function ExecutiveDssDashboard({
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-dx-muted">
-                    Phân tích Chẩn đoán (Cross-Filter)
+                    {uiCopy("Phân tích Chẩn đoán (Cross-Filter)")}
                   </p>
                   <h4 className="text-sm font-semibold text-dx-fg">
-                    Tỷ trọng theo {breakdownDim === 'priority' ? 'Mức độ ưu tiên' : 'Nhóm nghiệp vụ'}
+                    {uiCopy("Tỷ trọng theo")}{" "} {breakdownDim === 'priority' ? 'Mức độ ưu tiên' : 'Nhóm nghiệp vụ'}
                   </h4>
                 </div>
                 <div className="flex rounded-lg border border-dx-line p-0.5 text-[11px] font-semibold">
@@ -772,7 +775,7 @@ export function ExecutiveDssDashboard({
                       breakdownDim === 'priority' ? 'bg-indigo-600 text-white' : 'text-dx-muted',
                     )}
                   >
-                    Ưu tiên
+                    {uiCopy("Ưu tiên")}
                   </button>
                   <button
                     type="button"
@@ -782,7 +785,7 @@ export function ExecutiveDssDashboard({
                       breakdownDim === 'category' ? 'bg-indigo-600 text-white' : 'text-dx-muted',
                     )}
                   >
-                    Loại hình
+                    {uiCopy("Loại hình")}
                   </button>
                 </div>
               </div>
@@ -799,13 +802,13 @@ export function ExecutiveDssDashboard({
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-dx-muted">
-                    Quản trị Nguồn lực (7.6.1)
+                    {uiCopy("Quản trị Nguồn lực (7.6.1)")}
                   </p>
                   <h4 className="text-sm font-semibold text-dx-fg">
-                    Mật độ công việc theo Nhân sự phụ trách
+                    {uiCopy("Mật độ công việc theo Nhân sự phụ trách")}
                   </h4>
                 </div>
-                <span className="text-[11px] text-dx-muted">Nhấp thanh ngang để lọc chéo</span>
+                <span className="text-[11px] text-dx-muted">{uiCopy("Nhấp thanh ngang để lọc chéo")}</span>
               </div>
               <DssChart
                 kind="bar"
@@ -820,17 +823,17 @@ export function ExecutiveDssDashboard({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-                    Mỏ vàng kép &amp; Chủ quyền Tài sản số (7.1.1 · 7.3)
+                    {uiCopy("Mỏ vàng kép & Chủ quyền Tài sản số (7.1.1 · 7.3)")}
                   </p>
                   <Database size={15} className="text-teal-600" />
                 </div>
                 <h4 className="mt-0.5 text-sm font-semibold text-dx-fg">
-                  Sức khỏe Không gian [D] &amp; Kỷ luật Định dạng Mở
+                  {uiCopy("Sức khỏe Không gian [D] & Kỷ luật Định dạng Mở")}
                 </h4>
                 <div className="mt-3">
                   <div className="flex justify-between text-xs font-medium">
-                    <span>Có cấu trúc (Datasets / CSV / Snapshots): {data.sovereignty.structuredCount}</span>
-                    <span>Phi cấu trúc (Wiki / RAG / Media): {data.sovereignty.unstructuredCount}</span>
+                    <span>{uiCopy("Có cấu trúc (Datasets / CSV / Snapshots):")}{" "} {data.sovereignty.structuredCount}</span>
+                    <span>{uiCopy("Phi cấu trúc (Wiki / RAG / Media):")}{" "} {data.sovereignty.unstructuredCount}</span>
                   </div>
                   <div className="mt-1.5 flex h-3 overflow-hidden rounded-full bg-dx-subtle">
                     <div className="bg-blue-600" style={{ width: `${structuredPct}%` }} />
@@ -841,7 +844,7 @@ export function ExecutiveDssDashboard({
 
               <div className="grid grid-cols-3 gap-2 text-xs">
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-2.5">
-                  <p className="text-[11px] text-dx-muted">Định dạng mở [R]</p>
+                  <p className="text-[11px] text-dx-muted">{uiCopy("Định dạng mở [R]")}</p>
                   <p
                     className={cn(
                       'mt-0.5 font-mono text-lg font-bold',
@@ -852,13 +855,13 @@ export function ExecutiveDssDashboard({
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-2.5">
-                  <p className="text-[11px] text-dx-muted">Niêm phong WORM</p>
+                  <p className="text-[11px] text-dx-muted">{uiCopy("Niêm phong WORM")}</p>
                   <p className="mt-0.5 font-mono text-lg font-bold text-indigo-600 dark:text-indigo-300">
                     {data.sovereignty.wormLockedCount}
                   </p>
                 </div>
                 <div className="rounded-xl border border-dx-line bg-dx-subtle/30 p-2.5">
-                  <p className="text-[11px] text-dx-muted">Legal Snapshots</p>
+                  <p className="text-[11px] text-dx-muted">{uiCopy("Legal Snapshots")}</p>
                   <p className="mt-0.5 font-mono text-lg font-bold text-dx-fg">
                     {data.sovereignty.legalSnapshotsCount}
                   </p>
@@ -867,7 +870,7 @@ export function ExecutiveDssDashboard({
 
               {!isDemo && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-dx-line px-3 py-2 text-[11px] text-dx-muted">
                 <span>
-                  Chuẩn sao lưu 3-2-1: Cloud + P.A.R.A Archive + NAS Pull một chiều.
+                  {uiCopy("Chuẩn sao lưu 3-2-1: Cloud + P.A.R.A Archive + NAS Pull một chiều.")}
                 </span>
                 <button
                   type="button"
@@ -875,7 +878,7 @@ export function ExecutiveDssDashboard({
                   onClick={() => void handleExportManifest321()}
                   className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
                 >
-                  <Download size={12} /> Tải Manifest
+                  <Download size={12} /> {" "}{uiCopy("Tải Manifest")}
                 </button>
               </div>}
             </Card>
@@ -886,37 +889,37 @@ export function ExecutiveDssDashboard({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dx-line px-4 py-3">
               <div>
                 <h4 className="text-sm font-semibold text-dx-fg">
-                  Bảng Đối soát Chi tiết &amp; Theo dõi Độ trễ Vận hành (7.6.1)
+                  {uiCopy("Bảng Đối soát Chi tiết & Theo dõi Độ trễ Vận hành (7.6.1)")}
                 </h4>
                 <p className="text-[11px] text-dx-muted">
-                  Ưu tiên các hồ sơ quá hạn hoặc có độ trễ cao.
+                  {uiCopy("Ưu tiên các hồ sơ quá hạn hoặc có độ trễ cao.")}
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 rounded-lg bg-dx-subtle px-2.5 py-1 font-mono text-[11px] text-dx-muted">
-                <CheckCircle2 size={12} className="text-emerald-600" /> Cập nhật: {new Date(data.generatedAt).toLocaleTimeString('vi-VN')}
+                <CheckCircle2 size={12} className="text-emerald-600" /> {" "}{uiCopy("Cập nhật:")}{" "} {new Date(data.generatedAt).toLocaleTimeString('vi-VN')}
               </span>
             </div>
             {visibleItems.length === 0 ? (
               <div className="p-6 text-center text-sm text-dx-muted">
-                Không có bản ghi vận hành nào khớp điều kiện lọc hiện tại.
+                {uiCopy("Không có bản ghi vận hành nào khớp điều kiện lọc hiện tại.")}
               </div>
             ) : (
               <>
-                <ul aria-label="Hồ sơ đối soát" className="divide-y divide-dx-line md:hidden">
+                <ul aria-label={uiCopy("Hồ sơ đối soát")} className="divide-y divide-dx-line md:hidden">
                   {pageItems.map(row => <li key={row.id}>
                     <details className="px-4 py-3">
                       <summary className="cursor-pointer text-sm font-semibold text-dx-fg [overflow-wrap:anywhere]">
                         {row.title}
-                        {row.slaBreached && <span className="ml-2 text-xs text-red-700 dark:text-red-300">Quá hạn SLA</span>}
+                        {row.slaBreached && <span className="ml-2 text-xs text-red-700 dark:text-red-300">{uiCopy("Quá hạn SLA")}</span>}
                       </summary>
                       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs [&>dt]:text-dx-muted [&>dd]:[overflow-wrap:anywhere]">
-                        <dt>Mã hồ sơ</dt><dd>{row.id}</dd>
-                        <dt>Nhân sự</dt><dd>{row.assignee}</dd>
-                        <dt>Ưu tiên</dt><dd>{row.priority} · {row.category}</dd>
-                        <dt>Trạng thái</dt><dd>{row.status}</dd>
-                        {row.closedAt && <><dt>Ngày đóng (UTC)</dt><dd>{row.closedAt.slice(0, 10)}</dd></>}
-                        <dt>Độ trễ</dt><dd>{row.currentLagHours == null ? '—' : `${row.currentLagHours} giờ`}</dd>
-                        {row.handlingNote && <><dt>Hướng xử lý</dt><dd>{row.handlingNote}</dd></>}
+                        <dt>{uiCopy("Mã hồ sơ")}</dt><dd>{row.id}</dd>
+                        <dt>{uiCopy("Nhân sự")}</dt><dd>{row.assignee}</dd>
+                        <dt>{uiCopy("Ưu tiên")}</dt><dd>{row.priority} · {row.category}</dd>
+                        <dt>{uiCopy("Trạng thái")}</dt><dd>{row.status}</dd>
+                        {row.closedAt && <><dt>{uiCopy("Ngày đóng (UTC)")}</dt><dd>{row.closedAt.slice(0, 10)}</dd></>}
+                        <dt>{uiCopy("Độ trễ")}</dt><dd>{row.currentLagHours == null ? '—' : `${row.currentLagHours} giờ`}</dd>
+                        {row.handlingNote && <><dt>{uiCopy("Hướng xử lý")}</dt><dd>{row.handlingNote}</dd></>}
                       </dl>
                     </details>
                   </li>)}
@@ -924,11 +927,11 @@ export function ExecutiveDssDashboard({
                 <div className="hidden md:block">
                   <TableShell>
                     <Thead>
-                      <Th>ID &amp; Sự vụ / Hướng xử lý</Th>
-                      <Th>Nhân sự phụ trách</Th>
-                      <Th>Ưu tiên / Phân loại</Th>
-                      <Th>Trạng thái</Th>
-                      <Th>Độ trễ hiện tại</Th>
+                      <Th>{uiCopy("ID & Sự vụ / Hướng xử lý")}</Th>
+                      <Th>{uiCopy("Nhân sự phụ trách")}</Th>
+                      <Th>{uiCopy("Ưu tiên / Phân loại")}</Th>
+                      <Th>{uiCopy("Trạng thái")}</Th>
+                      <Th>{uiCopy("Độ trễ hiện tại")}</Th>
                     </Thead>
                     <tbody>
                       {pageItems.map((row) => (
@@ -955,12 +958,12 @@ export function ExecutiveDssDashboard({
                             <Pill tone={row.status === 'done' ? 'ok' : row.status === 'doing' ? 'warn' : 'neutral'}>
                               {row.status}
                             </Pill>
-                            {row.status === 'done' && <div className="text-xs">Ngày đóng: {row.closedAt?.slice(0, 10) ?? '—'}</div>}
+                            {row.status === 'done' && <div className="text-xs">{uiCopy("Ngày đóng:")}{" "} {row.closedAt?.slice(0, 10) ?? '—'}</div>}
                           </Td>
                           <Td>
                             {row.slaBreached ? (
                               <Pill tone="bad">
-                                <AlertTriangle size={11} className="mr-1 inline" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`} (Quá hạn)
+                                <AlertTriangle size={11} className="mr-1 inline" /> {row.currentLagHours == null ? '—' : `${row.currentLagHours}h`} {" "}{uiCopy("(Quá hạn)")}
                               </Pill>
                             ) : (
                               <span className="inline-flex items-center gap-1 font-mono text-xs text-dx-muted">
@@ -974,13 +977,13 @@ export function ExecutiveDssDashboard({
                   </TableShell>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dx-line px-4 py-3 text-sm">
-                  <span role="status">Hiển thị {firstRow + 1}–{firstRow + pageItems.length} / {visibleItems.length} bản ghi</span>
-                  {pageCount > 1 && <nav aria-label="Phân trang bảng đối soát" className="flex flex-wrap items-center gap-2">
+                  <span role="status">{uiCopy("Hiển thị")}{" "} {firstRow + 1}–{firstRow + pageItems.length} / {visibleItems.length} {" "}{uiCopy("bản ghi")}</span>
+                  {pageCount > 1 && <nav aria-label={uiCopy("Phân trang bảng đối soát")} className="flex flex-wrap items-center gap-2">
                     <Button type="button" disabled={page === 0}
-                      onClick={() => setDetailPage({ query: queryParams, page: page - 1 })}>Trang trước</Button>
-                    <span>Trang {page + 1}/{pageCount}</span>
+                      onClick={() => setDetailPage({ query: queryParams, page: page - 1 })}>{uiCopy("Trang trước")}</Button>
+                    <span>{uiCopy("Trang")}{" "} {page + 1}/{pageCount}</span>
                     <Button type="button" disabled={page + 1 >= pageCount}
-                      onClick={() => setDetailPage({ query: queryParams, page: page + 1 })}>Trang sau</Button>
+                      onClick={() => setDetailPage({ query: queryParams, page: page + 1 })}>{uiCopy("Trang sau")}</Button>
                   </nav>}
                 </div>
               </>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Projects lane: portfolio, stage gates (HITL) and timesheet-derived capacity. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, Plus, ShieldCheck } from 'lucide-react';
@@ -46,6 +47,7 @@ interface CapacityRow {
 }
 
 export function ProjectsModule() {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
 
@@ -152,12 +154,12 @@ export function ProjectsModule() {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">{uiCopy("CAPABILITY MODULE")}</p>
           <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
-            Projects and portfolio
+            {uiCopy("Projects and portfolio")}
           </h2>
           <p className="text-sm text-slate-500 dark:text-dx-muted">
-            Dependencies reject cycles, stage gates use HITL and capacity is derived from approved timesheets.
+            {uiCopy("Dependencies reject cycles, stage gates use HITL and capacity is derived from approved timesheets.")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -169,7 +171,7 @@ export function ProjectsModule() {
             }
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
-            Bảng Công việc ↗
+            {uiCopy("Bảng Công việc ↗")}
           </a>
           <a
             href={
@@ -179,10 +181,10 @@ export function ProjectsModule() {
             }
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
-            Cổng duyệt HITL ↗
+            {uiCopy("Cổng duyệt HITL ↗")}
           </a>
           <Button variant="primary" onClick={() => setCreateOpen(true)}>
-            <Plus size={14} /> Tạo dự án mới
+            <Plus size={14} /> {" "}{uiCopy("Tạo dự án mới")}
           </Button>
         </div>
       </div>
@@ -195,19 +197,19 @@ export function ProjectsModule() {
         ) : projects.isError ? (
           <div className="px-5 py-6">
             <EmptyState
-              title="Projects could not be loaded"
-              message={(projects.error as Error)?.message || 'The capability service did not respond.'}
-              action={<Button variant="primary" onClick={() => void projects.refetch()}>Retry</Button>}
+              title={uiCopy("Projects could not be loaded")}
+              message={(projects.error as Error)?.message || uiCopy("The capability service did not respond.")}
+              action={<Button variant="primary" onClick={() => void projects.refetch()}>{uiCopy("Retry")}</Button>}
             />
           </div>
         ) : rows.length === 0 ? (
           <div className="px-5 py-6">
             <EmptyState
-              title="No projects yet"
-              message="Create a program to start tracking the portfolio."
+              title={uiCopy("No projects yet")}
+              message={uiCopy("Create a program to start tracking the portfolio.")}
               action={
                 <Button variant="primary" onClick={() => setCreateOpen(true)}>
-                  <Plus size={14} /> Tạo dự án đầu tiên
+                  <Plus size={14} /> {" "}{uiCopy("Tạo dự án đầu tiên")}
                 </Button>
               }
             />
@@ -215,10 +217,10 @@ export function ProjectsModule() {
         ) : (
           <TableShell>
             <Thead>
-              <Th>Project</Th>
-              <Th>Dates</Th>
-              <Th>Stage Gates (HITL)</Th>
-              <Th>Stage</Th>
+              <Th>{uiCopy("Project")}</Th>
+              <Th>{uiCopy("Dates")}</Th>
+              <Th>{uiCopy("Stage Gates (HITL)")}</Th>
+              <Th>{uiCopy("Stage")}</Th>
             </Thead>
             <tbody>
               {rows.map((project) => {
@@ -254,7 +256,7 @@ export function ProjectsModule() {
                               onClick={() => void submitGateForHitl(project.id, g.id)}
                               className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
                             >
-                              <ShieldCheck size={11} /> Gửi duyệt {g.name || 'Gate'}
+                              <ShieldCheck size={11} /> {" "}{uiCopy("Gửi duyệt")}{" "} {g.name || 'Gate'}
                             </button>
                           ))}
                         <button
@@ -263,7 +265,7 @@ export function ProjectsModule() {
                           onClick={() => void addDefaultGate(project)}
                           className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-0.5 text-[11px] font-medium text-dx-muted hover:text-dx-fg"
                         >
-                          <Plus size={11} /> Thêm Gate
+                          <Plus size={11} /> {" "}{uiCopy("Thêm Gate")}
                         </button>
                       </div>
                     </Td>
@@ -276,9 +278,9 @@ export function ProjectsModule() {
                             disabled={archiveBusyId === project.id}
                             onClick={() => void archiveProject(project)}
                             className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
-                            title="Đóng dự án & chuyển toàn bộ tài sản sang [A] Archive WORM"
+                            title={uiCopy("Đóng dự án & chuyển toàn bộ tài sản sang [A] Archive WORM")}
                           >
-                            <Archive size={11} /> Archive
+                            <Archive size={11} /> {" "}{uiCopy("Archive")}
                           </button>
                         ) : null}
                       </div>
@@ -292,7 +294,7 @@ export function ProjectsModule() {
       </Card>
 
       <Card className="overflow-hidden">
-        <CardHeader eyebrow="CAPACITY" title="Allocation" description="Approved timesheet hours per person." />
+        <CardHeader eyebrow="CAPACITY" title={uiCopy("Allocation")} description={uiCopy("Approved timesheet hours per person.")} />
         {capacity.isLoading ? (
           <div className="grid gap-3 px-5 py-6">
             <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
@@ -300,23 +302,23 @@ export function ProjectsModule() {
         ) : capacity.isError ? (
           <div className="px-5 py-6">
             <EmptyState
-              title="Capacity could not be loaded"
+              title={uiCopy("Capacity could not be loaded")}
               message={(capacity.error as Error)?.message}
               action={
                 <Button variant="primary" onClick={() => void capacity.refetch()}>
-                  Retry
+                  {uiCopy("Retry")}
                 </Button>
               }
             />
           </div>
         ) : capacityRows.length === 0 ? (
-          <div className="px-5 pb-6 text-sm text-slate-500">No approved timesheets yet.</div>
+          <div className="px-5 pb-6 text-sm text-slate-500">{uiCopy("No approved timesheets yet.")}</div>
         ) : (
           <TableShell>
             <Thead>
-              <Th>Person</Th>
-              <Th>Approved hours</Th>
-              <Th>Signal</Th>
+              <Th>{uiCopy("Person")}</Th>
+              <Th>{uiCopy("Approved hours")}</Th>
+              <Th>{uiCopy("Signal")}</Th>
             </Thead>
             <tbody>
               {capacityRows.map((row, index) => (
@@ -335,37 +337,37 @@ export function ProjectsModule() {
         )}
       </Card>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Tạo dự án mới" eyebrow="PROJECTS">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title={uiCopy("Tạo dự án mới")} eyebrow="PROJECTS">
         <form onSubmit={createProject} className="grid gap-3">
-          <Field label="Tên dự án" required>
+          <Field label={uiCopy("Tên dự án")} required>
             <input
               className={inputClassName}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="vd: Nâng cấp trạm bơm tiêu úng An Cựu"
+              placeholder={uiCopy("vd: Nâng cấp trạm bơm tiêu úng An Cựu")}
               required
               autoFocus
             />
           </Field>
-          <Field label="Chương trình / Mảng">
+          <Field label={uiCopy("Chương trình / Mảng")}>
             <input
               className={inputClassName}
               value={program}
               onChange={(e) => setProgram(e.target.value)}
-              placeholder="vd: Hạ tầng đô thị Huế 2026"
+              placeholder={uiCopy("vd: Hạ tầng đô thị Huế 2026")}
             />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Ngày bắt đầu" required>
+            <Field label={uiCopy("Ngày bắt đầu")} required>
               <input type="date" className={inputClassName} value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
             </Field>
-            <Field label="Ngày kết thúc" required>
+            <Field label={uiCopy("Ngày kết thúc")} required>
               <input type="date" className={inputClassName} value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
             </Field>
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setCreateOpen(false)}>
-              Hủy
+              {uiCopy("Hủy")}
             </Button>
             <Button variant="primary" type="submit" disabled={createBusy || !name.trim()}>
               {createBusy ? 'Đang tạo…' : 'Tạo dự án'}

@@ -4,6 +4,7 @@
  * Interactive non-linear 2D workflow graph for operational & work processes
  * (decision gates, parallel fork/join lanes, rejection exits, rework loops).
  */
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMemo } from "react";
 import {
   CheckCircle2,
@@ -263,6 +264,7 @@ export function WorkflowProcessGraph({
   stepOrder: string[];
   onNodeClick?: (actionKey: string) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const topology = useMemo(() => getProcessTopology(resource), [resource]);
   if (!topology) return null;
 
@@ -296,16 +298,16 @@ export function WorkflowProcessGraph({
         </span>
         <div className="flex flex-wrap items-center gap-2 text-[10px] text-dx-muted">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-teal-500" /> Luồng chính
+            <span className="h-2 w-2 rounded-full bg-teal-500" /> {" "}{uiCopy("Luồng chính")}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-sky-500" /> Nhánh song song
+            <span className="h-2 w-2 rounded-full bg-sky-500" /> {" "}{uiCopy("Nhánh song song")}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-amber-500" /> Lặp / Sửa ↺
+            <span className="h-2 w-2 rounded-full bg-amber-500" /> {" "}{uiCopy("Lặp / Sửa ↺")}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-rose-500" /> Từ chối / Hủy
+            <span className="h-2 w-2 rounded-full bg-rose-500" /> {" "}{uiCopy("Từ chối / Hủy")}
           </span>
         </div>
       </div>

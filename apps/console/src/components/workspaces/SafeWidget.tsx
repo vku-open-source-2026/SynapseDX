@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { ChartWidget } from "./ChartWidget";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { fieldInput } from "../../lib/studioActionRuntime";
@@ -57,7 +58,7 @@ import { defaultWorkspaceIcon } from "../../lib/workspaceIcons";
 import { MapWidget } from "./MapWidget";
 import { RecordTable } from "./RecordTable";
 import { RecordSelection } from "./RecordSelection";
-import { formatFieldLabel } from "../../lib/lcdpFormat";
+import { workspaceFieldLabel } from "../../lib/workspace-copy";
 import { useI18n, fill } from "../../lib/i18n-context";
 import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../stores/authStore";
@@ -265,6 +266,7 @@ function FormWidget({
   busy?: boolean;
   installedId?: string;
 }) {
+  const uiCopy = useWorkspaceText();
   const { m } = useI18n();
   const t = useAdminT();
   const canOpenApprovals = useAuthStore(state => state.context?.isOrganizationAdmin === true);
@@ -583,7 +585,7 @@ function FormWidget({
               {advancedJsonFields.length > 0 ? (
                 <details className="rounded-xl border border-dx-line bg-dx-subtle/30 p-3">
                   <summary className="cursor-pointer text-xs font-semibold text-dx-fg">
-                    Cấu hình JSON nâng cao ({advancedJsonFields.length} trường — tuỳ chọn)
+                    {uiCopy("Cấu hình JSON nâng cao (")}{advancedJsonFields.length} {" "}{uiCopy("trường — tuỳ chọn)")}
                   </summary>
                   <div className="mt-3 space-y-3">
                     {advancedJsonFields.map(renderFieldItem)}
@@ -646,7 +648,7 @@ function FormWidget({
 }
 
 function ActionResult({ result }: { result: any }) {
-  const { m } = useI18n();
+  const { m, lang } = useI18n();
   if (!result) return null;
   if (typeof result.imported === "number")
     return <div role="status" className="space-y-3 rounded-xl border border-dx-line bg-dx-subtle p-4 text-sm">
@@ -694,7 +696,7 @@ function ActionResult({ result }: { result: any }) {
             <tr>
               {columns.map((column) => (
                 <th key={column} className="bg-dx-subtle p-3">
-                  {formatFieldLabel(column)}
+                  {workspaceFieldLabel(column, lang)}
                 </th>
               ))}
             </tr>

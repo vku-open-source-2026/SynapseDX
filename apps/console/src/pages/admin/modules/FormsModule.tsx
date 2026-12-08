@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Forms & process lane: JSON-schema validation, process launch, running instances & transitions. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -133,6 +134,7 @@ const FORM_PRESETS = [
 ];
 
 export function FormsModule() {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const t = useAdminT();
@@ -364,9 +366,9 @@ export function FormsModule() {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">{uiCopy("CAPABILITY MODULE")}</p>
           <h2 className="text-lg font-semibold tracking-tight text-dx-fg">
-            Forms and process orchestration
+            {uiCopy("Forms and process orchestration")}
           </h2>
           <p className="text-sm text-dx-muted">
             {t(
@@ -386,7 +388,7 @@ export function FormsModule() {
             to="/admin/workflows"
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
-            Workflow DAGs ↗
+            {uiCopy("Workflow DAGs ↗")}
           </Link>
           <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
             <Plus size={14} aria-hidden="true" /> {t('Tạo biểu mẫu mới', 'New form')}
@@ -396,7 +398,7 @@ export function FormsModule() {
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="overflow-hidden">
-          <CardHeader eyebrow="FORMS" title="Form builder & validator" />
+          <CardHeader eyebrow="FORMS" title={uiCopy("Form builder & validator")} />
           {forms.isLoading ? (
             <div className="grid gap-3 px-5 py-6">
               <Skeleton className="h-12 w-full" />
@@ -407,14 +409,14 @@ export function FormsModule() {
               <EmptyState
                 title={t('Không thể tải biểu mẫu', 'Forms could not be loaded')}
                 message={formatApiError(forms.error, t('Kiểm tra kết nối và thử lại.', 'Check your connection and retry.'))}
-                action={<Button type="button" variant="primary" onClick={() => void forms.refetch()}>Retry</Button>}
+                action={<Button type="button" variant="primary" onClick={() => void forms.refetch()}>{uiCopy("Retry")}</Button>}
               />
             </div>
           ) : formRows.length === 0 ? (
             <div className="px-5 pb-6">
               <EmptyState
-                title="No forms yet"
-                message="Define the first form schema to get started."
+                title={uiCopy("No forms yet")}
+                message={uiCopy("Define the first form schema to get started.")}
                 action={
                   <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
                     <Plus size={14} aria-hidden="true" /> {t('Tạo biểu mẫu', 'New form')}
@@ -425,8 +427,8 @@ export function FormsModule() {
           ) : (
             <TableShell>
               <Thead>
-                <Th>Form</Th>
-                <Th>Status</Th>
+                <Th>{uiCopy("Form")}</Th>
+                <Th>{uiCopy("Status")}</Th>
                 <Th>Actions</Th>
               </Thead>
               <tbody>
@@ -436,16 +438,16 @@ export function FormsModule() {
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-dx-fg">{form.name}</p>
                         <p className="text-xs text-dx-muted">
-                          v{form.version ?? 1} · {(form.schema?.required ?? []).length} required
+                          v{form.version ?? 1} · {(form.schema?.required ?? []).length} {" "}{uiCopy("required")}
                         </p>
                       </div>
                     </Td>
                     <Td>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Pill tone={form.published ? 'ok' : 'neutral'}>
-                          {form.published ? 'Published' : 'Draft'}
+                          {form.published ? uiCopy("Published") : uiCopy("Draft")}
                         </Pill>
-                        {form.public ? <Pill tone="ok">Public link</Pill> : null}
+                        {form.public ? <Pill tone="ok">{uiCopy("Public link")}</Pill> : null}
                         {form.requireApproval ? <Pill tone="warn">HITL</Pill> : null}
                       </div>
                     </Td>
@@ -461,14 +463,14 @@ export function FormsModule() {
                             setPreviewFormId(form.id);
                           }}
                         >
-                          <Eye size={12} aria-hidden="true" /> Preview &amp; Submit
+                          <Eye size={12} aria-hidden="true" /> {" "}{uiCopy("Preview & Submit")}
                         </SmallButton>
                         <Link
                           to="/forms/$formId"
                           params={{ formId: form.id }}
                           className="inline-flex items-center gap-1 rounded-lg border border-dx-line px-2 py-1 text-[11px] font-semibold text-dx-muted hover:text-indigo-600"
                         >
-                          <ExternalLink size={11} /> Public
+                          <ExternalLink size={11} /> {" "}{uiCopy("Public")}
                         </Link>
                       </div>
                     </Td>
@@ -480,7 +482,7 @@ export function FormsModule() {
         </Card>
 
         <Card className="overflow-hidden">
-          <CardHeader eyebrow="PROCESSES" title="Process definitions" />
+          <CardHeader eyebrow="PROCESSES" title={uiCopy("Process definitions")} />
           {processes.isLoading ? (
             <div className="grid gap-3 px-5 py-6">
               <Skeleton className="h-12 w-full" />
@@ -491,18 +493,18 @@ export function FormsModule() {
               <EmptyState
                 title={t('Không thể tải định nghĩa quy trình', 'Processes could not be loaded')}
                 message={formatApiError(processes.error, t('Kiểm tra kết nối và thử lại.', 'Check your connection and retry.'))}
-                action={<Button type="button" variant="primary" onClick={() => void processes.refetch()}>Retry</Button>}
+                action={<Button type="button" variant="primary" onClick={() => void processes.refetch()}>{uiCopy("Retry")}</Button>}
               />
             </div>
           ) : processRows.length === 0 ? (
             <div className="px-5 pb-6">
-              <EmptyState title="No process definitions yet" message="Processes orchestrate HITL gates across lanes." />
+              <EmptyState title={uiCopy("No process definitions yet")} message={uiCopy("Processes orchestrate HITL gates across lanes.")} />
             </div>
           ) : (
             <TableShell>
               <Thead>
-                <Th>Process</Th>
-                <Th>Status</Th>
+                <Th>{uiCopy("Process")}</Th>
+                <Th>{uiCopy("Status")}</Th>
                 <Th>Actions</Th>
               </Thead>
               <tbody>
@@ -512,13 +514,13 @@ export function FormsModule() {
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-dx-fg">{process.name}</p>
                         <p className="text-xs text-dx-muted">
-                          v{process.version ?? 1} · {process.nodes?.length ?? 0} nodes
+                          v{process.version ?? 1} · {process.nodes?.length ?? 0} {" "}{uiCopy("nodes")}
                         </p>
                       </div>
                     </Td>
                     <Td>
                       <Pill tone={process.published ? 'ok' : 'neutral'}>
-                        {process.published ? 'Published' : 'Draft'}
+                        {process.published ? uiCopy("Published") : uiCopy("Draft")}
                       </Pill>
                     </Td>
                     <Td>
@@ -527,7 +529,7 @@ export function FormsModule() {
                           data-action="process-inspect"
                           onClick={() => setInspectProcessId(process.id)}
                         >
-                          <Network size={12} aria-hidden="true" /> Inspect
+                          <Network size={12} aria-hidden="true" /> {" "}{uiCopy("Inspect")}
                         </SmallButton>
                         {process.published ? (
                           <SmallButton
@@ -561,23 +563,23 @@ export function FormsModule() {
         ) : instances.isError ? (
           <div className="px-5 pb-5">
             <p role="alert" className="text-xs text-red-700">
-              Running instances could not be loaded: {(instances.error as Error)?.message}{' '}
+              {uiCopy("Running instances could not be loaded:")}{" "} {(instances.error as Error)?.message}{' '}
               <button type="button" className="font-semibold underline" onClick={() => void instances.refetch()}>
-                Retry
+                {uiCopy("Retry")}
               </button>
             </p>
           </div>
         ) : instanceRows.length === 0 ? (
           <div className="px-5 pb-5 text-sm text-slate-500">
-            Chưa có phiên quy trình nào. Bấm “Khởi chạy” trên một process đã Publish ở trên.
+            {uiCopy("Chưa có phiên quy trình nào. Bấm “Khởi chạy” trên một process đã Publish ở trên.")}
           </div>
         ) : (
           <TableShell>
             <Thead>
-              <Th>Phiên / Quy trình</Th>
-              <Th>Bước hiện tại</Th>
-              <Th>Trạng thái</Th>
-              <Th>Cập nhật</Th>
+              <Th>{uiCopy("Phiên / Quy trình")}</Th>
+              <Th>{uiCopy("Bước hiện tại")}</Th>
+              <Th>{uiCopy("Trạng thái")}</Th>
+              <Th>{uiCopy("Cập nhật")}</Th>
               <Th />
             </Thead>
             <tbody>
@@ -590,7 +592,7 @@ export function FormsModule() {
                     <Td>
                       <p className="font-medium text-dx-fg">{proc?.name || inst.processId}</p>
                       <p className="font-mono text-[11px] text-dx-muted">
-                        #{inst.id.slice(0, 8)} · v{inst.processVersion}
+                        #{inst.id.slice(0, 8)} {" "}{uiCopy("· v")}{inst.processVersion}
                       </p>
                     </Td>
                     <Td className="font-mono text-xs">{inst.currentNode}</Td>
@@ -605,7 +607,7 @@ export function FormsModule() {
                         </Pill>
                         {inst.overdue ? (
                           <Pill tone="bad">
-                            <ShieldAlert size={11} /> Quá hạn SLA
+                            <ShieldAlert size={11} /> {" "}{uiCopy("Quá hạn SLA")}
                           </Pill>
                         ) : null}
                       </div>
@@ -623,7 +625,7 @@ export function FormsModule() {
                                 onClick={() => void handleTransition(inst.id, nextNode, 'complete')}
                                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
                               >
-                                <ArrowRight size={11} /> Sang {nextNode}
+                                <ArrowRight size={11} /> {" "}{uiCopy("Sang")}{" "} {nextNode}
                               </button>
                             ))
                           ) : (
@@ -633,7 +635,7 @@ export function FormsModule() {
                               onClick={() => void handleTransition(inst.id, undefined, 'complete')}
                               className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
                             >
-                              <ArrowRight size={11} /> Bước tiếp
+                              <ArrowRight size={11} /> {" "}{uiCopy("Bước tiếp")}
                             </button>
                           )}
                           <button
@@ -647,7 +649,7 @@ export function FormsModule() {
                         </div>
                       ) : (
                         <span className="text-xs text-dx-muted">
-                          {inst.history?.length ?? 0} bước lịch sử
+                          {inst.history?.length ?? 0} {" "}{uiCopy("bước lịch sử")}
                         </span>
                       )}
                     </Td>
@@ -664,8 +666,8 @@ export function FormsModule() {
         open={Boolean(previewFormId)}
         onClose={() => setPreviewFormId(null)}
         dismissible={!validateBusy && !submitBusy}
-        title={preview ? `Form · ${preview.name}` : 'Form preview'}
-        eyebrow="POKA-YOKE FORM RUNNER"
+        title={preview ? `Form · ${preview.name}` : uiCopy("Form preview")}
+        eyebrow={uiCopy("POKA-YOKE FORM RUNNER")}
         wide
       >
         {previewQuery.isLoading ? (
@@ -683,7 +685,7 @@ export function FormsModule() {
                       : 'text-dx-muted hover:text-dx-fg'
                   }`}
                 >
-                  Điền &amp; Gửi (Runner)
+                  {uiCopy("Điền & Gửi (Runner)")}
                 </button>
                 <button
                   type="button"
@@ -694,7 +696,7 @@ export function FormsModule() {
                       : 'text-dx-muted hover:text-dx-fg'
                   }`}
                 >
-                  Hồ sơ đã nộp
+                  {uiCopy("Hồ sơ đã nộp")}
                 </button>
               </div>
               <div className="flex items-center gap-2">
@@ -707,14 +709,14 @@ export function FormsModule() {
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-dx-line bg-dx-surface px-2.5 py-1 font-semibold text-dx-fg hover:bg-dx-subtle"
                 >
-                  <Copy size={12} /> Copy link
+                  <Copy size={12} /> {" "}{uiCopy("Copy link")}
                 </button>
                 <Link
                   to="/forms/$formId"
                   params={{ formId: preview.id }}
                   className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
                 >
-                  <ExternalLink size={12} /> Mở trang công khai
+                  <ExternalLink size={12} /> {" "}{uiCopy("Mở trang công khai")}
                 </Link>
               </div>
             </div>
@@ -732,14 +734,14 @@ export function FormsModule() {
                       </span>
                       {config?.pokaYokeRule ? (
                         <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
-                          Poka-Yoke: {config.pokaYokeRule}
+                          {uiCopy("Poka-Yoke:")}{" "} {config.pokaYokeRule}
                         </span>
                       ) : null}
                     </span>
                     <input
                       type={config?.type === 'number' || config?.type === 'integer' ? 'number' : 'text'}
                       className="mt-1.5 w-full rounded-xl border border-dx-line bg-dx-surface px-3 py-2 text-sm text-dx-fg placeholder:text-dx-muted shadow-sm"
-                      placeholder={config?.pokaYokeRule === 'vn_phone' ? '09xxxxxxxx' : config?.type || 'string'}
+                      placeholder={config?.pokaYokeRule === 'vn_phone' ? '09xxxxxxxx' : config?.type || uiCopy("string")}
                       readOnly={Boolean(config?.readOnly)}
                       value={String(previewValues[key] ?? '')}
                       onChange={(e) => setPreviewValues((prev) => ({ ...prev, [key]: e.target.value }))}
@@ -747,13 +749,13 @@ export function FormsModule() {
                   </label>
                 ))}
                 {Object.keys(preview.schema?.properties ?? {}).length === 0 ? (
-                  <p className="text-sm text-dx-muted">This schema has no fields.</p>
+                  <p className="text-sm text-dx-muted">{uiCopy("This schema has no fields.")}</p>
                 ) : (
                   <div className="space-y-2 pt-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <Button variant="ghost" type="submit" disabled={validateBusy || submitBusy}>
                         {validateBusy ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-                        Kiểm thử Poka-Yoke
+                        {uiCopy("Kiểm thử Poka-Yoke")}
                       </Button>
                       <Button
                         variant="primary"
@@ -762,13 +764,13 @@ export function FormsModule() {
                         onClick={() => void handleSubmitFormValues()}
                       >
                         {submitBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                        Gửi biểu mẫu (Submit)
+                        {uiCopy("Gửi biểu mẫu (Submit)")}
                       </Button>
                     </div>
                     {validateResult ? (
                       validateResult.valid ? (
                         <p className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                          <CheckCircle2 size={14} /> Dữ liệu đạt toàn bộ rào chắn Poka-Yoke &amp; JSON-Schema!
+                          <CheckCircle2 size={14} /> {" "}{uiCopy("Dữ liệu đạt toàn bộ rào chắn Poka-Yoke & JSON-Schema!")}
                         </p>
                       ) : (
                         <p className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700">
@@ -782,13 +784,13 @@ export function FormsModule() {
                     {submitResult ? (
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
                         <p className="font-semibold">
-                          Đã ghi nhận Submission #{submitResult.submissionId?.slice(0, 8)} · Trạng thái: {submitResult.status || 'submitted'}
+                          {uiCopy("Đã ghi nhận Submission #")}{submitResult.submissionId?.slice(0, 8)} {" "}{uiCopy("· Trạng thái:")}{" "} {submitResult.status || 'submitted'}
                         </p>
                         {submitResult.approvalId ? (
-                          <p className="mt-1">Đã tạo phiếu duyệt HITL: {submitResult.approvalId}</p>
+                          <p className="mt-1">{uiCopy("Đã tạo phiếu duyệt HITL:")}{" "} {submitResult.approvalId}</p>
                         ) : null}
                         {submitResult.datasetRecordId ? (
-                          <p className="mt-1">Đã nạp vào Dataset Record: {submitResult.datasetRecordId}</p>
+                          <p className="mt-1">{uiCopy("Đã nạp vào Dataset Record:")}{" "} {submitResult.datasetRecordId}</p>
                         ) : null}
                       </div>
                     ) : null}
@@ -798,7 +800,7 @@ export function FormsModule() {
             ) : submissionsQuery.isLoading ? (
               <Skeleton className="h-24 w-full" />
             ) : (submissionsQuery.data?.items ?? []).length === 0 ? (
-              <p className="text-sm text-dx-muted">Chưa có lượt gửi nào cho biểu mẫu này.</p>
+              <p className="text-sm text-dx-muted">{uiCopy("Chưa có lượt gửi nào cho biểu mẫu này.")}</p>
             ) : (
               <div className="max-h-72 space-y-2 overflow-y-auto">
                 {(submissionsQuery.data?.items ?? []).map((sub) => (
@@ -824,7 +826,7 @@ export function FormsModule() {
             )}
           </div>
         ) : (
-          <p className="text-sm text-slate-500">The form could not be loaded.</p>
+          <p className="text-sm text-slate-500">{uiCopy("The form could not be loaded.")}</p>
         )}
       </Modal>
 
@@ -854,12 +856,12 @@ export function FormsModule() {
                 }}
                 className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
               >
-                Mẫu: {preset.name}
+                {uiCopy("Mẫu:")}{" "} {preset.name}
               </button>
             ))}
           </div>
           <form onSubmit={handleCreateForm} className="grid gap-3">
-            <Field label="Tên biểu mẫu" required>
+            <Field label={uiCopy("Tên biểu mẫu")} required>
               <input
                 className={inputClassName}
                 value={newFormName}
@@ -867,14 +869,14 @@ export function FormsModule() {
                 required
               />
             </Field>
-            <Field label="Mô tả nghiệp vụ">
+            <Field label={uiCopy("Mô tả nghiệp vụ")}>
               <input
                 className={inputClassName}
                 value={newFormDesc}
                 onChange={(e) => setNewFormDesc(e.target.value)}
               />
             </Field>
-            <Field label="Danh sách trường & Poka-Yoke (key:Nhãn:string|number:required|optional:rule)">
+            <Field label={uiCopy("Danh sách trường & Poka-Yoke (key:Nhãn:string|number:required|optional:rule)")}>
               <div className="mb-1.5 flex flex-wrap gap-1.5">
                 {[
                   { label: '+ SĐT VN', line: 'phone:Số điện thoại:string:required:vn_phone' },
@@ -901,13 +903,13 @@ export function FormsModule() {
               />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Đích lưu Dataset (tùy chọn)">
+              <Field label={uiCopy("Đích lưu Dataset (tùy chọn)")}>
                 <select
                   className={inputClassName}
                   value={newFormTargetDatasetId}
                   onChange={(e) => setNewFormTargetDatasetId(e.target.value)}
                 >
-                  <option value="">Không nạp Dataset tự động</option>
+                  <option value="">{uiCopy("Không nạp Dataset tự động")}</option>
                   {(datasetsQuery.data ?? []).map((ds) => (
                     <option key={ds.id} value={ds.id}>
                       {ds.title || ds.name}
@@ -922,7 +924,7 @@ export function FormsModule() {
                     checked={newFormRequireApproval}
                     onChange={(e) => setNewFormRequireApproval(e.target.checked)}
                   />
-                  Yêu cầu duyệt HITL trước khi ghi nhận
+                  {uiCopy("Yêu cầu duyệt HITL trước khi ghi nhận")}
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -930,7 +932,7 @@ export function FormsModule() {
                     checked={newFormPublic}
                     onChange={(e) => setNewFormPublic(e.target.checked)}
                   />
-                  Cho phép mở biểu mẫu công khai (/forms/&lt;id&gt;)
+                  {uiCopy("Cho phép mở biểu mẫu công khai (/forms/<id>)")}
                 </label>
               </div>
             </div>
@@ -952,7 +954,7 @@ export function FormsModule() {
         onClose={() => setStartTarget(null)}
         dismissible={!startBusy}
         title={startTarget ? `${t('Khởi chạy', 'Start')} · ${startTarget.name}` : t('Khởi chạy quy trình', 'Start process')}
-        eyebrow="START PROCESS INSTANCE"
+        eyebrow={uiCopy("START PROCESS INSTANCE")}
       >
         <form onSubmit={handleStartProcess} className="grid gap-3">
           <Field label={t('Ghi chú / Dữ liệu khởi tạo (tùy chọn)', 'Initial note / payload (optional)')}>
@@ -1002,7 +1004,7 @@ export function FormsModule() {
       <Modal
         open={Boolean(inspectProcessId)}
         onClose={() => setInspectProcessId(null)}
-        title={inspected ? `Process inspector · ${inspected.name}` : 'Process inspector'}
+        title={inspected ? `Process inspector · ${inspected.name}` : uiCopy("Process inspector")}
         eyebrow="PROCESS"
         wide
       >
@@ -1010,19 +1012,19 @@ export function FormsModule() {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               <Pill tone={inspected.published ? 'ok' : 'neutral'}>
-                {inspected.published ? 'Published' : 'Draft'}
+                {inspected.published ? uiCopy("Published") : uiCopy("Draft")}
               </Pill>
               <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200">
                 v{inspected.version ?? 1}
               </span>
               <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
-                SLA: {inspected.slaMinutes ?? 'Không giới hạn'} phút
+                {uiCopy("SLA:")}{" "} {inspected.slaMinutes ?? 'Không giới hạn'} {" "}{uiCopy("phút")}
               </span>
             </div>
             <ProcessFlowVisualizer nodes={inspected.nodes ?? []} />
           </div>
         ) : (
-          <p className="text-sm text-slate-500">The process could not be found.</p>
+          <p className="text-sm text-slate-500">{uiCopy("The process could not be found.")}</p>
         )}
       </Modal>
     </section>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Reports lane: saved queries, creation, visual tables/KPI cards, CSV export and dashboards. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play, FileDown, LayoutDashboard, Plus, Code2, BarChart3, FilterX, Gauge } from 'lucide-react';
@@ -69,6 +70,7 @@ function StructuredReportRows({
   activeLabel?: string;
   onSelectLabel?: (label: string) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const [view, setView] = useState<'chart' | 'table' | 'raw'>(
     kind === 'bar' || kind === 'trend' || kind === 'metric' ? 'chart' : 'table',
   );
@@ -89,14 +91,14 @@ function StructuredReportRows({
           onClick={() => setView('chart')}
           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${view === 'chart' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-dx-line text-dx-muted'}`}
         >
-          <BarChart3 size={12} /> Biểu đồ DSS
+          <BarChart3 size={12} /> {" "}{uiCopy("Biểu đồ DSS")}
         </button>
         <button
           type="button"
           onClick={() => setView('table')}
           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${view === 'table' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-dx-line text-dx-muted'}`}
         >
-          Bảng
+          {uiCopy("Bảng")}
         </button>
         <button
           type="button"
@@ -161,6 +163,7 @@ function StructuredReportRows({
 }
 
 export function ReportsModule({ product }: { product?: string } = {}) {
+  const uiCopy = useWorkspaceText();
   const hasExecutiveTab = product !== 'dx';
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
@@ -317,9 +320,9 @@ export function ReportsModule({ product }: { product?: string } = {}) {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">CAPABILITY MODULE</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-dx-muted">{uiCopy("CAPABILITY MODULE")}</p>
           <h2 className="text-lg font-semibold tracking-tight text-dx-fg">
-            Reports and dashboards
+            {uiCopy("Reports and dashboards")}
           </h2>
           <p className="text-sm text-dx-muted">
             {t(
@@ -337,7 +340,7 @@ export function ReportsModule({ product }: { product?: string } = {}) {
                 viewTab === 'dss' ? 'bg-indigo-600 text-white' : 'text-dx-muted hover:text-dx-fg'
               }`}
             >
-              <Gauge size={13} /> Bảng điều khiển DSS (Chương 7)
+              <Gauge size={13} /> {" "}{uiCopy("Bảng điều khiển DSS (Chương 7)")}
             </button>
             <button
               type="button"
@@ -346,7 +349,7 @@ export function ReportsModule({ product }: { product?: string } = {}) {
                 viewTab === 'saved' ? 'bg-indigo-600 text-white' : 'text-dx-muted hover:text-dx-fg'
               }`}
             >
-              <BarChart3 size={13} /> Báo cáo &amp; Dashboard tùy chỉnh
+              <BarChart3 size={13} /> {" "}{uiCopy("Báo cáo & Dashboard tùy chỉnh")}
             </button>
           </div>}
           {viewTab === 'saved' ? (
@@ -375,11 +378,11 @@ export function ReportsModule({ product }: { product?: string } = {}) {
         ) : reports.isError ? (
           <div className="px-5 py-6">
             <EmptyState
-              title="Reports could not be loaded"
+              title={uiCopy("Reports could not be loaded")}
               message={(reports.error as Error)?.message}
               action={
                 <Button type="button" variant="primary" onClick={() => void reports.refetch()}>
-                  Retry
+                  {uiCopy("Retry")}
                 </Button>
               }
             />
@@ -387,7 +390,7 @@ export function ReportsModule({ product }: { product?: string } = {}) {
         ) : reportRows.length === 0 ? (
           <div className="px-5 py-6">
             <EmptyState
-              title="No reports yet"
+              title={uiCopy("No reports yet")}
               message={t('Tạo truy vấn báo cáo đầu tiên trên dataset của tổ chức.', 'Create the first saved query on an organization dataset.')}
               action={
                 <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
@@ -399,8 +402,8 @@ export function ReportsModule({ product }: { product?: string } = {}) {
         ) : (
           <TableShell>
             <Thead>
-              <Th>Report</Th>
-              <Th>Schedule</Th>
+              <Th>{uiCopy("Report")}</Th>
+              <Th>{uiCopy("Schedule")}</Th>
               <Th>Actions</Th>
             </Thead>
             <tbody>
@@ -425,14 +428,14 @@ export function ReportsModule({ product }: { product?: string } = {}) {
                         disabled={runBusy === report.id}
                         onClick={() => void runReport(report)}
                       >
-                        <Play size={12} aria-hidden="true" /> Run
+                        <Play size={12} aria-hidden="true" /> {" "}{uiCopy("Run")}
                       </SmallButton>
                       <SmallButton
                         data-action="report-export"
                         disabled={runBusy === report.id}
                         onClick={() => void exportReport(report)}
                       >
-                        <FileDown size={12} aria-hidden="true" /> Export CSV
+                        <FileDown size={12} aria-hidden="true" /> {" "}{uiCopy("Export CSV")}
                       </SmallButton>
                     </div>
                   </Td>
@@ -444,7 +447,7 @@ export function ReportsModule({ product }: { product?: string } = {}) {
       </Card>
 
       <Card className="overflow-hidden">
-        <CardHeader eyebrow="DASHBOARDS" title="Decision views" />
+        <CardHeader eyebrow="DASHBOARDS" title={uiCopy("Decision views")} />
         {dashboards.isLoading ? (
           <div className="grid gap-3 px-5 py-6">
             <Skeleton className="h-12 w-full" />
@@ -452,22 +455,22 @@ export function ReportsModule({ product }: { product?: string } = {}) {
         ) : dashboards.isError ? (
           <div className="px-5 py-6">
             <EmptyState
-              title="Dashboards could not be loaded"
+              title={uiCopy("Dashboards could not be loaded")}
               message={(dashboards.error as Error)?.message}
               action={
                 <Button type="button" variant="primary" onClick={() => void dashboards.refetch()}>
-                  Retry
+                  {uiCopy("Retry")}
                 </Button>
               }
             />
           </div>
         ) : dashboardRows.length === 0 ? (
-          <div className="px-5 pb-6 text-sm text-dx-muted">No dashboards yet.</div>
+          <div className="px-5 pb-6 text-sm text-dx-muted">{uiCopy("No dashboards yet.")}</div>
         ) : (
           <TableShell>
             <Thead>
-              <Th>Dashboard</Th>
-              <Th>Widgets</Th>
+              <Th>{uiCopy("Dashboard")}</Th>
+              <Th>{uiCopy("Widgets")}</Th>
               <Th>Actions</Th>
             </Thead>
             <tbody>
@@ -480,7 +483,7 @@ export function ReportsModule({ product }: { product?: string } = {}) {
                       data-action="dashboard-open"
                       onClick={() => void openDashboardData(dashboard)}
                     >
-                      <LayoutDashboard size={12} aria-hidden="true" /> Open
+                      <LayoutDashboard size={12} aria-hidden="true" /> {" "}{uiCopy("Open")}
                     </SmallButton>
                   </Td>
                 </Tr>
@@ -527,10 +530,10 @@ export function ReportsModule({ product }: { product?: string } = {}) {
                 value={newKind}
                 onChange={(e) => setNewKind(e.target.value as 'table' | 'metric' | 'bar' | 'trend')}
               >
-                <option value="bar">Bar (Nhóm theo cột)</option>
-                <option value="trend">Trend (Theo chuỗi ngày)</option>
-                <option value="metric">Metric (Chỉ số tổng)</option>
-                <option value="table">Table (Bảng bản ghi)</option>
+                <option value="bar">{uiCopy("Bar (Nhóm theo cột)")}</option>
+                <option value="trend">{uiCopy("Trend (Theo chuỗi ngày)")}</option>
+                <option value="metric">{uiCopy("Metric (Chỉ số tổng)")}</option>
+                <option value="table">{uiCopy("Table (Bảng bản ghi)")}</option>
               </select>
             </Field>
           </div>
@@ -540,19 +543,19 @@ export function ReportsModule({ product }: { product?: string } = {}) {
                 className={inputClassName}
                 value={newGroupBy}
                 onChange={(e) => setNewGroupBy(e.target.value)}
-                placeholder="status, severity, category..."
+                placeholder={uiCopy("status, severity, category...")}
               />
             </Field>
           ) : null}
-          <Field label="Phân loại chỉ số (Leading / Lagging DSS)">
+          <Field label={uiCopy("Phân loại chỉ số (Leading / Lagging DSS)")}>
             <select
               className={selectClassName}
               value={newIndicatorRole}
               onChange={(e) => setNewIndicatorRole(e.target.value as 'leading' | 'lagging' | 'operational')}
             >
-              <option value="leading">Leading (Chỉ số dẫn dắt / dự báo sớm)</option>
-              <option value="lagging">Lagging (Chỉ số kết quả / KPI đầu ra)</option>
-              <option value="operational">Operational (Vận hành chi tiết)</option>
+              <option value="leading">{uiCopy("Leading (Chỉ số dẫn dắt / dự báo sớm)")}</option>
+              <option value="lagging">{uiCopy("Lagging (Chỉ số kết quả / KPI đầu ra)")}</option>
+              <option value="operational">{uiCopy("Operational (Vận hành chi tiết)")}</option>
             </select>
           </Field>
           <div className="flex justify-end gap-2">
@@ -569,32 +572,32 @@ export function ReportsModule({ product }: { product?: string } = {}) {
       <Modal
         open={Boolean(runResult)}
         onClose={() => setRunResult(null)}
-        title={runResult?.report?.name || 'Report result'}
+        title={runResult?.report?.name || uiCopy("Report result")}
         eyebrow="REPORT"
         wide
       >
         <p className="mb-3 text-sm text-dx-muted">
-          {runResult?.total ?? 0} matching row{runResult?.total === 1 ? '' : 's'} · generated{' '}
+          {runResult?.total ?? 0} {" "}{uiCopy("matching row")}{runResult?.total === 1 ? '' : 's'} {" "}{uiCopy("· generated")}{' '}
           {relativeTime(runResult?.generatedAt)}
         </p>
         <StructuredReportRows rows={runResult?.rows} kind={runResult?.report?.kind} />
       </Modal>
 
-      <Modal open={createDashOpen} onClose={() => setCreateDashOpen(false)} dismissible={!dashCreateBusy} title="Tạo Bảng điều khiển DSS (Looker Replacement)" eyebrow="EXECUTIVE DSS">
+      <Modal open={createDashOpen} onClose={() => setCreateDashOpen(false)} dismissible={!dashCreateBusy} title={uiCopy("Tạo Bảng điều khiển DSS (Looker Replacement)")} eyebrow={uiCopy("EXECUTIVE DSS")}>
         <form onSubmit={createDashboard} className="grid gap-3">
-          <Field label="Tên Bảng điều khiển" required>
+          <Field label={uiCopy("Tên Bảng điều khiển")} required>
             <input
               className={inputClassName}
               value={dashName}
               onChange={(e) => setDashName(e.target.value)}
-              placeholder="vd: Dashboard Điều hành Lãnh đạo Q4"
+              placeholder={uiCopy("vd: Dashboard Điều hành Lãnh đạo Q4")}
               required
             />
           </Field>
-          <Field label="Chọn các báo cáo (Leading & Lagging) đưa lên Dashboard">
+          <Field label={uiCopy("Chọn các báo cáo (Leading & Lagging) đưa lên Dashboard")}>
             <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-dx-line p-2.5 text-xs">
               {reportRows.length === 0 ? (
-                <p className="text-dx-muted">Chưa có báo cáo nào. Hãy tạo báo cáo trước.</p>
+                <p className="text-dx-muted">{uiCopy("Chưa có báo cáo nào. Hãy tạo báo cáo trước.")}</p>
               ) : (
                 reportRows.map((rep) => {
                   const checked = selectedReportIds.includes(rep.id);
@@ -620,8 +623,8 @@ export function ReportsModule({ product }: { product?: string } = {}) {
             </div>
           </Field>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={dashCreateBusy} onClick={() => setCreateDashOpen(false)}>Hủy</Button>
-            <Button type="submit" variant="primary" disabled={dashCreateBusy || !dashName.trim()}>Tạo Dashboard</Button>
+            <Button type="button" variant="ghost" disabled={dashCreateBusy} onClick={() => setCreateDashOpen(false)}>{uiCopy("Hủy")}</Button>
+            <Button type="submit" variant="primary" disabled={dashCreateBusy || !dashName.trim()}>{uiCopy("Tạo Dashboard")}</Button>
           </div>
         </form>
       </Modal>
@@ -629,21 +632,21 @@ export function ReportsModule({ product }: { product?: string } = {}) {
       <Modal
         open={Boolean(openDashboard)}
         onClose={() => { setOpenDashboard(null); setCrossFilter(undefined); }}
-        title={dashboardData?.dashboard?.name || 'Dashboard'}
-        eyebrow="EXECUTIVE DSS · CROSS-FILTERING"
+        title={dashboardData?.dashboard?.name || uiCopy("Dashboard")}
+        eyebrow={uiCopy("EXECUTIVE DSS · CROSS-FILTERING")}
         wide
       >
         {dashboardBusy ? (
           <div className="h-32 animate-pulse rounded-xl bg-slate-100" />
         ) : (dashboardData?.widgets ?? []).length === 0 ? (
-          <p className="text-sm text-slate-500">No widgets.</p>
+          <p className="text-sm text-slate-500">{uiCopy("No widgets.")}</p>
         ) : (
           <div className="space-y-3">
             {crossFilter ? (
               <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
-                <span>Đang truy vấn chéo (Cross-Filter): <strong>{crossFilter}</strong></span>
+                <span>{uiCopy("Đang truy vấn chéo (Cross-Filter):")}{" "} <strong>{crossFilter}</strong></span>
                 <button type="button" onClick={() => setCrossFilter(undefined)} className="inline-flex items-center gap-1 font-semibold underline">
-                  <FilterX size={12} /> Xóa lọc
+                  <FilterX size={12} /> {" "}{uiCopy("Xóa lọc")}
                 </button>
               </div>
             ) : null}

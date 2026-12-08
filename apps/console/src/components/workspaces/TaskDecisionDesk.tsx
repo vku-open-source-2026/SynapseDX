@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { Link } from '@tanstack/react-router';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronDown, CircleCheck, ClipboardList, FileText, Users } from 'lucide-react';
@@ -73,13 +74,14 @@ function readContext(projectId?: string, offset = 0, limit = PAGE_SIZE) {
 }
 
 function WorkspacesWithTasks({ sessionKey }: { sessionKey: string }) {
+  const uiCopy = useWorkspaceText();
   const access = useQuery({ queryKey: ['workspace-access', sessionKey], queryFn: fetchWorkspaceAccess, retry: false });
   const apps = (access.data?.products ?? []).filter((app): app is Exclude<Scope, null> => app === 'city' || app === 'sos');
   const installed = useQuery({
     queryKey: ['workspace-installed', sessionKey], queryFn: fetchInstalled, enabled: apps.length > 0, retry: false,
   });
   if (!apps.length) return null;
-  if (installed.isPending) return <p className="mt-2 text-sm text-dx-muted">Đang tìm bảng công việc của ứng dụng…</p>;
+  if (installed.isPending) return <p className="mt-2 text-sm text-dx-muted">{uiCopy("Đang tìm bảng công việc của ứng dụng…")}</p>;
   return (
     <div className="mt-2 flex flex-wrap gap-2">
       {apps.map(product => {
@@ -96,7 +98,7 @@ function WorkspacesWithTasks({ sessionKey }: { sessionKey: string }) {
             }}
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-dx-line bg-dx-surface px-3 text-sm font-semibold hover:bg-dx-subtle"
           >
-            Công việc {product === 'city' ? 'SynapseCity' : 'SynapseCity SOS'}
+            {uiCopy("Công việc")}{" "} {product === 'city' ? 'SynapseCity' : 'SynapseCity SOS'}
             <ArrowRight size={15} aria-hidden="true" />
           </Link>
         );
@@ -109,6 +111,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
   project: Project; scopeKey: ScopeKey; canWrite: boolean; busy: boolean; onChanged: () => Promise<void>;
   onSelect: (task: Task) => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const [source, setSource] = useState('');
   const [rows, setRows] = useState<IntakeRow[]>([]);
   const results = useRef<HTMLHeadingElement>(null);
@@ -163,13 +166,13 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
     <details className={panel + ' group/intake'}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold hover:bg-dx-subtle [&::-webkit-details-marker]:hidden">
         <FileText size={17} className="shrink-0 text-dx-muted" aria-hidden="true" />
-        <span className="min-w-0 flex-1">Tiếp nhận việc từ biên bản</span>
-        {savedCount > 0 && <span className="text-xs font-medium text-dx-muted">Đã tạo {savedCount} việc</span>}
+        <span className="min-w-0 flex-1">{uiCopy("Tiếp nhận việc từ biên bản")}</span>
+        {savedCount > 0 && <span className="text-xs font-medium text-dx-muted">{uiCopy("Đã tạo")}{" "} {savedCount} {" "}{uiCopy("việc")}</span>}
         <ChevronDown size={16} className="shrink-0 text-dx-muted group-open/intake:rotate-180" aria-hidden="true" />
       </summary>
       <div className="space-y-3 border-t border-dx-line p-3 sm:p-4">
         <label className="block max-w-3xl text-sm font-medium">
-          Biên bản, yêu cầu hoặc nhật ký
+          {uiCopy("Biên bản, yêu cầu hoặc nhật ký")}
           <textarea
             value={source}
             rows={4}
@@ -187,7 +190,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
         >
           {extract.isPending ? 'Đang trích xuất…' : rows.length > 0 ? 'Trích lại công việc' : 'Trích việc từ biên bản'}
         </Button>
-        {rows.length > savedCount && <p className="text-sm text-dx-muted">Trích lại sẽ thay danh sách gợi ý đang hiển thị.</p>}
+        {rows.length > savedCount && <p className="text-sm text-dx-muted">{uiCopy("Trích lại sẽ thay danh sách gợi ý đang hiển thị.")}</p>}
         {extract.isError && <p role="alert" className={errorCl}>{formatApiError(extract.error, 'Không thể trích công việc.')}</p>}
         {extract.isSuccess && <h3 ref={results} tabIndex={-1} className={focusTarget + ' text-sm font-semibold'}>
           {rows.length > 0 ? `${rows.length} việc đề xuất` : 'Chưa tìm thấy công việc có trích dẫn.'}
@@ -200,10 +203,10 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
                   <div className="flex flex-wrap items-center gap-2">
                     <p role="status" className="flex min-w-0 items-start gap-2 text-sm font-semibold">
                       <CircleCheck size={17} className="shrink-0 text-teal-700 dark:text-teal-300" aria-hidden="true" />
-                      <span className="[overflow-wrap:anywhere]">Đã tạo công việc {row.title}</span>
+                      <span className="[overflow-wrap:anywhere]">{uiCopy("Đã tạo công việc")}{" "} {row.title}</span>
                     </p>
                     {row.saved && <Button type="button" className={touchButton} disabled={busy} onClick={() => row.saved && onSelect(row.saved)}>
-                      Chọn việc vừa tạo <ArrowRight size={15} aria-hidden="true" />
+                      {uiCopy("Chọn việc vừa tạo")}{" "} <ArrowRight size={15} aria-hidden="true" />
                     </Button>}
                   </div>
                 ) : (
@@ -211,7 +214,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
                     <blockquote className="whitespace-pre-wrap border-l-2 border-dx-line pl-3 text-sm text-dx-muted [overflow-wrap:anywhere]">{row.quote}</blockquote>
                     <div className="grid gap-2 @lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                       <label className="min-w-0 text-sm font-medium">
-                        Tiêu đề công việc
+                        {uiCopy("Tiêu đề công việc")}
                         <input
                           value={row.title}
                           maxLength={240}
@@ -221,7 +224,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
                         />
                       </label>
                       <label className="text-sm font-medium">
-                        Ưu tiên
+                        {uiCopy("Ưu tiên")}
                         <select
                           value={row.priority}
                           disabled={!canWrite || Boolean(row.attempt) || create.isPending}
@@ -241,7 +244,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
                             disabled={Boolean(row.attempt) || create.isPending}
                             onChange={event => updateRow(row.key, { includeQuote: event.target.checked })}
                           />
-                          Lưu trích dẫn trong lịch sử công việc
+                          {uiCopy("Lưu trích dẫn trong lịch sử công việc")}
                         </label>
                         <Button
                           type="button"
@@ -271,6 +274,7 @@ function TaskIntake({ project, scopeKey, canWrite, busy, onChanged, onSelect }: 
 function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
   project: Project; scopeKey: ScopeKey; seedIds: string[]; onChanged?: () => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Record<string, Task | null>>({});
@@ -431,11 +435,11 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
       {observe.isError && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className={errorCl}>{formatApiError(observe.error, 'Không tải được công việc dự án.')}</p>
-          <Button variant="ghost" type="button" onClick={() => void observe.refetch()}>Tải lại</Button>
+          <Button variant="ghost" type="button" onClick={() => void observe.refetch()}>{uiCopy("Tải lại")}</Button>
         </div>
       )}
-      {observe.isPending && <p role="status" className="text-sm text-dx-muted">Đang tải công việc và nguồn lực…</p>}
-      {ready && !canWrite && <p className="text-sm text-dx-muted">Quyền hiện tại cho phép xem công việc và lập phương án.</p>}
+      {observe.isPending && <p role="status" className="text-sm text-dx-muted">{uiCopy("Đang tải công việc và nguồn lực…")}</p>}
+      {ready && !canWrite && <p className="text-sm text-dx-muted">{uiCopy("Quyền hiện tại cho phép xem công việc và lập phương án.")}</p>}
       {ready && (
         <TaskIntake
           project={project} scopeKey={scopeKey} canWrite={canWrite} busy={locked}
@@ -446,13 +450,13 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
         />
       )}
       {ready && (
-        <section className={panel} aria-label="Công việc và nguồn lực">
+        <section className={panel} aria-label={uiCopy("Công việc và nguồn lực")}>
           <div className="grid @2xl:grid-cols-2">
             <div className="min-w-0 space-y-2 p-3 sm:p-4">
               <h3 className="flex items-center gap-2 text-sm font-semibold">
-                <ClipboardList size={17} className="text-dx-muted" aria-hidden="true" /> Chọn việc đang mở
+                <ClipboardList size={17} className="text-dx-muted" aria-hidden="true" /> {" "}{uiCopy("Chọn việc đang mở")}
               </h3>
-              <p className="text-sm text-dx-muted"><strong className="text-dx-fg">{candidates.length} đã chọn</strong> / {observe.data.total} việc đang mở</p>
+              <p className="text-sm text-dx-muted"><strong className="text-dx-fg">{candidates.length} {" "}{uiCopy("đã chọn")}</strong> / {observe.data.total} {" "}{uiCopy("việc đang mở")}</p>
               {visibleTasks.length > 0 ? (
                 <ul className="max-h-72 divide-y divide-dx-line overflow-y-auto overscroll-contain rounded-lg border border-dx-line">
                   {visibleTasks.map(task => (
@@ -469,7 +473,7 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
                         <span className="min-w-0 [overflow-wrap:anywhere]">
                           <span className="font-medium">{task.title}</span>
                           <span className="block text-xs text-dx-muted">
-                            {assigneeName(task.assignee) || 'Chưa phân công'} · Ưu tiên {decisionPriority(task.priority)}
+                            {assigneeName(task.assignee) || 'Chưa phân công'} {" "}{uiCopy("· Ưu tiên")}{" "} {decisionPriority(task.priority)}
                             {overdue(task) ? ' · Quá hạn' : ''}
                             {task.requiredSkills?.length ? ' · ' + task.requiredSkills.join(', ') : ''}
                           </span>
@@ -478,32 +482,32 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
                     </li>
                   ))}
                 </ul>
-              ) : <p className="rounded-lg bg-dx-subtle p-3 text-sm text-dx-muted">Dự án chưa có việc đang mở trên trang này.</p>}
+              ) : <p className="rounded-lg bg-dx-subtle p-3 text-sm text-dx-muted">{uiCopy("Dự án chưa có việc đang mở trên trang này.")}</p>}
               <div className="flex flex-wrap items-center gap-2">
-                {offset > 0 && <Button className={touchButton} type="button" disabled={locked} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Trang trước</Button>}
-                {offset + PAGE_SIZE < observe.data.total && <Button className={touchButton} type="button" disabled={locked} onClick={() => setOffset(offset + PAGE_SIZE)}>Trang sau</Button>}
+                {offset > 0 && <Button className={touchButton} type="button" disabled={locked} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>{uiCopy("Trang trước")}</Button>}
+                {offset + PAGE_SIZE < observe.data.total && <Button className={touchButton} type="button" disabled={locked} onClick={() => setOffset(offset + PAGE_SIZE)}>{uiCopy("Trang sau")}</Button>}
               </div>
             </div>
             <div className="min-w-0 space-y-2 border-t border-dx-line p-3 sm:p-4 @2xl:border-t-0 @2xl:border-l">
               <h3 ref={peopleHeading} tabIndex={-1} className={focusTarget + ' flex items-center gap-2 text-sm font-semibold'}>
-                <Users size={17} className="text-dx-muted" aria-hidden="true" /> Chọn người và số suất
+                <Users size={17} className="text-dx-muted" aria-hidden="true" /> {" "}{uiCopy("Chọn người và số suất")}
               </h3>
               {resources.length === 0 ? (
                 <div className="rounded-lg bg-dx-subtle p-3 text-sm text-dx-muted">
-                  <p>Chưa có người có quyền nhận việc trong workspace này.</p>
+                  <p>{uiCopy("Chưa có người có quyền nhận việc trong workspace này.")}</p>
                   {orgAdmin && scopeKey[2] && (
                     <Link
                       to="/admin/workspaces"
                       search={{ product: scopeKey[2], tab: 'members', plugin: undefined }}
                       className="inline-flex min-h-11 items-center font-semibold text-dx-accent underline"
                     >
-                      Mở quản lý thành viên workspace
+                      {uiCopy("Mở quản lý thành viên workspace")}
                     </Link>
                   )}
                 </div>
               ) : (
                 <>
-                  <p className="text-sm text-dx-muted">Một suất tương ứng một việc trong phương án này.</p>
+                  <p className="text-sm text-dx-muted">{uiCopy("Một suất tương ứng một việc trong phương án này.")}</p>
                   <ul className="max-h-72 divide-y divide-dx-line overflow-y-auto overscroll-contain rounded-lg border border-dx-line">
                     {resources.map(resource => {
                       const settings = roster[resource.id];
@@ -521,12 +525,12 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
                               />
                               <span className="min-w-0 [overflow-wrap:anywhere]">
                                 <span className="font-medium">{resource.name}</span>
-                                <span className="block text-xs text-dx-muted">{resource.activeCount} việc đang mở</span>
+                                <span className="block text-xs text-dx-muted">{resource.activeCount} {" "}{uiCopy("việc đang mở")}</span>
                               </span>
                             </label>
                             {settings && (
                               <label className="ml-auto flex items-center gap-2 py-2">
-                                Số suất
+                                {uiCopy("Số suất")}
                                 <input
                                   type="number"
                                   min={1}
@@ -543,7 +547,7 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
                           </div>
                           {settings && requestedSkills.length > 0 && (
                             <fieldset className="mx-3 mb-2 flex min-w-0 flex-wrap gap-x-3">
-                              <legend className="text-xs text-dx-muted">Kỹ năng đã xác nhận cho {resource.name}</legend>
+                              <legend className="text-xs text-dx-muted">{uiCopy("Kỹ năng đã xác nhận cho")}{" "} {resource.name}</legend>
                               {requestedSkills.map(skill => (
                                 <label key={skill} className="flex min-h-11 items-center gap-2 text-sm">
                                   <input
@@ -585,13 +589,13 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
         </section>
       )}
       {currentPlan && (
-        <section aria-label="Phương án phân công" className={panel}>
+        <section aria-label={uiCopy("Phương án phân công")} className={panel}>
           <header className="space-y-1 rounded-t-xl border-b border-dx-line bg-dx-accent-soft p-3 sm:px-4">
-            <h3 ref={planHeading} tabIndex={-1} className={focusTarget + ' text-base font-semibold'}>Phương án phân công</h3>
+            <h3 ref={planHeading} tabIndex={-1} className={focusTarget + ' text-base font-semibold'}>{uiCopy("Phương án phân công")}</h3>
             <p role="status" className="text-sm text-dx-muted">
-              {currentPlan.result.assignedCount}/{currentPlan.result.demandCount} việc có đề xuất · {
+              {currentPlan.result.assignedCount}/{currentPlan.result.demandCount} {" "}{uiCopy("việc có đề xuất ·")}{" "} {
                 Object.values(outcomes).filter(outcome => outcome.kind === 'applied').length
-              } phân công đã lưu
+              } {" "}{uiCopy("phân công đã lưu")}
             </p>
           </header>
           <ul className="divide-y divide-dx-line px-3 sm:px-4">
@@ -609,15 +613,15 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
                 <li key={task.id} className="space-y-2 py-3 text-sm">
                   <h4 id={rowId} tabIndex={-1} className={focusTarget + ' font-semibold [overflow-wrap:anywhere]'}>{task.title}</h4>
                   <p className="text-dx-muted [overflow-wrap:anywhere]">
-                    Từ {assigneeName(task.assignee) || 'chưa phân công'} sang <strong className="text-dx-fg">{resource.name}</strong>
+                    {uiCopy("Từ")}{" "} {assigneeName(task.assignee) || 'chưa phân công'} {" "}{uiCopy("sang")}{" "} <strong className="text-dx-fg">{resource.name}</strong>
                   </p>
                   {outcome?.kind === 'applied' ? (
                     <p role="status" className="flex items-center gap-2 font-medium text-teal-800 dark:text-teal-300">
-                      <CircleCheck size={16} aria-hidden="true" /> Đã lưu phân công
+                      <CircleCheck size={16} aria-hidden="true" /> {" "}{uiCopy("Đã lưu phân công")}
                     </p>
                   ) :
-                    stale ? <p role="alert" className={errorCl}>Công việc đã thay đổi. Tải lại để lập phương án mới.</p> :
-                    unchanged ? <p className="text-dx-muted">Giữ người phụ trách hiện tại</p> :
+                    stale ? <p role="alert" className={errorCl}>{uiCopy("Công việc đã thay đổi. Tải lại để lập phương án mới.")}</p> :
+                    unchanged ? <p className="text-dx-muted">{uiCopy("Giữ người phụ trách hiện tại")}</p> :
                     canWrite && <Button
                       className={touchButton} type="button" disabled={locked} aria-expanded={confirming}
                       aria-controls={confirming ? `${rowId}-confirm` : undefined} aria-describedby={rowId}
@@ -629,15 +633,15 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
                       {outcome?.kind === 'retry' ? 'Thử lại phân công' : 'Rà soát phân công'}
                     </Button>}
                   {confirming && canWrite && !stale && (
-                    <section id={`${rowId}-confirm`} aria-label="Xác nhận phân công" className="max-w-2xl space-y-2 rounded-xl border border-dx-line bg-dx-subtle p-3">
-                      <h5 ref={confirmHeading} tabIndex={-1} aria-describedby={`${rowId}-summary`} className={focusTarget + ' font-semibold'}>Xác nhận phân công</h5>
-                      <p id={`${rowId}-summary`} className="[overflow-wrap:anywhere]">Giao <strong>{task.title}</strong> cho <strong>{resource.name}</strong>.</p>
-                      <p className="text-dx-muted [overflow-wrap:anywhere]">Áp dụng thay đổi này trong dự án {project.name}.</p>
+                    <section id={`${rowId}-confirm`} aria-label={uiCopy("Xác nhận phân công")} className="max-w-2xl space-y-2 rounded-xl border border-dx-line bg-dx-subtle p-3">
+                      <h5 ref={confirmHeading} tabIndex={-1} aria-describedby={`${rowId}-summary`} className={focusTarget + ' font-semibold'}>{uiCopy("Xác nhận phân công")}</h5>
+                      <p id={`${rowId}-summary`} className="[overflow-wrap:anywhere]">{uiCopy("Giao")}{" "} <strong>{task.title}</strong> {" "}{uiCopy("cho")}{" "} <strong>{resource.name}</strong>.</p>
+                      <p className="text-dx-muted [overflow-wrap:anywhere]">{uiCopy("Áp dụng thay đổi này trong dự án")}{" "} {project.name}.</p>
                       <div className="flex flex-wrap gap-2">
                         <Button className={touchButton} type="button" disabled={apply.isPending} onClick={() => {
                           setConfirm(null);
                           focusSection(reviewTrigger.current);
-                        }}>Quay lại</Button>
+                        }}>{uiCopy("Quay lại")}</Button>
                         <Button className={touchButton} variant="primary" type="button" disabled={apply.isPending} onClick={event => {
                           appliedRowHeading.current = event.currentTarget.closest('li')?.querySelector('h4') ?? null;
                           apply.mutate(change);
@@ -654,7 +658,7 @@ function ProjectDecisionDesk({ project, scopeKey, seedIds, onChanged }: {
             {currentPlan.result.unassigned.map(row => (
               <li key={row.demandId} className="space-y-1 py-3 text-sm [overflow-wrap:anywhere]">
                 <h4 className="font-medium">{currentPlan.tasks.find(task => task.id === row.demandId)?.title ?? row.demandId}</h4>
-                <p className="text-amber-900 dark:text-amber-300">Chưa phân công · {reasons[row.reason]}</p>
+                <p className="text-amber-900 dark:text-amber-300">{uiCopy("Chưa phân công ·")}{" "} {reasons[row.reason]}</p>
               </li>
             ))}
           </ul>
@@ -692,6 +696,7 @@ export function TaskDecisionDesk({ initialTaskIds = [], onChanged }: { initialTa
 function TaskDeskScope({ sessionKey, scope, initialTaskIds, onChanged }: {
   sessionKey: string; scope: Scope; initialTaskIds: string[]; onChanged?: () => void;
 }) {
+  const uiCopy = useWorkspaceText();
   const heading = useId();
   const [projectId, setProjectId] = useState<string>();
   const scopeKey: ScopeKey = ['project-task-decision', sessionKey, scope];
@@ -713,31 +718,31 @@ function TaskDeskScope({ sessionKey, scope, initialTaskIds, onChanged }: {
     <Card className="@container min-w-0 p-3 print:hidden sm:p-4">
       <section aria-labelledby={heading} className="space-y-3">
         <div>
-          <h2 id={heading} className="text-lg font-semibold tracking-tight">Điều phối công việc dự án</h2>
+          <h2 id={heading} className="text-lg font-semibold tracking-tight">{uiCopy("Điều phối công việc dự án")}</h2>
         </div>
         {context.isError && (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className={errorCl}>{formatApiError(context.error, 'Không tải được dự án.')}</p>
-            <Button variant="ghost" type="button" onClick={() => void context.refetch()}>Tải lại</Button>
+            <Button variant="ghost" type="button" onClick={() => void context.refetch()}>{uiCopy("Tải lại")}</Button>
           </div>
         )}
-        {context.isPending && <p role="status" className="text-sm text-dx-muted">Đang tải các dự án đang hoạt động…</p>}
+        {context.isPending && <p role="status" className="text-sm text-dx-muted">{uiCopy("Đang tải các dự án đang hoạt động…")}</p>}
         {context.isSuccess && projects.length === 0 && (
           <div className="rounded-xl bg-dx-subtle p-3">
-            <p className="text-sm text-dx-muted">Phạm vi này chưa có dự án đang hoạt động.</p>
+            <p className="text-sm text-dx-muted">{uiCopy("Phạm vi này chưa có dự án đang hoạt động.")}</p>
             {!scope && <WorkspacesWithTasks sessionKey={sessionKey} />}
           </div>
         )}
         {projects.length > 0 && (
           <label className="block max-w-md text-sm font-medium">
-            Dự án điều phối
+            {uiCopy("Dự án điều phối")}
             <select
               value={chosen?.id ?? ''}
               disabled={writing}
               onChange={event => setProjectId(event.target.value)}
               className={selectClassName + ' mt-1 block min-h-11'}
             >
-              <option value="">Chọn dự án</option>
+              <option value="">{uiCopy("Chọn dự án")}</option>
               {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>

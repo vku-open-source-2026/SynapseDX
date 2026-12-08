@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { createContext, useContext, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   ArrowRight,
@@ -600,6 +601,7 @@ const WORKFLOW_CARD_STYLES: Record<
 };
 
 function WorkflowFlowDiagram({ raw }: { raw: string }) {
+  const uiCopy = useWorkspaceText();
   const parsed = parseWorkflowBlock(raw);
   const { m } = useI18n();
   const [viewMode, setViewMode] = useState<"graph" | "cards">("graph");
@@ -763,7 +765,7 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
                   viewMode === "graph" ? "bg-teal-600 text-white" : "text-dx-muted hover:text-dx-fg",
                 )}
               >
-                Đồ thị phi tuyến
+                {uiCopy("Đồ thị phi tuyến")}
               </button>
               <button
                 type="button"
@@ -773,7 +775,7 @@ function WorkflowFlowDiagram({ raw }: { raw: string }) {
                   viewMode === "cards" ? "bg-teal-600 text-white" : "text-dx-muted hover:text-dx-fg",
                 )}
               >
-                Danh sách bước
+                {uiCopy("Danh sách bước")}
               </button>
             </div>
           ) : null}

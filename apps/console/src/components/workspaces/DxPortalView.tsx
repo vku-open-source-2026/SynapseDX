@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -116,8 +117,9 @@ function SourceStatus({ label, query }: {
   label: string;
   query: { isPending: boolean; isError: boolean; error: unknown };
 }) {
+  const uiCopy = useWorkspaceText();
   if (query.isError) return <p role="alert">{label} · {formatApiError(query.error)}</p>;
-  if (query.isPending) return <p role="status">{label} · Đang tải…</p>;
+  if (query.isPending) return <p role="status">{label} {" "}{uiCopy("· Đang tải…")}</p>;
   return null;
 }
 
@@ -163,6 +165,7 @@ export function DxPortalView({
   onOpenWiki?: () => void;
   showDss?: boolean;
 }) {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const isHome = view === 'home';
@@ -311,7 +314,7 @@ export function DxPortalView({
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight text-dx-fg sm:text-3xl">
-        {isHome ? 'Trang chủ' : 'Bảng công việc theo dataset'}
+        {isHome ? uiCopy("Trang chủ") : 'Bảng công việc theo dataset'}
       </h1>
       {isHome ? (
         <>
@@ -320,14 +323,14 @@ export function DxPortalView({
             {(onOpenInbox || isAdmin) && <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <Bell size={16} className="text-indigo-500" /> Hộp thư và yêu cầu phê duyệt
+                  <Bell size={16} className="text-indigo-500" /> {" "}{uiCopy("Hộp thư và yêu cầu phê duyệt")}
                 </h2>
                 {isAdmin ? (
                   <Link
                     to="/admin/approvals"
                     className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                   >
-                    Hàng chờ duyệt →
+                    {uiCopy("Hàng chờ duyệt →")}
                   </Link>
                 ) : (
                   <button
@@ -335,17 +338,17 @@ export function DxPortalView({
                     onClick={onOpenInbox}
                     className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                   >
-                    Mở hộp thư
+                    {uiCopy("Mở hộp thư")}
                   </button>
                 )}
               </div>
               <div className="mt-4 space-y-2.5">
-                {onOpenInbox && <SourceStatus label="Hộp thư" query={inbox} />}
-                <SourceStatus label="Phê duyệt" query={approvals} />
+                {onOpenInbox && <SourceStatus label={uiCopy("Hộp thư")} query={inbox} />}
+                <SourceStatus label={uiCopy("Phê duyệt")} query={approvals} />
                 {(!onOpenInbox || inbox.isSuccess) && approvals.isSuccess && approvalItems.length === 0 && inboxItems.length === 0 ? (
                   <EmptyState
-                    title="Không có thông báo mới"
-                    message="Tất cả yêu cầu HITL và thông báo nội bộ đã được xử lý."
+                    title={uiCopy("Không có thông báo mới")}
+                    message={uiCopy("Tất cả yêu cầu HITL và thông báo nội bộ đã được xử lý.")}
                   />
                 ) : (
                   <>
@@ -362,7 +365,7 @@ export function DxPortalView({
                             {[ap.action, ap.entityId].filter(Boolean).join(' · ')}
                           </p>
                         </div>
-                        <Pill tone="warn">Chờ HITL</Pill>
+                        <Pill tone="warn">{uiCopy("Chờ HITL")}</Pill>
                       </div>
                     ))}
                     {inboxItems.map((msg) => (
@@ -391,13 +394,13 @@ export function DxPortalView({
             {(onOpenDrive || onOpenWiki) && <Card className="space-y-3 p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <BookOpen size={16} className="text-dx-accent" /> Tài liệu và Wiki
+                  <BookOpen size={16} className="text-dx-accent" /> {" "}{uiCopy("Tài liệu và Wiki")}
                 </h2>
                 <div className="flex flex-wrap gap-2">
-                  {onOpenWiki && <button type="button" onClick={onOpenWiki} className="min-h-10 rounded-md px-2 text-sm font-semibold text-dx-accent hover:bg-dx-subtle">Mở Wiki</button>}
+                  {onOpenWiki && <button type="button" onClick={onOpenWiki} className="min-h-10 rounded-md px-2 text-sm font-semibold text-dx-accent hover:bg-dx-subtle">{uiCopy("Mở Wiki")}</button>}
                   {onOpenDrive && <button type="button" onClick={() => onOpenDrive()}
                     className="min-h-10 rounded-md px-2 text-sm font-semibold text-dx-accent hover:bg-dx-subtle">
-                    Mở kho P.A.R.A
+                    {uiCopy("Mở kho P.A.R.A")}
                   </button>}
                 </div>
               </div>
@@ -409,7 +412,7 @@ export function DxPortalView({
                     <span className="min-w-0 break-words">{item.title}</span><ArrowRight size={14} className="shrink-0" />
                   </button>
                 </li>)}
-              </ul> : <EmptyState title="Chưa có tài liệu" />)}
+              </ul> : <EmptyState title={uiCopy("Chưa có tài liệu")} />)}
             </Card>}
           </div>
 
@@ -417,7 +420,7 @@ export function DxPortalView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-dx-fg">
-                  <LayoutGrid size={16} className="text-sky-500" /> Ứng dụng nghiệp vụ
+                  <LayoutGrid size={16} className="text-sky-500" /> {" "}{uiCopy("Ứng dụng nghiệp vụ")}
                 </h2>
               </div>
               {isAdmin ? (
@@ -426,11 +429,11 @@ export function DxPortalView({
                   search={{ product: 'dx', plugin: undefined, tab: undefined }}
                   className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                 >
-                  Đăng ký ứng dụng mới →
+                  {uiCopy("Đăng ký ứng dụng mới →")}
                 </Link>
               ) : null}
             </div>
-            <SourceStatus label="Ứng dụng" query={registeredApps} />
+            <SourceStatus label={uiCopy("Ứng dụng")} query={registeredApps} />
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {grantedApps.map((id) => (
                   <button
@@ -470,7 +473,7 @@ export function DxPortalView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
                     >
-                      Mở <ExternalLink size={12} />
+                      {uiCopy("Mở")}{" "} <ExternalLink size={12} />
                     </a>
                   ) : (
                     null
@@ -486,7 +489,7 @@ export function DxPortalView({
           <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="flex w-full min-w-0 flex-wrap items-center gap-3 lg:w-auto">
               <label className="grid w-full min-w-0 gap-1 text-xs font-semibold text-dx-fg sm:w-auto sm:max-w-full">
-                <span className="flex items-center gap-2"><Database size={15} className="text-dx-muted" aria-hidden="true" /> Bộ dữ liệu nguồn</span>
+                <span className="flex items-center gap-2"><Database size={15} className="text-dx-muted" aria-hidden="true" /> {" "}{uiCopy("Bộ dữ liệu nguồn")}</span>
                 <select
                   value={activeDatasetId}
                   onChange={(e) => onSelectDataset?.(e.target.value)}
@@ -504,9 +507,9 @@ export function DxPortalView({
                 </select>
               </label>
               <label className="grid w-full min-w-0 gap-1 text-xs font-semibold text-dx-fg sm:w-auto">
-                Lọc bản ghi
+                {uiCopy("Lọc bản ghi")}
                 <input type="search" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Nhập từ khóa"
+                  placeholder={uiCopy("Nhập từ khóa")}
                   className="min-h-11 w-full min-w-0 rounded-lg border border-dx-line bg-dx-surface px-3 py-2 text-sm text-dx-fg" />
               </label>
             </div>
@@ -515,13 +518,13 @@ export function DxPortalView({
               disabled={!activeDatasetId}
               onClick={() => setCreateOpen((prev) => !prev)}
             >
-              <Plus size={14} /> Thêm bản ghi
+              <Plus size={14} /> {" "}{uiCopy("Thêm bản ghi")}
             </Button>
           </Card>
 
-          {selectedRecordId && <Card className="space-y-2 p-4" aria-label="Hồ sơ liên quan">
+          {selectedRecordId && <Card className="space-y-2 p-4" aria-label={uiCopy("Hồ sơ liên quan")}>
             {focusedRecord.isPending ? <Skeleton className="h-16" /> : focusedRecord.data ? <>
-              <h3 className="text-sm font-semibold">Hồ sơ liên quan</h3>
+              <h3 className="text-sm font-semibold">{uiCopy("Hồ sơ liên quan")}</h3>
               <dl className="grid gap-2 sm:grid-cols-2">
                 {Object.entries(recordPayload(focusedRecord.data)).filter(([, value]) => value !== null && typeof value !== 'object')
                   .map(([field, value]) => <div key={field} className="min-w-0 break-words">
@@ -529,12 +532,12 @@ export function DxPortalView({
                     <dd className="text-sm">{String(value)}</dd>
                   </div>)}
               </dl>
-            </> : <EmptyState title="Không thể mở hồ sơ liên quan" />}
+            </> : <EmptyState title={uiCopy("Không thể mở hồ sơ liên quan")} />}
           </Card>}
           {activeDatasetId && records.isSuccess && (
             <details className="rounded-xl border border-dx-line bg-dx-surface">
-              <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Mô phỏng phân bổ từ dataset</summary>
-              <p className="px-4 pb-2 text-sm text-dx-muted">Dùng bản ghi và nguồn lực trong dataset để thử phương án.</p>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">{uiCopy("Mô phỏng phân bổ từ dataset")}</summary>
+              <p className="px-4 pb-2 text-sm text-dx-muted">{uiCopy("Dùng bản ghi và nguồn lực trong dataset để thử phương án.")}</p>
               <DssDecisionPanel key={activeDatasetId}
                 sourceLabel={datasetList.find(item => item.id === activeDatasetId)?.name ?? activeDatasetId}
                 resourceDatasets={datasetList} tasks={(records.data ?? []).filter(item => normalizeStatus(item) !== 'done').map(item => {
@@ -551,19 +554,19 @@ export function DxPortalView({
           {createOpen && activeDatasetId ? (
             <Card className="border-indigo-300 p-4 dark:border-indigo-800">
               <h3 className="text-sm font-semibold text-dx-fg">
-                Tạo nhanh bản ghi (Poka-Yoke mặc định trạng thái Mới tiếp nhận)
+                {uiCopy("Tạo nhanh bản ghi (Poka-Yoke mặc định trạng thái Mới tiếp nhận)")}
               </h3>
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
                 <input
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="Tiêu đề / nội dung công việc *"
+                  placeholder={uiCopy("Tiêu đề / nội dung công việc *")}
                   className={inputClassName}
                 />
                 <input
                   value={newAssignee}
                   onChange={(e) => setNewAssignee(e.target.value)}
-                  placeholder="Người phụ trách"
+                  placeholder={uiCopy("Người phụ trách")}
                   className={inputClassName}
                 />
                 <select
@@ -573,35 +576,35 @@ export function DxPortalView({
                   }
                   className={inputClassName}
                 >
-                  <option value="normal">Ưu tiên: Bình thường</option>
-                  <option value="high">Ưu tiên: Cao</option>
-                  <option value="urgent">Ưu tiên: Khẩn cấp</option>
+                  <option value="normal">{uiCopy("Ưu tiên: Bình thường")}</option>
+                  <option value="high">{uiCopy("Ưu tiên: Cao")}</option>
+                  <option value="urgent">{uiCopy("Ưu tiên: Khẩn cấp")}</option>
                 </select>
               </div>
               <div className="mt-3 flex justify-end gap-2">
                 <SmallButton variant="ghost" onClick={() => setCreateOpen(false)}>
-                  Hủy
+                  {uiCopy("Hủy")}
                 </SmallButton>
                 <SmallButton
                   variant="primary"
                   disabled={!newTitle.trim() || createMutation.isPending}
                   onClick={() => createMutation.mutate()}
                 >
-                  Lưu bản ghi
+                  {uiCopy("Lưu bản ghi")}
                 </SmallButton>
               </div>
             </Card>
           ) : null}
 
           {datasets.isPending || datasets.isError ? (
-            <SourceStatus label="Dataset" query={datasets} />
+            <SourceStatus label={uiCopy("Dataset")} query={datasets} />
           ) : !activeDatasetId ? (
             <EmptyState
-              title="Chưa có Dataset nào"
-              message="Hãy tạo một Dataset trong mục Datasets trước khi sử dụng trình biên dịch Multitask App."
+              title={uiCopy("Chưa có Dataset nào")}
+              message={uiCopy("Hãy tạo một Dataset trong mục Datasets trước khi sử dụng trình biên dịch Multitask App.")}
             />
           ) : records.isError ? (
-            <SourceStatus label="Bản ghi" query={records} />
+            <SourceStatus label={uiCopy("Bản ghi")} query={records} />
           ) : records.isPending ? (
             <Skeleton className="h-64 w-full" />
           ) : (
@@ -620,7 +623,7 @@ export function DxPortalView({
                     <div className="space-y-2.5">
                       {list.length === 0 ? (
                         <p className="rounded-xl border border-dashed border-dx-line p-4 text-center text-[11px] text-dx-muted">
-                          Trống
+                          {uiCopy("Trống")}
                         </p>
                       ) : (
                         list.map((rec) => {

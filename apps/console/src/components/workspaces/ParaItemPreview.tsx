@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { useWorkspaceText } from "../../lib/workspace-copy";
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, ExternalLink } from 'lucide-react';
@@ -157,9 +158,10 @@ function columnNames(rows: TableRow[]) {
 }
 
 function PreviewTable({ rows, label }: { rows: TableRow[]; label: string }) {
-  if (!rows.length) return <p className="rounded-lg border border-dx-line p-3 text-sm text-dx-muted">Chưa có bản ghi để hiển thị.</p>;
+  const uiCopy = useWorkspaceText();
+  if (!rows.length) return <p className="rounded-lg border border-dx-line p-3 text-sm text-dx-muted">{uiCopy("Chưa có bản ghi để hiển thị.")}</p>;
   const columns = columnNames(rows);
-  if (!columns.length) return <p className="text-sm text-dx-muted">Các bản ghi chưa có trường dữ liệu.</p>;
+  if (!columns.length) return <p className="text-sm text-dx-muted">{uiCopy("Các bản ghi chưa có trường dữ liệu.")}</p>;
   return (
     <div className="max-h-96 max-w-full overflow-auto rounded-lg border border-dx-line" role="region" aria-label={label} tabIndex={0}>
       <table className="w-full border-collapse text-left text-sm">
@@ -177,15 +179,17 @@ function PreviewTable({ rows, label }: { rows: TableRow[]; label: string }) {
 }
 
 function PreviewState({ pending, error, retry }: { pending: boolean; error: unknown; retry: () => void }) {
-  if (pending) return <p role="status" className="text-sm text-dx-muted">Đang tải nội dung…</p>;
+  const uiCopy = useWorkspaceText();
+  if (pending) return <p role="status" className="text-sm text-dx-muted">{uiCopy("Đang tải nội dung…")}</p>;
   if (!error) return null;
   return <div role="alert" className="rounded-lg border border-dx-line p-3 text-sm">
     <p>{formatApiError(error, 'Không thể mở nội dung từ nguồn.')}</p>
-    <Button variant="ghost" onClick={retry}>Thử lại</Button>
+    <Button variant="ghost" onClick={retry}>{uiCopy("Thử lại")}</Button>
   </div>;
 }
 
 function DatasetPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const [offset, setOffset] = useState(0);
   const id = encodeURIComponent(item.id);
   const query = useQuery({
@@ -207,15 +211,15 @@ function DatasetPreview({ item, scope }: { item: ParaSourceItem; scope?: string 
           {records.length ? `${offset + 1}–${offset + records.length} / ${total} bản ghi` : `0 / ${total} bản ghi`}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" disabled={!records.length} onClick={download}><Download size={15} /> Tải trang này (.csv)</Button>
-          {total > records.length && <DownloadAction item={item} label="Tải toàn bộ (.csv)" />}
+          <Button variant="ghost" disabled={!records.length} onClick={download}><Download size={15} /> {" "}{uiCopy("Tải trang này (.csv)")}</Button>
+          {total > records.length && <DownloadAction item={item} label={uiCopy("Tải toàn bộ (.csv)")} />}
         </div>
       </div>
-      <PreviewTable rows={rows} label="Bản ghi của bộ dữ liệu" />
+      <PreviewTable rows={rows} label={uiCopy("Bản ghi của bộ dữ liệu")} />
       {(offset > 0 || offset + records.length < total) && (
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Trang trước</Button>
-          <Button variant="ghost" disabled={!records.length || offset + records.length >= total} onClick={() => setOffset(offset + records.length)}>Trang sau</Button>
+          <Button variant="ghost" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>{uiCopy("Trang trước")}</Button>
+          <Button variant="ghost" disabled={!records.length || offset + records.length >= total} onClick={() => setOffset(offset + records.length)}>{uiCopy("Trang sau")}</Button>
         </div>
       )}
     </>}
@@ -223,6 +227,7 @@ function DatasetPreview({ item, scope }: { item: ParaSourceItem; scope?: string 
 }
 
 function WikiPreview({ item, product, admin, scope }: { item: ParaSourceItem; product?: string; admin?: boolean; scope: string }) {
+  const uiCopy = useWorkspaceText();
   const query = useQuery({
     queryKey: ['para-preview', 'wiki', product, item.id, scope],
     queryFn: () => api.get<WikiContent>(API + '/pages/' + encodeURIComponent(item.id)),
@@ -238,11 +243,11 @@ function WikiPreview({ item, product, admin, scope }: { item: ParaSourceItem; pr
       : { module: 'workspace', wikiPage: item.id });
   return <div className="min-w-0 space-y-3">
     <a href={href} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-dx-accent underline underline-offset-4">
-      <ExternalLink size={14} /> Mở trang Wiki <span className="font-normal text-dx-muted">· {workspace.name}</span>
+      <ExternalLink size={14} /> {" "}{uiCopy("Mở trang Wiki")}{" "} <span className="font-normal text-dx-muted">· {workspace.name}</span>
     </a>
-    {page.markdown ? <MarkdownView text={page.markdown} /> : <p className="text-sm text-dx-muted">Trang Wiki chưa có nội dung.</p>}
+    {page.markdown ? <MarkdownView text={page.markdown} /> : <p className="text-sm text-dx-muted">{uiCopy("Trang Wiki chưa có nội dung.")}</p>}
     {!!page.attachments?.length && <div className="space-y-2 border-t border-dx-line pt-3">
-      <p className="text-sm font-semibold">Tệp đính kèm</p>
+      <p className="text-sm font-semibold">{uiCopy("Tệp đính kèm")}</p>
       <ul className="space-y-1">
         {page.attachments.map(file => <li key={file.fileId}>
           <Attachment file={file} />
@@ -276,6 +281,7 @@ function DownloadAction({ item, label = 'Tải xuống' }: { item: ParaSourceIte
 }
 
 function FilePreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const query = useQuery({
     queryKey: ['para-preview', 'file', item.id, scope, item.storageKind, item.contentType],
     ...(item.storageKind ? { gcTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
@@ -320,23 +326,24 @@ function FilePreview({ item, scope }: { item: ParaSourceItem; scope?: string }) 
     <PreviewState pending={query.isPending || verifying} error={query.error} retry={() => void query.refetch()} />
     {src && binary && (PDF.test(binary.type)
       ? <a href={src} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-dx-accent underline">
-        <ExternalLink size={14} /> Mở PDF trong thẻ mới
+        <ExternalLink size={14} /> {" "}{uiCopy("Mở PDF trong thẻ mới")}
       </a>
       : <img src={src} alt={item.title} className="max-h-96 max-w-full rounded-lg object-contain" />)}
     {visible?.table && <div className="space-y-1">
-      <p className="text-xs text-dx-muted">{visible.table.length} / {visible.total} dòng trong tệp CSV</p>
-      <PreviewTable rows={visible.table} label="Dữ liệu tệp CSV" />
+      <p className="text-xs text-dx-muted">{visible.table.length} / {visible.total} {" "}{uiCopy("dòng trong tệp CSV")}</p>
+      <PreviewTable rows={visible.table} label={uiCopy("Dữ liệu tệp CSV")} />
     </div>}
     {visible?.text !== undefined && <div className="space-y-1">
       {/\.md$/i.test(item.title) ? <MarkdownView text={visible.text} />
         : <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-dx-line p-3 text-sm">{visible.text || 'Tệp văn bản trống.'}</pre>}
-      {visible.truncated && <p className="text-xs text-dx-muted">Bản xem trước có tối đa 16.000 ký tự.</p>}
+      {visible.truncated && <p className="text-xs text-dx-muted">{uiCopy("Bản xem trước có tối đa 16.000 ký tự.")}</p>}
     </div>}
-    {visible === null && <p className="text-sm text-dx-muted">Tải xuống để đọc tệp này.</p>}
+    {visible === null && <p className="text-sm text-dx-muted">{uiCopy("Tải xuống để đọc tệp này.")}</p>}
   </div>;
 }
 
 function DashboardPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const query = useQuery({
     queryKey: ['para-preview', 'dashboard', item.id, scope],
     queryFn: () => api.get<{ widgets: { id: string; title?: string; rows?: TableRow[]; error?: string }[] }>(
@@ -347,15 +354,16 @@ function DashboardPreview({ item, scope }: { item: ParaSourceItem; scope?: strin
   return <div className="space-y-4">
     <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
     {query.data?.widgets.map(widget => <section key={widget.id} className="space-y-2">
-      <h3 className="text-sm font-semibold">{widget.title ?? 'Bảng số liệu'}</h3>
-      {widget.error ? <p className="text-sm text-dx-muted">Không thể đọc dữ liệu của bảng này.</p>
-        : <PreviewTable rows={widget.rows ?? []} label={widget.title ?? 'Bảng số liệu'} />}
+      <h3 className="text-sm font-semibold">{widget.title ?? uiCopy("Bảng số liệu")}</h3>
+      {widget.error ? <p className="text-sm text-dx-muted">{uiCopy("Không thể đọc dữ liệu của bảng này.")}</p>
+        : <PreviewTable rows={widget.rows ?? []} label={widget.title ?? uiCopy("Bảng số liệu")} />}
     </section>)}
-    {query.data && !query.data.widgets.length && <p className="text-sm text-dx-muted">Bảng điều khiển chưa có dữ liệu.</p>}
+    {query.data && !query.data.widgets.length && <p className="text-sm text-dx-muted">{uiCopy("Bảng điều khiển chưa có dữ liệu.")}</p>}
   </div>;
 }
 
 function ReportPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const query = useQuery({
     queryKey: ['para-preview', 'report', item.id, scope],
     queryFn: () => api.post<{ rows: TableRow[]; total: number }>(API + '/reports/' + encodeURIComponent(item.id) + '/run', {}),
@@ -365,17 +373,18 @@ function ReportPreview({ item, scope }: { item: ParaSourceItem; scope?: string }
     <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
     {query.data && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-dx-muted">{query.data.rows.length} / {query.data.total} dòng trong báo cáo</p>
+        <p className="text-sm text-dx-muted">{query.data.rows.length} / {query.data.total} {" "}{uiCopy("dòng trong báo cáo")}</p>
         <Button variant="ghost" disabled={!query.data.rows.length} onClick={() => {
           saveBlob(csvBlob(query.data!.rows), assetName(item.title, 'csv'));
-        }}><Download size={15} /> Tải kết quả (.csv)</Button>
+        }}><Download size={15} /> {" "}{uiCopy("Tải kết quả (.csv)")}</Button>
       </div>
-      <PreviewTable rows={query.data.rows} label="Kết quả báo cáo" />
+      <PreviewTable rows={query.data.rows} label={uiCopy("Kết quả báo cáo")} />
     </>}
   </div>;
 }
 
 function WarehousePreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   type Snapshot = { rows: TableRow[]; generatedAt: string };
   const kind = item.warehouseType === 'dashboard' ? 'dashboards' : 'reports';
   const query = useQuery({
@@ -390,22 +399,23 @@ function WarehousePreview({ item, scope }: { item: ParaSourceItem; scope?: strin
   return <div className="space-y-3">
     <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
     {report && <>
-      <p className="text-sm text-dx-muted">Bản công bố lúc {new Date(report.generatedAt).toLocaleString('vi-VN')}</p>
+      <p className="text-sm text-dx-muted">{uiCopy("Bản công bố lúc")}{" "} {new Date(report.generatedAt).toLocaleString('vi-VN')}</p>
       <Button variant="ghost" disabled={!report.rows.length} onClick={() => {
         saveBlob(csvBlob(report.rows), assetName(item.title, 'csv'));
-      }}><Download size={15} /> Tải bản công bố (.csv)</Button>
-      <PreviewTable rows={report.rows} label="Bản công bố báo cáo Warehouse" />
+      }}><Download size={15} /> {" "}{uiCopy("Tải bản công bố (.csv)")}</Button>
+      <PreviewTable rows={report.rows} label={uiCopy("Bản công bố báo cáo Warehouse")} />
     </>}
     {widgets.map(widget => <section className="space-y-2" key={widget.reportId}>
-      <h3 className="text-sm font-semibold">{widget.title || 'Bảng số liệu'}</h3>
-      <PreviewTable rows={query.data!.snapshots![widget.reportId].rows} label={widget.title || 'Bảng số liệu'} />
+      <h3 className="text-sm font-semibold">{widget.title || uiCopy("Bảng số liệu")}</h3>
+      <PreviewTable rows={query.data!.snapshots![widget.reportId].rows} label={widget.title || uiCopy("Bảng số liệu")} />
     </section>)}
     {query.data && !report && !widgets.length &&
-      <p className="text-sm text-dx-muted">Warehouse chưa có bản số liệu công bố cho mục này.</p>}
+      <p className="text-sm text-dx-muted">{uiCopy("Warehouse chưa có bản số liệu công bố cho mục này.")}</p>}
   </div>;
 }
 
 function ProjectPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const query = useQuery({
     queryKey: ['para-preview', 'project', item.id, scope],
     queryFn: () => api.get<{
@@ -419,13 +429,14 @@ function ProjectPreview({ item, scope }: { item: ParaSourceItem; scope?: string 
     <PreviewState pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
     {query.data && <>
       {query.data.project.description && <p className="text-sm">{query.data.project.description}</p>}
-      <h3 className="text-sm font-semibold">Công việc dự án</h3>
-      <PreviewTable rows={rows} label="Công việc của dự án" />
+      <h3 className="text-sm font-semibold">{uiCopy("Công việc dự án")}</h3>
+      <PreviewTable rows={rows} label={uiCopy("Công việc của dự án")} />
     </>}
   </div>;
 }
 
 function FormPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) {
+  const uiCopy = useWorkspaceText();
   const query = useQuery({
     queryKey: ['para-preview', 'form', item.id, scope],
     queryFn: () => api.get<{ form: { description?: string; public?: boolean; published?: boolean; schema?: { properties?: Record<string, { title?: string; type?: string }> } } }>(
@@ -442,20 +453,21 @@ function FormPreview({ item, scope }: { item: ParaSourceItem; scope?: string }) 
     {form && <>
       {form.description && <p className="text-sm">{form.description}</p>}
       {form.published && form.public && <a href={'/forms/' + encodeURIComponent(item.id)} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-dx-accent underline">
-        <ExternalLink size={14} /> Mở biểu mẫu
+        <ExternalLink size={14} /> {" "}{uiCopy("Mở biểu mẫu")}
       </a>}
-      {!!rows.length && <PreviewTable rows={rows} label="Các trường của biểu mẫu" />}
+      {!!rows.length && <PreviewTable rows={rows} label={uiCopy("Các trường của biểu mẫu")} />}
     </>}
   </div>;
 }
 
 export function ParaItemPreview({ item, product, admin }: { item: ParaSourceItem; product?: string; admin?: boolean }) {
+  const uiCopy = useWorkspaceText();
   const session = useAuthStore(state => state.session?.obtainedAt);
   const scope = JSON.stringify([session, product]);
   const canDownload = item.downloadable !== false &&
     (item.kind === 'file' || item.kind === 'wiki' || (item.kind === 'snapshot' && item.datasetId));
   return <div className="min-w-0 space-y-4" key={item.kind + ':' + item.id}>
-    {canDownload && <DownloadAction item={item} label={item.kind === 'wiki' ? 'Tải Markdown (.md)' : item.kind === 'snapshot' ? 'Tải bản lưu (.json)' : 'Tải tệp'} />}
+    {canDownload && <DownloadAction item={item} label={item.kind === 'wiki' ? uiCopy("Tải Markdown (.md)") : item.kind === 'snapshot' ? uiCopy("Tải bản lưu (.json)") : uiCopy("Tải tệp")} />}
     {item.kind === 'file' ? <FilePreview item={item} scope={scope} />
       : item.kind === 'wiki' ? <WikiPreview item={item} scope={scope} product={product} admin={admin} />
       : item.kind === 'dataset' ? <DatasetPreview item={item} scope={scope} />
@@ -467,10 +479,10 @@ export function ParaItemPreview({ item, product, admin }: { item: ParaSourceItem
       : item.kind === 'rag' && item.sourceType === 'wiki' && item.sourceId
         ? <WikiPreview item={{ ...item, id: item.sourceId }} scope={scope} product={product} admin={admin} />
       : item.kind === 'rag' && item.sourceType === 'file' && item.sourceId
-        ? <DownloadAction item={{ kind: 'file', id: item.sourceId, title: item.title }} label="Tải tệp nguồn" />
+        ? <DownloadAction item={{ kind: 'file', id: item.sourceId, title: item.title }} label={uiCopy("Tải tệp nguồn")} />
       : item.kind === 'thread' && item.href?.startsWith('/workspace?')
         ? <a className="inline-flex min-h-10 items-center rounded-lg border border-dx-line px-3 text-sm font-semibold text-dx-accent hover:underline"
-            href={item.href}>Mở thảo luận</a>
+            href={item.href}>{uiCopy("Mở thảo luận")}</a>
       : item.kind === 'snapshot' ? (
         <p className="text-sm text-dx-muted">{canDownload ? 'Bản lưu bất biến của bộ dữ liệu tại thời điểm chốt.' : 'Bản lưu này chưa có nội dung có thể tải.'}</p>
       ) : <p className="text-sm text-dx-muted">{item.subtitle || 'Đối tượng nghiệp vụ được liên kết trong thư mục.'}</p>}

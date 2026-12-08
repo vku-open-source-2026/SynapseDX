@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Data quality lane: dataset selector, contracts, rules editor and live quality gate runs. */
+import { useWorkspaceText } from "../../../lib/workspace-copy";
 import { useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -71,6 +72,7 @@ interface QualityPayload {
 }
 
 export function QualityModule() {
+  const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
   const [selectedSlug, setSelectedSlug] = useState('');
@@ -230,12 +232,12 @@ export function QualityModule() {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">CAPABILITY MODULE</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">{uiCopy("CAPABILITY MODULE")}</p>
           <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
-            Data contracts and quality
+            {uiCopy("Data contracts and quality")}
           </h2>
           <p className="text-sm text-slate-500 dark:text-dx-muted">
-            Chọn bất kỳ dataset nào để kiểm tra hợp đồng schema, cấu hình rule và chạy quality gate trước khi công bố.
+            {uiCopy("Chọn bất kỳ dataset nào để kiểm tra hợp đồng schema, cấu hình rule và chạy quality gate trước khi công bố.")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -243,13 +245,13 @@ export function QualityModule() {
             to="/admin/datasets"
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
-            Danh mục Datasets ↗
+            {uiCopy("Danh mục Datasets ↗")}
           </Link>
           <Link
             to="/admin/moderation"
             className="rounded-lg border border-dx-line bg-dx-surface px-3 py-1.5 text-xs font-semibold text-dx-fg hover:bg-dx-subtle"
           >
-            Kiểm duyệt công bố ↗
+            {uiCopy("Kiểm duyệt công bố ↗")}
           </Link>
         </div>
       </div>
@@ -258,14 +260,14 @@ export function QualityModule() {
         <div className="h-32 animate-pulse rounded-2xl bg-slate-100" />
       ) : !activeDataset ? (
         <EmptyState
-          title="No dataset yet"
-          message="Create a dataset before contracts and quality rules can run."
+          title={uiCopy("No dataset yet")}
+          message={uiCopy("Create a dataset before contracts and quality rules can run.")}
           action={
             <Link
               to="/admin/datasets"
               className="inline-flex items-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
             >
-              Open catalog
+              {uiCopy("Open catalog")}
             </Link>
           }
         />
@@ -273,9 +275,9 @@ export function QualityModule() {
         <>
           <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
             <label className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs font-semibold text-dx-fg">
-              <span>Dataset kiểm tra:</span>
+              <span>{uiCopy("Dataset kiểm tra:")}</span>
               <select
-                aria-label="Chọn dataset kiểm tra chất lượng"
+                aria-label={uiCopy("Chọn dataset kiểm tra chất lượng")}
                 className={`${selectClassName} min-w-60 max-w-md`}
                 value={rawSlug}
                 onChange={(e) => setSelectedSlug(e.target.value)}
@@ -292,20 +294,20 @@ export function QualityModule() {
             </label>
             <Button variant="primary" disabled={runBusy} onClick={() => void runQualityNow()}>
               {runBusy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              Chạy kiểm tra chất lượng ngay
+              {uiCopy("Chạy kiểm tra chất lượng ngay")}
             </Button>
           </Card>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card className="p-5">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Contract</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">{uiCopy("Contract")}</p>
               {contract.isError ? (
                 <>
-                  <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">Contract unavailable</h3>
+                  <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">{uiCopy("Contract unavailable")}</h3>
                   <p role="alert" className="mt-1 text-sm text-red-700">
-                    The contract could not be loaded: {(contract.error as Error)?.message}{' '}
+                    {uiCopy("The contract could not be loaded:")}{" "} {(contract.error as Error)?.message}{' '}
                     <button type="button" className="font-semibold underline" onClick={() => void contract.refetch()}>
-                      Retry
+                      {uiCopy("Retry")}
                     </button>
                   </p>
                 </>
@@ -326,14 +328,14 @@ export function QualityModule() {
                   </p>
                   {value ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {value.primaryKey ? <Pill tone="ok">PK: {value.primaryKey}</Pill> : null}
+                      {value.primaryKey ? <Pill tone="ok">{uiCopy("PK:")}{" "} {value.primaryKey}</Pill> : null}
                       {(value.foreignKeys ?? []).map((fk) => (
                         <Pill key={`${fk.field}-${fk.refDatasetId}`} tone="neutral">
-                          FK: {fk.field} → {fk.refDatasetId}.{fk.refField}
+                          {uiCopy("FK:")}{" "} {fk.field} → {fk.refDatasetId}.{fk.refField}
                         </Pill>
                       ))}
                       {(value.protectedColumns ?? []).length > 0 ? (
-                        <Pill tone="warn">Protected: {(value.protectedColumns ?? []).join(', ')}</Pill>
+                        <Pill tone="warn">{uiCopy("Protected:")}{" "} {(value.protectedColumns ?? []).join(', ')}</Pill>
                       ) : null}
                       <Pill tone={value.enforceOnWrite ? 'ok' : 'neutral'}>
                         {value.enforceOnWrite ? 'Table Protection ON' : 'Advisory only'}
@@ -342,29 +344,29 @@ export function QualityModule() {
                   ) : null}
                   {contractOpen ? (
                     <form onSubmit={saveContract} className="mt-3 space-y-2.5 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
-                      <Field label="Khóa chính (Primary Key field)">
+                      <Field label={uiCopy("Khóa chính (Primary Key field)")}>
                         <input
                           className={`${inputClassName} text-xs`}
                           value={pkField}
                           onChange={(e) => setPkField(e.target.value)}
-                          placeholder="vd: asset_code hoặc code"
+                          placeholder={uiCopy("vd: asset_code hoặc code")}
                         />
                       </Field>
-                      <Field label="Khóa ngoại (mỗi dòng: field:refDatasetId:refField)">
+                      <Field label={uiCopy("Khóa ngoại (mỗi dòng: field:refDatasetId:refField)")}>
                         <textarea
                           rows={2}
                           className={`${inputClassName} font-mono text-xs`}
                           value={fkLines}
                           onChange={(e) => setFkLines(e.target.value)}
-                          placeholder="department_id:departments:id"
+                          placeholder={uiCopy("department_id:departments:id")}
                         />
                       </Field>
-                      <Field label="Cột bảo vệ bất biến khi cập nhật (cách nhau dấu phẩy)">
+                      <Field label={uiCopy("Cột bảo vệ bất biến khi cập nhật (cách nhau dấu phẩy)")}>
                         <input
                           className={`${inputClassName} text-xs`}
                           value={protectedColsText}
                           onChange={(e) => setProtectedColsText(e.target.value)}
-                          placeholder="vd: createdBy, sourceFormId"
+                          placeholder={uiCopy("vd: createdBy, sourceFormId")}
                         />
                       </Field>
                       <label className="flex items-center gap-2 text-xs text-dx-fg">
@@ -373,7 +375,7 @@ export function QualityModule() {
                           checked={enforceOnWrite}
                           onChange={(e) => setEnforceOnWrite(e.target.checked)}
                         />
-                        Bật rào chắn Table Protection (chặn ghi PK trùng / sai FK / sửa cột bảo vệ)
+                        {uiCopy("Bật rào chắn Table Protection (chặn ghi PK trùng / sai FK / sửa cột bảo vệ)")}
                       </label>
                       <div className="flex justify-end gap-2">
                         <Button variant="primary" type="submit" disabled={contractBusy}>
@@ -393,16 +395,16 @@ export function QualityModule() {
 
             <Card className="p-5 space-y-4">
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Quality gate</p>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">{uiCopy("Quality gate")}</p>
                 {quality.isError ? (
                   <>
                     <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900">
-                      Quality run unavailable
+                      {uiCopy("Quality run unavailable")}
                     </h3>
                     <p role="alert" className="mt-1 text-sm text-red-700">
-                      The latest quality run could not be loaded: {(quality.error as Error)?.message}{' '}
+                      {uiCopy("The latest quality run could not be loaded:")}{" "} {(quality.error as Error)?.message}{' '}
                       <button type="button" className="font-semibold underline" onClick={() => void quality.refetch()}>
-                        Retry
+                        {uiCopy("Retry")}
                       </button>
                     </p>
                   </>
@@ -433,10 +435,10 @@ export function QualityModule() {
               {(latest?.results ?? []).length > 0 ? (
                 <TableShell>
                   <Thead>
-                    <Th>Rule</Th>
-                    <Th>Field</Th>
-                    <Th>Passed</Th>
-                    <Th>Failed</Th>
+                    <Th>{uiCopy("Rule")}</Th>
+                    <Th>{uiCopy("Field")}</Th>
+                    <Th>{uiCopy("Passed")}</Th>
+                    <Th>{uiCopy("Failed")}</Th>
                   </Thead>
                   <tbody>
                     {(latest?.results ?? []).map((res, idx) => (
@@ -456,7 +458,7 @@ export function QualityModule() {
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-dx-fg">
                     <ShieldCheck size={14} className="text-indigo-600" />
-                    Quy tắc chất lượng ({currentRules.length})
+                    {uiCopy("Quy tắc chất lượng (")}{currentRules.length})
                   </p>
                   <label className="flex items-center gap-1.5 text-xs text-dx-muted">
                     <input
@@ -465,7 +467,7 @@ export function QualityModule() {
                       disabled={ruleBusy}
                       onChange={(e) => void saveRules(currentRules, e.target.checked)}
                     />
-                    Chặn Publish khi lỗi
+                    {uiCopy("Chặn Publish khi lỗi")}
                   </label>
                 </div>
 
@@ -477,7 +479,7 @@ export function QualityModule() {
                         className="flex items-center justify-between gap-2 rounded-lg border border-dx-line bg-dx-subtle/40 px-2.5 py-1.5 text-xs"
                       >
                         <span>
-                          <span className="font-mono font-semibold text-indigo-700">{rule.type}</span> trên{' '}
+                          <span className="font-mono font-semibold text-indigo-700">{rule.type}</span> {" "}{uiCopy("trên")}{' '}
                           <code className="font-mono">{rule.field}</code>
                           {rule.pattern ? ` (/${rule.pattern}/)` : ''}
                         </span>
@@ -491,7 +493,7 @@ export function QualityModule() {
                             )
                           }
                           className="text-rose-600 hover:text-rose-800"
-                          title="Xóa quy tắc"
+                          title={uiCopy("Xóa quy tắc")}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -502,30 +504,30 @@ export function QualityModule() {
 
                 <form onSubmit={addRule} className="grid gap-2 sm:grid-cols-6">
                   <select
-                    aria-label="Loại quy tắc"
+                    aria-label={uiCopy("Loại quy tắc")}
                     className={`${selectClassName} text-xs`}
                     value={newRuleType}
                     onChange={(e) => setNewRuleType(e.target.value as QualityRule['type'])}
                   >
-                    <option value="required">required</option>
-                    <option value="unique">unique</option>
-                    <option value="regex">regex</option>
-                    <option value="range">range</option>
-                    <option value="freshness">freshness</option>
+                    <option value="required">{uiCopy("required")}</option>
+                    <option value="unique">{uiCopy("unique")}</option>
+                    <option value="regex">{uiCopy("regex")}</option>
+                    <option value="range">{uiCopy("range")}</option>
+                    <option value="freshness">{uiCopy("freshness")}</option>
                   </select>
                   <Field label="">
                     <input
                       className={`${inputClassName} text-xs`}
                       value={newRuleField}
                       onChange={(e) => setNewRuleField(e.target.value)}
-                      placeholder="Tên trường (vd: status)"
+                      placeholder={uiCopy("Tên trường (vd: status)")}
                     />
                   </Field>
                   <input
                     className={`${inputClassName} text-xs`}
                     value={newRulePattern}
                     onChange={(e) => setNewRulePattern(e.target.value)}
-                    placeholder={newRuleType === 'regex' ? 'Regex pattern' : 'Pattern'}
+                    placeholder={newRuleType === 'regex' ? uiCopy("Regex pattern") : uiCopy("Pattern")}
                     disabled={newRuleType !== 'regex'}
                   />
                   <input
@@ -533,7 +535,7 @@ export function QualityModule() {
                     className={`${inputClassName} text-xs`}
                     value={newRuleMin}
                     onChange={(e) => setNewRuleMin(e.target.value)}
-                    placeholder={newRuleType === 'freshness' ? 'Max hours' : 'Min'}
+                    placeholder={newRuleType === 'freshness' ? uiCopy("Max hours") : uiCopy("Min")}
                     disabled={newRuleType !== 'range' && newRuleType !== 'freshness'}
                   />
                   <input
@@ -541,17 +543,17 @@ export function QualityModule() {
                     className={`${inputClassName} text-xs`}
                     value={newRuleMax}
                     onChange={(e) => setNewRuleMax(e.target.value)}
-                    placeholder="Max"
+                    placeholder={uiCopy("Max")}
                     disabled={newRuleType !== 'range'}
                   />
                   <Button variant="ghost" type="submit" disabled={ruleBusy || !newRuleField.trim()}>
-                    <Plus size={13} /> Thêm rule
+                    <Plus size={13} /> {" "}{uiCopy("Thêm rule")}
                   </Button>
                 </form>
 
                 {recentRuns.length > 0 ? (
                   <p className="text-[11px] text-dx-muted">
-                    Lịch sử: {recentRuns.map((r) => `${r.status} (${r.failed ?? 0} lỗi)`).join(' · ')}
+                    {uiCopy("Lịch sử:")}{" "} {recentRuns.map((r) => `${r.status} (${r.failed ?? 0} lỗi)`).join(' · ')}
                   </p>
                 ) : null}
               </div>

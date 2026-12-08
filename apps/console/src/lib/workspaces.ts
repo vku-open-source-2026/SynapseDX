@@ -248,6 +248,8 @@ export interface WorkflowArtifactRef {
 
 /** Installed widgets carry the backend's authorization decision. */
 export interface RuntimeWidget extends WorkspaceWidget {
+  /** Source copy retained by the member workspace when rendering a translation. */
+  sourceTitle?: string;
   /** Only present/true when the backend authorized this form for the caller. */
   canSubmit?: boolean;
   /** Server-provided reason when canSubmit is false (global SDK or per-org identity). */
