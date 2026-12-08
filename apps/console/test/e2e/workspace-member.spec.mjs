@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 
 async function mockMember(page, organizationModules, admin = false, options = {}) {
   await page.addInitScript(() => {
+    localStorage.setItem('synapsedx.lang', 'vi');
     localStorage.setItem('synapsedx.console.session.v1', JSON.stringify({
       accessToken: 'fixture', refreshToken: '', obtainedAt: new Date().toISOString(),
     }));
@@ -140,9 +141,9 @@ test('an organization section outside a member grant shows a clear unavailable s
   });
   await page.goto('/workspace?section=hpdi');
   await expect(page.getByText('Không thể mở mục này')).toBeVisible();
-  const nav = page.getByRole('navigation', { name: 'App navigation' });
+  const nav = page.getByRole('navigation', { name: 'Điều hướng ứng dụng' });
   await expect(nav.getByRole('link', { name: 'Radar HPDI', exact: true })).toHaveCount(0);
-  await expect(nav.getByRole('link', { name: 'Tasks', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Công việc', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Về trang chủ', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Trang chủ', exact: true })).toBeVisible();
   expect(reportRequests).toEqual([]);
@@ -179,7 +180,7 @@ test('DSS opens inside the member workspace and reloads data for the selected pr
   await expect(page.getByRole('button', { name: 'Chốt kỳ', exact: true })).toHaveCount(0);
   for (const scope of ['city', 'sos']) {
     await page.goto('/workspace?product=' + scope);
-    await page.getByRole('navigation', { name: 'App navigation' }).getByRole('link', { name: 'Điều hành DSS' }).click();
+    await page.getByRole('navigation', { name: 'Điều hướng ứng dụng' }).getByRole('link', { name: 'Điều hành DSS' }).click();
     await expect(page).toHaveURL(new RegExp('product=' + scope + '.*section=dss'));
     await expect(page.getByRole('heading', { name: 'Điều hành DSS', exact: true })).toBeVisible();
     await expect.poll(() => scopes.at(-1)).toBe(scope);
