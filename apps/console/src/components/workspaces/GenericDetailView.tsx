@@ -79,6 +79,7 @@ export function GenericDetailView({
   sharePath,
   onCopyLink,
   copied,
+  headerActions,
   preReviewSlot,
   lifecycleLinks,
 }: {
@@ -90,6 +91,7 @@ export function GenericDetailView({
   sharePath: string | null;
   onCopyLink: () => void;
   copied: boolean;
+  headerActions?: React.ReactNode;
   preReviewSlot?: React.ReactNode;
   lifecycleLinks?: LifecycleLinkAction[];
 }) {
@@ -189,6 +191,7 @@ export function GenericDetailView({
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
+          {headerActions}
           {sharePath ? (
             <>
               <button type="button" onClick={onCopyLink} className="rounded-lg border border-dx-line px-3 py-1.5 text-xs font-semibold hover:bg-dx-subtle">

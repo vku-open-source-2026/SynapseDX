@@ -66,8 +66,18 @@ import {
 } from "./TicketWorkflowTracker";
 import { IncidentDetailView } from "./IncidentDetailView";
 import { GenericDetailView } from "./GenericDetailView";
+import { RecordLinkTag } from "./RecordLinkTag";
+import { SITES } from "../../lib/site";
 import { FullPageFormView } from "./FullPageFormView";
 import { actionVisualFor } from "./ActionStyle";
+
+function cityAssetReportTag(row: Record<string, unknown>) {
+  if (row.public_visible === false) return null;
+  const rawCode = row.asset_code ?? row.assetCode ?? row.assetId ?? row.feature_code ?? row.id;
+  const code = typeof rawCode === "string" ? rawCode.trim() : "";
+  if (!code || code === "." || code === "..") return null;
+  return <RecordLinkTag key={code} code={code} href={`${SITES.city}/public/report/${encodeURIComponent(code)}`} />;
+}
 
 function SectionTabButton({
   active,
@@ -1039,6 +1049,14 @@ export function OperationalPage({
                   sharePath={sharePath}
                   onCopyLink={() => void copyShareLink()}
                   copied={copied}
+                  headerActions={
+                    plugin.product === "city" &&
+                    plugin.slug === "city-asset-registry" &&
+                    detail.isSuccess &&
+                    selected.resource === "assets"
+                      ? cityAssetReportTag(current.row)
+                      : null
+                  }
                   preReviewSlot={
                     reviewableResource && current ? (
                       <DecisionPreReviewCard
