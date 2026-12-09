@@ -71,6 +71,78 @@ in PARA.
 | **Data (`D`)** | Relational Core Datasets with PK/FK & Table Protection (`draft → published → revoked`, `If-Match`), PostGIS spatial queries (`near`/`bbox`/`within`), NGSI-LD publication, DuckDB OLAP & Executive DSS dashboards, data quality & auto-lineage, and cryptographic hash-chain cold vault / WORM snapshots. |
 | **Intelligence (`I`)** | Grounded hybrid RAG assistant, bounded AI agents with HITL approval gates, EOP draft orchestration, embeddings/decision routing, and Tesseract document OCR queue. |
 
+```mermaid
+erDiagram
+    Dataset ||..o{ CapabilityRecord : "datasetId"
+    Dataset ||..o{ DatasetContract : "datasetId"
+    lds_datasources |o..o{ Dataset : "ldsDatasourceId"
+    WorkspacePlugin ||..o{ PluginRevision : "pluginId"
+    WorkspacePlugin ||..o{ PublishedSnapshot : "pluginId"
+    WorkspacePlugin ||..o{ WorkspaceInstall : "pluginId"
+    WorkflowArtifact }o..o{ PublishedSnapshot : "widgets pin artifact revision"
+    Dataset {
+        string id
+        string schemaVersion
+        string status
+        string reviewSnapshot
+        string ldsDatasourceId
+    }
+    CapabilityRecord {
+        string id
+        string datasetId
+        object data
+        boolean published
+    }
+    DatasetContract {
+        string id
+        string datasetId
+        number version
+        object schema
+        array foreignKeys "DX write validation"
+    }
+    lds_datasources {
+        text id PK
+        text entity_type
+        text default_visibility
+    }
+    WorkspacePlugin {
+        string id
+        string product
+        number version
+        number publishedVersion
+    }
+    PluginRevision {
+        string id
+        string pluginId
+        number version
+        string checksum
+    }
+    PublishedSnapshot {
+        string id
+        string pluginId
+        number version
+        array widgets "form artifact bindings"
+    }
+    WorkspaceInstall {
+        string id
+        string tenant
+        string pluginId
+    }
+    WorkflowArtifact {
+        string id
+        string workflowId
+        number revision
+        string portableChecksum "bundle workflowRef"
+    }
+    ApprovalRequest {
+        string id
+        string tenant
+        string action
+        string entityId "scoped target ID"
+        array decisions
+    }
+```
+
 ## Quickstart
 
 ### 1. Query the Live Public API (Zero Install)
