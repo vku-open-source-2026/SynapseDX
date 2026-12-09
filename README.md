@@ -143,6 +143,19 @@ erDiagram
     }
 ```
 
+### Data Standards and Schema Constraints
+
+| Standard | What it defines | Role in this repository |
+| --- | --- | --- |
+| [CAP](https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2-os.html) | OASIS Common Alerting Protocol, a message format for exchanging emergency alerts. | Reference only. The SOS exercise flow reads a warning summary keyed by a `HazardAlert` entity ID. [Summary handling](apps/capabilities-service/src/routes/sos-response.ts#L43) |
+| [NGSI-LD](https://www.etsi.org/deliver/etsi_gs/CIM/001_099/009/01.09.01_60/gs_CIM009v010901p.pdf) | ETSI context information model and API for entities, properties, and relationships. | DX publishes `recordId` and `data` as entity properties through SynapseOne’s SynapseLDS and serves the projection through its dataset entities API. [Publication mapping](apps/capabilities-service/src/publication.ts#L66) · [Entity endpoint](apps/capabilities-service/src/routes/datasets.ts#L453) |
+| [SOSA](https://www.w3.org/TR/vocab-ssn/) | W3C Sensor, Observation, Sample, and Actuator vocabulary. | Reference only. |
+| [GeoJSON](https://www.rfc-editor.org/rfc/rfc7946.html) | RFC 7946 format for geographic geometries and features. Positions put longitude before latitude. | The DX records API validates configured geometry on writes. Its spatial API delegates `near`, `bbox`, and `within` queries to SynapseOne’s SynapseBase and returns a `FeatureCollection`. [Write validation](apps/capabilities-service/src/routes/records.ts#L459) · [Spatial API](apps/capabilities-service/src/routes/spatial.ts#L156) |
+
+A **standard** defines shared interoperability rules. A **schema** defines a record’s fields, types, and required values. A **constraint** is a rule enforced by the system.
+
+The DX records API enforces dataset reference rules. In the employee dataset test, the API rejects a `deptCode` with no matching department `code`. [Write enforcement](apps/capabilities-service/src/routes/records.ts#L70) · [API test](apps/capabilities-service/src/dx-os-standardization.test.ts#L101)
+
 ## Quickstart
 
 ### 1. Query the Live Public API (Zero Install)
