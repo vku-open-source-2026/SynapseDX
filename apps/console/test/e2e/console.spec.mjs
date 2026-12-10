@@ -236,6 +236,59 @@ test('dataset schema editor can create the first contract', async ({ page }) => 
   await expect(page.getByRole('heading', { name: 'v1 · backward' })).toBeVisible();
 });
 
+test('the schema editor flags affected records in red and retains a blocked migration draft', async ({ page }) => {
+  await openAs(page, 'admin', '/admin/datasets');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const apiPath = '**/v1/capabilities/datasets/city-assets/contract';
+  const schema = { type: 'object', properties: { score: { type: 'integer' } }, required: ['score'] };
+  const report = {
+    checked: 2, invalid: 1, truncated: false,
+    issues: [{ recordId: 'asset-001', messages: ['/score must be integer'] }],
+  };
+  let corrected = false;
+  let saves = 0;
+  await page.route(apiPath, route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { contract: { version: 1, compatibility: 'backward', schema: { type: 'object', properties: { score: { type: 'string' } } } } } });
+    }
+    saves++;
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ schema, ifVersion: 1, migration: true });
+    return corrected
+      ? route.fulfill({ status: 201, json: { contract: { ...body, version: 2 } } })
+      : route.fulfill({ status: 409, json: { error: { code: 'contract_migration_blocked', details: report } } });
+  });
+  await page.route(`${apiPath}/preview`, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ schema, ifVersion: 1 });
+    return route.fulfill({ json: { compatibility: { compatible: false, reason: 'The stored type changed.' }, report: corrected ? { ...report, invalid: 0, issues: [] } : report } });
+  });
+  await page.route('**/v1/capabilities/datasets/city-assets/quality', route => route.fulfill({ json: { rules: null, latest: null } }));
+  await page.getByRole('row', { name: /City assets/ }).getByRole('link', { name: 'Schema', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit schema' }).click();
+  const editor = page.getByRole('textbox', { name: 'JSON Schema' });
+  const check = page.getByRole('button', { name: 'Check existing records' });
+  const save = page.getByRole('button', { name: 'Save schema' });
+  await editor.fill(JSON.stringify(schema));
+  await check.click();
+  const summary = page.getByRole('alert').filter({ hasText: 'Existing record check' });
+  await expect(summary).toHaveClass(/text-red-800/);
+  await expect(summary).toBeFocused();
+  await expect(summary).toContainText('asset-001');
+  await expect(summary).toContainText('/score must be integer');
+  await expect(summary.getByRole('link', { name: 'Open dataset records' })).toHaveAttribute('href', /dataset=city-assets/);
+  expect(saves).toBe(0);
+  await page.getByRole('checkbox', { name: 'Allow an incompatible schema migration' }).check();
+  await save.click();
+  await expect(summary).toContainText('asset-001');
+  await expect(editor).toHaveValue(JSON.stringify(schema));
+  await expect(page.getByRole('heading', { name: 'v1 · backward' })).toBeVisible();
+  corrected = true;
+  await check.click();
+  await expect(summary).toContainText('Records with errors 0');
+  await save.click();
+  await expect(page.getByRole('heading', { name: 'v2 · backward' })).toBeVisible();
+});
+
 test('City workspace opens the SynapseCity sign-in and keeps its destination', async ({ page }) => {
   const destination = '/workspace?product=city&page=city-iot-network';
   const cityAdmin = { ...contexts.operator, roles: ['viewer'], isOrganizationAdmin: false };

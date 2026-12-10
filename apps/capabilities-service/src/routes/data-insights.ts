@@ -45,7 +45,8 @@ import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
 import { assertRecipientBinding, readNotificationPreference } from './notifications';
 import { validateObjectSchema } from '../form-schema';
-import { latestDatasetContract, withDatasetContractLock, type DatasetContract } from '../dataset-contracts';
+import { latestDatasetContract, withDatasetContractLocks, type DatasetContract } from '../dataset-contracts';
+import { checkContractMigration } from '../dataset-contract-migration';
 import { validateDatasetId } from '../ids';
 import { validateRetentionDays } from '../licenses';
 import { accessibleDataset, canUseOrganizationCommonCapabilities, expectedVersion, personalParaIdentity, readContext, requiredDatasetApp, writeContext } from './shared';
@@ -356,7 +357,8 @@ export type AskPara = (
 
 export function registerDataInsightRoutes(app: Express, config: ServiceConfig): { askPara: AskPara; lookupAssistantPara: LookupAssistantPara } {
   // ---------------- contracts ----------------
-  app.post('/v1/capabilities/datasets/:id/contract', handler(async (req, res) => {
+  app.post(['/v1/capabilities/datasets/:id/contract', '/v1/capabilities/datasets/:id/contract/preview'], handler(async (req, res) => {
+    const preview = req.path.endsWith('/preview');
     const { caller, principal, client } = await writeContext(req, config);
     const { data: dataset } = await accessibleDataset(client, validateDatasetId(req.params.id), caller, 'write');
     const b = (req.body || {}) as Record<string, unknown>;
@@ -401,14 +403,27 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       if (target.data.tenant !== dataset.tenant) throw apiError(404, 'dataset_not_found', 'reference dataset not found');
       foreignKeys.push({ field, targetDatasetId, targetField });
     }
-    const { contract, check } = await withDatasetContractLock(client, dataset.id, async verify => {
-      if (!(await loadDataset(client, dataset.id))) throw apiError(404, 'dataset_not_found', 'dataset not found');
+    const targetIds = [...new Set(foreignKeys.map(fk => fk.targetDatasetId))];
+    const enforceOnWrite = b.enforceOnWrite !== false;
+    const result = await withDatasetContractLocks(client, [dataset.id, ...targetIds], async verify => {
+      for (const id of new Set([dataset.id, ...targetIds])) {
+        if (!(await loadDataset(client, id))) throw apiError(404, 'dataset_not_found', 'dataset not found');
+      }
       const previous = await latestDatasetContract(client, dataset.id);
       const previousVersion = previous?.version ?? 0;
       if (ifVersion !== undefined && ifVersion !== previousVersion) throw versionConflict();
       const check = checkSchemaCompatibility(previous?.schema ?? null, schema, compatibility);
-      if (!check.compatible && b.migration !== true) {
+      if (!preview && !check.compatible && b.migration !== true) {
         throw apiError(409, 'incompatible_schema', check.reason || 'schema change is not compatible', { compatibility, previousVersion });
+      }
+      const draft = { datasetId: dataset.id, schema, primaryKey, foreignKeys };
+      if (preview) {
+        const report = await checkContractMigration(client, draft, verify);
+        return { preview: true as const, report, compatibility: check, previousVersion };
+      }
+      const report = enforceOnWrite ? await checkContractMigration(client, draft, verify) : undefined;
+      if (report && report.invalid > 0) {
+        throw apiError(409, 'contract_migration_blocked', 'Existing records do not meet the proposed contract', { ...report });
       }
       await verify();
       const version = previousVersion + 1;
@@ -421,18 +436,23 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         license: optionalString(b.license, 'license', 200) || dataset.license,
         compatibility, migration: b.migration === true,
         ...(primaryKey ? { primaryKey } : {}),
-        ...(foreignKeys.length ? { foreignKeys, foreignKeyTargets: [...new Set(foreignKeys.map(fk => fk.targetDatasetId))] } : {}),
-        enforceOnWrite: b.enforceOnWrite !== false,
+        ...(foreignKeys.length ? { foreignKeys, foreignKeyTargets: targetIds } : {}),
+        enforceOnWrite,
         ...(protectedColumns.length ? { protectedColumns } : {}),
       }).catch((error: unknown) => {
         if (isConflict(error)) throw versionConflict();
         throw error;
       });
-      return { contract, check };
+      return { preview: false as const, contract, check, checked: report?.checked };
     });
+    if (result.preview) {
+      res.json(result);
+      return;
+    }
+    const { contract, check, checked } = result;
     await recordAudit(client, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'data.contract.create',
-      correlationId: correlationIdOf(req), details: { datasetId: dataset.id, version: contract.version, compatibility, migration: b.migration === true },
+      correlationId: correlationIdOf(req), details: { datasetId: dataset.id, version: contract.version, compatibility, migration: b.migration === true, ...(checked === undefined ? {} : { checked }) },
     });
     res.status(201).json({ contract, compatibility: check });
   }));

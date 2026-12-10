@@ -427,11 +427,14 @@ fallback rules. SDK: `dx.plans.*`.
 | POST/GET | `/v1/capabilities/dashboards` | Widget layout + shared filters. |
 | POST | `/v1/capabilities/dashboards/:id/share` | Stable share link id. |
 | GET | `/v1/capabilities/dashboards/:id/data` | Runs every widget with the same filters. |
-| POST | `/v1/capabilities/datasets/:id/contract` | Creates a version with schema, semantic types, owner, SLA, license and compatibility checks. Optional `ifVersion` checks the current contract version (`0` for a new contract). A stale save returns `409 version_conflict`. |
+| POST | `/v1/capabilities/datasets/:id/contract` | Creates a version with schema, semantic types, owner, SLA, license and compatibility checks. Optional `ifVersion` checks the current contract version (`0` for a new contract). A stale save returns `409 version_conflict`. Enforcing contracts return `409 contract_migration_blocked` with the validation report if existing records violate the proposed schema or keys. |
+| POST | `/v1/capabilities/datasets/:id/contract/preview` | Validates the proposed contract against existing records. Uses the same draft and authorization as save. Returns a compatibility result and a report with `checked`, `invalid`, and up to 50 affected record IDs with their messages. |
 | GET | `/v1/capabilities/datasets/:id/contract` | Current contract and history. |
 | PUT | `/v1/capabilities/datasets/:id/quality/rules` | Required/unique/range/regex/freshness + publication gate. |
 | POST/GET | `/v1/capabilities/datasets/:id/quality[/run]` | Run and inspect quality results. |
 | POST/GET | `/v1/capabilities/lineage[/:type/:id]` | Tenant-scoped upstream/downstream traversal. |
+
+Set `migration: true` to accept a compatibility change. The save still validates existing records under the dataset and reference-target locks before activating an enforcing contract. Contract operations preserve stored payloads. For a field type change that requires data edits, first save a transitional schema that accepts both formats, correct the records through the records API, then preview and save the narrower schema.
 
 For a monthly DSS close, configure the report schedule with `{"cron":"0 6 1 * *","dssClose":{"priority":"high"}}`. The report's dataset (or `tasks` when omitted) and the DSS filters determine the rows. The scheduler identity that configures the schedule calls `report-schedules/run-due` in the same tenant. Each occurrence closes the preceding UTC calendar month through the manual close implementation, stores the CSV and PDF in Drive, and records both file IDs in `schedule.lastClose`. A failed occurrence stays due for retry. The optional filters are `priority`, `status`, `category`, `assignee`, `onlyOverdue` and `slaHours`.
 

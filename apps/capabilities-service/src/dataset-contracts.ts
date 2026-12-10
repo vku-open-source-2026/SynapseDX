@@ -48,12 +48,29 @@ export async function withDatasetContractLock<T>(client: SynapseOneClient, datas
   }
 }
 
-type Key = string | number | boolean;
-const keyValue = (value: unknown): value is Key =>
+export async function withDatasetContractLocks<T>(
+  client: SynapseOneClient,
+  datasetIds: readonly string[],
+  work: (verify: VerifyLocks) => Promise<T>,
+): Promise<T> {
+  const lockIds = [...new Set(datasetIds)].sort();
+  const held: VerifyLocks[] = [];
+  const lockNext = async (index: number): Promise<T> => {
+    if (index === lockIds.length) return work(async () => { await Promise.all(held.map(verify => verify())); });
+    return withDatasetContractLock(client, lockIds[index], async verify => {
+      held.push(verify);
+      return lockNext(index + 1);
+    });
+  };
+  return lockNext(0);
+}
+
+export type ContractKey = string | number | boolean;
+export const isContractKey = (value: unknown): value is ContractKey =>
   (typeof value === 'string' && value.trim().length > 0) ||
   (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean';
 
-async function hasRecordValue(client: SynapseOneClient, datasetId: string, column: string | undefined, value: Key, excludeId?: string): Promise<boolean> {
+async function hasRecordValue(client: SynapseOneClient, datasetId: string, column: string | undefined, value: ContractKey, excludeId?: string): Promise<boolean> {
   const scope = { datasetId, ...(excludeId ? { $id: { ne: excludeId } } : {}) };
   if (column === undefined || /^[A-Za-z_$][A-Za-z0-9_$-]*$/.test(column)) {
     const field = column === undefined ? '$id' : `data.${column}`;
@@ -80,7 +97,7 @@ interface Candidate {
   existingData?: Record<string, unknown>;
 }
 
-type ValidateRecord = (entry: Candidate) => Promise<Key | undefined>;
+type ValidateRecord = (entry: Candidate) => Promise<ContractKey | undefined>;
 
 type ForeignKey = NonNullable<DatasetContract['foreignKeys']>[number];
 type IncomingReference = ForeignKey & { datasetId: string };
@@ -125,7 +142,7 @@ export async function assertRecordReferencesPreserved(
     if (deletingDataset && datasetId === targetDataset) continue;
     const keepsId = nextData !== undefined && targetField === 'id';
     const value = targetField === 'id' ? record.id : record.data.data[targetField];
-    if (keepsId || !keyValue(value) || nextData?.[targetField] === value) continue;
+    if (keepsId || !isContractKey(value) || nextData?.[targetField] === value) continue;
 
     const stillRefersToSelf = datasetId === targetDataset && nextData?.[field] === value;
     if (!stillRefersToSelf && !(await hasRecordValue(client, datasetId, field, value, datasetId === targetDataset ? record.id : undefined))) continue;
@@ -150,7 +167,7 @@ function validator(client: SynapseOneClient, datasetId: string, contract?: Datas
     const primaryKey = contract.primaryKey;
     const primaryValue = primaryKey && Object.hasOwn(data, primaryKey) ? data[primaryKey] : undefined;
     if (primaryKey) {
-      if (!keyValue(primaryValue)) throw apiError(422, 'invalid_primary_key', `primary key '${primaryKey}' requires a nonempty scalar value`, { field: primaryKey });
+      if (!isContractKey(primaryValue)) throw apiError(422, 'invalid_primary_key', `primary key '${primaryKey}' requires a nonempty scalar value`, { field: primaryKey });
       // Check the document id separately so a retried CSV import still reports
       // an existing row through its usual record_already_exists response.
       if (!existingData && await getDocumentOrNull(client, COLLECTIONS.records, id)) {
@@ -164,7 +181,7 @@ function validator(client: SynapseOneClient, datasetId: string, contract?: Datas
     for (const { field, targetDatasetId, targetField = 'id' } of contract.foreignKeys ?? []) {
       const value = Object.hasOwn(data, field) ? data[field] : undefined;
       if (value === undefined || value === null) continue;
-      if (!keyValue(value) || (targetField === 'id' && typeof value !== 'string')) {
+      if (!isContractKey(value) || (targetField === 'id' && typeof value !== 'string')) {
         throw apiError(422, 'foreign_key_violation', `foreign key '${field}' requires a valid scalar reference`, { field, targetDatasetId, targetField });
       }
       const sameDataset = targetDatasetId === datasetId;
@@ -181,7 +198,7 @@ function validator(client: SynapseOneClient, datasetId: string, contract?: Datas
         });
       }
     }
-    return keyValue(primaryValue) ? primaryValue : undefined;
+    return isContractKey(primaryValue) ? primaryValue : undefined;
   };
 }
 
@@ -194,13 +211,7 @@ export async function withDatasetRecordWrite<T>(
 ): Promise<T> {
   const contract = await latestDatasetContract(client, datasetId);
   const targets = contract?.enforceOnWrite !== false ? (contract?.foreignKeys ?? []).map(fk => fk.targetDatasetId) : [];
-  const lockIds = [...new Set([datasetId, ...targets])].sort();
-  const held: VerifyLocks[] = [];
-  const lockNext = async (index: number): Promise<T> => {
-    if (index < lockIds.length) return withDatasetContractLock(client, lockIds[index], async verify => {
-      held.push(verify);
-      return lockNext(index + 1);
-    });
+  return withDatasetContractLocks(client, [datasetId, ...targets], async beforeWrite => {
     const [latest, dataset] = await Promise.all([
       latestDatasetContract(client, datasetId),
       getDocumentOrNull(client, COLLECTIONS.datasets, datasetId),
@@ -217,7 +228,6 @@ export async function withDatasetRecordWrite<T>(
         }, candidate.data);
       }
       return key;
-    }, async () => { await Promise.all(held.map(verify => verify())); });
-  };
-  return lockNext(0);
+    }, beforeWrite);
+  });
 }

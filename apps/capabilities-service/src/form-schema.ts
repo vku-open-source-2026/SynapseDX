@@ -34,13 +34,19 @@ export function validateObjectSchema(schema: Record<string, any>): void {
   compile(schema);
 }
 
-export function validateSchemaValues(schema: Record<string, any>, values: Record<string, unknown>): string[] {
+export function schemaValueValidator(schema: Record<string, any>): (values: Record<string, unknown>) => string[] {
   const validate = compile(schema);
-  if (validate(values)) return [];
-  return (validate.errors || []).slice(0, 32).map(error => {
-    const field = error.keyword === "required" ? error.params.missingProperty : error.keyword === "additionalProperties" ? error.params.additionalProperty : "";
-    return `${error.instancePath || "/"}${field ? ` ${field}` : ""} ${error.message || "is invalid"}`;
-  });
+  return values => {
+    if (validate(values)) return [];
+    return (validate.errors || []).slice(0, 32).map(error => {
+      const field = error.keyword === "required" ? error.params.missingProperty : error.keyword === "additionalProperties" ? error.params.additionalProperty : "";
+      return `${error.instancePath || "/"}${field ? ` ${field}` : ""} ${error.message || "is invalid"}`;
+    });
+  };
+}
+
+export function validateSchemaValues(schema: Record<string, any>, values: Record<string, unknown>): string[] {
+  return schemaValueValidator(schema)(values);
 }
 
 export function validateFormValues(schema: Record<string, any>, values: Record<string, any>): string[] {

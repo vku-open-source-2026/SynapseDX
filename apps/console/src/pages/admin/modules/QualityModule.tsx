@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Data quality lane: dataset selector, contracts, rules editor and live quality gate runs. */
 import { useWorkspaceText } from "../../../lib/workspace-copy";
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play, Plus, ShieldCheck, Loader2, Trash2 } from 'lucide-react';
@@ -55,6 +55,19 @@ interface ContractDraft {
   foreignKeys: string;
   protectedColumns: string;
   enforceOnWrite: boolean;
+  migration: boolean;
+}
+
+interface ContractMigrationReport {
+  checked: number;
+  invalid: number;
+  issues: Array<{ recordId: string; messages: string[] }>;
+  truncated: boolean;
+}
+
+interface ContractPreview {
+  report: ContractMigrationReport;
+  compatibility: { compatible: boolean; reason?: string };
 }
 
 function foreignKeyLines(keys: ForeignKeyRef[] = []) {
@@ -111,11 +124,20 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
   const [newRuleMin, setNewRuleMin] = useState('');
   const [newRuleMax, setNewRuleMax] = useState('');
   const [draft, setDraft] = useState<ContractDraft | null>(null);
-  const [contractBusy, setContractBusy] = useState(false);
+  const [contractOperation, setContractOperation] = useState<'preview' | 'save' | null>(null);
+  const contractBusy = contractOperation !== null;
+  const [migrationReport, setMigrationReport] = useState<ContractPreview | null>(null);
+  const migrationSummary = useRef<HTMLDivElement>(null);
   const [schemaError, setSchemaError] = useState('');
   const [contractError, setContractError] = useState('');
   const schemaHelpId = useId();
   const schemaInput = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (migrationReport && (migrationReport.report.invalid || !migrationReport.compatibility.compatible)) {
+      migrationSummary.current?.focus();
+    }
+  }, [migrationReport]);
 
   const datasets = useQuery({
     queryKey: ['datasets', 'quality-all'],
@@ -212,6 +234,13 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
     setDraft(null);
     setSchemaError('');
     setContractError('');
+    setMigrationReport(null);
+  };
+
+  const editContract = (next: ContractDraft) => {
+    setDraft(next);
+    setContractError('');
+    setMigrationReport(null);
   };
 
   const openContractEditor = () => {
@@ -223,6 +252,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
       foreignKeys: foreignKeyLines(value?.foreignKeys),
       protectedColumns: (value?.protectedColumns ?? []).join(', '),
       enforceOnWrite: value?.enforceOnWrite !== false,
+      migration: false,
     });
   };
 
@@ -242,10 +272,10 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
     return schema;
   };
 
-  const saveContract = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submitContract = async (operation: 'preview' | 'save') => {
     if (!slug || !draft || contractBusy || !canEditContract) return;
     setContractError('');
+    setMigrationReport(null);
     const schema = validateSchema(draft.schema);
     if (!schema) {
       schemaInput.current?.focus();
@@ -264,10 +294,10 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
         foreignKeys.push({ field, targetDatasetId, ...(targetField ? { targetField } : {}) });
       }
     }
-    setContractBusy(true);
+    setContractOperation(operation);
     try {
       const base = draft.base;
-      const { contract: saved } = await api.post<{ contract: Contract }>(`/v1/capabilities/datasets/${slug}/contract`, {
+      const payload = {
         ifVersion: base?.version ?? 0,
         schema,
         compatibility: base?.compatibility,
@@ -280,7 +310,14 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
         foreignKeys,
         protectedColumns: draft.protectedColumns.split(',').map(column => column.trim()).filter(Boolean),
         enforceOnWrite: draft.enforceOnWrite,
-      });
+        ...(draft.migration ? { migration: true } : {}),
+      };
+      const path = `/v1/capabilities/datasets/${slug}/contract`;
+      if (operation === 'preview') {
+        setMigrationReport(await api.post<ContractPreview>(`${path}/preview`, payload));
+        return;
+      }
+      const { contract: saved } = await api.post<{ contract: Contract }>(path, payload);
       await queryClient.cancelQueries({ queryKey: ['contract', slug] });
       queryClient.setQueryData(['contract', slug], { contract: saved });
       void queryClient.invalidateQueries({ queryKey: ['datasets'] });
@@ -290,9 +327,14 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
       if (failure instanceof ApiError && failure.code === 'version_conflict') {
         void queryClient.invalidateQueries({ queryKey: ['contract', slug] });
       }
-      setContractError(formatApiError(failure, uiCopy('Could not save the dataset schema.')));
+      if (failure instanceof ApiError && failure.code === 'contract_migration_blocked' && isObject(failure.details)) {
+        setMigrationReport({ report: failure.details as unknown as ContractMigrationReport, compatibility: { compatible: true } });
+      } else {
+        const fallback = operation === 'preview' ? 'Could not check existing records.' : 'Could not save the dataset schema.';
+        setContractError(formatApiError(failure, uiCopy(fallback)));
+      }
     } finally {
-      setContractBusy(false);
+      setContractOperation(null);
     }
   };
 
@@ -424,7 +466,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                     </div>
                   ) : null}
                   {draft && canEditContract ? (
-                    <form onSubmit={saveContract} aria-busy={contractBusy} className="mt-3 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
+                    <form onSubmit={event => { event.preventDefault(); void submitContract('save'); }} aria-busy={contractBusy} className="mt-3 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
                       <fieldset disabled={contractBusy} className="min-w-0 space-y-3">
                         <Field label="JSON Schema" required>
                           <textarea
@@ -438,7 +480,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                             className={`${inputClassName} min-w-0 font-mono`}
                             value={draft.schema}
                             onChange={event => {
-                              setDraft({ ...draft, schema: event.target.value });
+                              editContract({ ...draft, schema: event.target.value });
                               setSchemaError('');
                             }}
                             onBlur={() => validateSchema(draft.schema)}
@@ -455,7 +497,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                           <input
                             className={`${inputClassName} text-xs`}
                             value={draft.primaryKey}
-                            onChange={event => setDraft({ ...draft, primaryKey: event.target.value })}
+                            onChange={event => editContract({ ...draft, primaryKey: event.target.value })}
                             placeholder={uiCopy("vd: asset_code hoặc code")}
                           />
                         </Field>
@@ -464,7 +506,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                             rows={2}
                             className={`${inputClassName} font-mono text-xs`}
                             value={draft.foreignKeys}
-                            onChange={event => setDraft({ ...draft, foreignKeys: event.target.value })}
+                            onChange={event => editContract({ ...draft, foreignKeys: event.target.value })}
                             placeholder={uiCopy("department_id:departments:id")}
                           />
                         </Field>
@@ -472,7 +514,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                           <input
                             className={`${inputClassName} text-xs`}
                             value={draft.protectedColumns}
-                            onChange={event => setDraft({ ...draft, protectedColumns: event.target.value })}
+                            onChange={event => editContract({ ...draft, protectedColumns: event.target.value })}
                             placeholder={uiCopy("vd: createdBy, sourceFormId")}
                           />
                         </Field>
@@ -480,14 +522,58 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                           <input
                             type="checkbox"
                             checked={draft.enforceOnWrite}
-                            onChange={event => setDraft({ ...draft, enforceOnWrite: event.target.checked })}
+                            onChange={event => editContract({ ...draft, enforceOnWrite: event.target.checked })}
                           />
                           {uiCopy('Enforce schema and constraints on write')}
                         </label>
+                        {draft.base && (
+                          <label className="flex items-center gap-2 text-xs text-dx-fg">
+                            <input type="checkbox" checked={draft.migration} onChange={event => editContract({ ...draft, migration: event.target.checked })} />
+                            {uiCopy('Allow an incompatible schema migration')}
+                          </label>
+                        )}
                         {contractError && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{contractError}</p>}
-                        <div className="flex justify-end">
+                        {migrationReport && (
+                          <div
+                            ref={migrationSummary}
+                            tabIndex={-1}
+                            role={migrationReport.report.invalid || !migrationReport.compatibility.compatible ? 'alert' : 'status'}
+                            className={`rounded-lg border p-3 text-sm focus:outline focus:outline-2 focus:outline-offset-2 ${
+                              migrationReport.report.invalid || !migrationReport.compatibility.compatible
+                                ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'
+                                : 'border-dx-line bg-dx-surface text-dx-fg'
+                            }`}
+                          >
+                            <p className="font-semibold">{uiCopy('Existing record check')}</p>
+                            <p>{uiCopy('Records checked')} <strong>{migrationReport.report.checked}</strong> · {uiCopy('Records with errors')} <strong>{migrationReport.report.invalid}</strong></p>
+                            {!migrationReport.compatibility.compatible && (
+                              <p className="mt-1 break-words">{migrationReport.compatibility.reason || uiCopy('The schema change is incompatible.')}</p>
+                            )}
+                            {migrationReport.report.invalid > 0 && (
+                              <>
+                                <p className="mt-1">{uiCopy('Fix these records before enabling the new constraints.')}</p>
+                                <ul className="mt-2 max-h-56 space-y-2 overflow-auto">
+                                  {migrationReport.report.issues.map(issue => (
+                                    <li key={issue.recordId}>
+                                      <strong className="break-all font-mono text-xs">{issue.recordId}</strong>
+                                      {issue.messages.map(message => <p key={message} className="break-words">{message}</p>)}
+                                    </li>
+                                  ))}
+                                </ul>
+                                {migrationReport.report.truncated && <p className="mt-2">{uiCopy('Showing the first 50 records with errors.')}</p>}
+                                <Link to="/admin/records" search={{ dataset: rawSlug }} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block underline">
+                                  {uiCopy('Open dataset records')}
+                                </Link>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <Button variant="ghost" type="button" onClick={() => void submitContract('preview')}>
+                            {uiCopy(contractOperation === 'preview' ? 'Checking existing records…' : 'Check existing records')}
+                          </Button>
                           <Button variant="primary" type="submit">
-                            {uiCopy(contractBusy ? 'Saving…' : 'Save schema')}
+                            {uiCopy(contractOperation === 'save' ? 'Saving…' : 'Save schema')}
                           </Button>
                         </div>
                       </fieldset>

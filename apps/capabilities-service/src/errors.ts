@@ -101,6 +101,7 @@ export type ErrorCode =
   | "file_immutable_worm"
   | "form_validation_failed"
   | "contract_validation_failed"
+  | "contract_migration_blocked"
   | "protected_column_immutable"
   | "duplicate_primary_key"
   | "invalid_primary_key"

@@ -74,6 +74,70 @@ test('a dataset contract version can be saved by only one editor', async () => {
   }
 });
 
+test('a schema migration previews existing schema and key violations and rechecks before activation', async () => {
+  const h = await startHarness();
+  try {
+    await createDataset(h, { slug: 'migration-parents', public: false });
+    await createDataset(h, { slug: 'migration-rows', public: false });
+    const path = '/v1/capabilities/datasets/migration-rows';
+    const call = (method: string, suffix: string, body?: unknown) => api(h, path + suffix, { method, body, token: 'user-token' });
+    const baseline = {
+      type: 'object', required: ['value', 'key', 'parent'],
+      properties: { value: { type: 'string' }, key: { type: 'string' }, parent: { type: 'string' } },
+    };
+    const initial = await call('POST', '/contract', { ifVersion: 0, schema: baseline });
+    assert.equal(initial.status, 201, JSON.stringify(initial.body));
+    assert.equal((await api(h, '/v1/capabilities/datasets/migration-parents/records', {
+      method: 'POST', token: 'user-token', body: { id: 'migration-parent', data: {} },
+    })).status, 201);
+    const first = { value: '12', key: 'duplicate', parent: 'missing' };
+    const second = { value: '34', key: 'duplicate', parent: 'migration-parent' };
+    for (const [id, data] of [['migration-first', first], ['migration-second', second]] as const) {
+      assert.equal((await call('POST', '/records', { id, data })).status, 201);
+    }
+    const schema = { ...baseline, properties: { ...baseline.properties, value: { type: 'integer' } } };
+    const draft = {
+      schema, primaryKey: 'key',
+      foreignKeys: [{ field: 'parent', targetDatasetId: 'migration-parents' }],
+      migration: true,
+    };
+    const preview = await call('POST', '/contract/preview', { ...draft, ifVersion: 1 });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.compatibility.compatible, false);
+    assert.equal(preview.body.report.checked, 2);
+    assert.equal(preview.body.report.invalid, 2);
+    const problems = preview.body.report.issues.find((row: { recordId: string }) => row.recordId === 'migration-first');
+    assert.match(problems.messages.join('\n'), /must be integer/);
+    assert.match(problems.messages.join('\n'), /is not unique/);
+    assert.match(problems.messages.join('\n'), /must match a record/);
+
+    const blocked = await call('POST', '/contract', { ...draft, ifVersion: 1 });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.error.code, 'contract_migration_blocked');
+    assert.equal(blocked.body.error.details.invalid, 2);
+    assert.equal((await call('GET', '/contract')).body.contract.version, 1);
+    assert.deepEqual((await call('GET', '/records/migration-first')).body.data, first);
+
+    const bridge = { ...baseline, properties: { ...baseline.properties, value: { type: ['integer', 'string'] } } };
+    assert.equal((await call('POST', '/contract', { ifVersion: 1, migration: true, schema: bridge })).status, 201);
+    assert.equal((await call('PATCH', '/records/migration-first', { data: { value: 12, key: 'first', parent: 'migration-parent' } })).status, 200);
+    assert.equal((await call('PATCH', '/records/migration-second', { data: { ...second, value: 34 } })).status, 200);
+    assert.equal((await call('POST', '/contract/preview', { ...draft, ifVersion: 2 })).body.report.invalid, 0);
+    // A green preview cannot authorize saving after later writes introduce new failures.
+    assert.equal((await call('PATCH', '/records/migration-second', { data: second })).status, 200);
+    const staleData = await call('POST', '/contract', { ...draft, ifVersion: 2 });
+    assert.equal(staleData.body.error.code, 'contract_migration_blocked');
+    assert.equal(staleData.body.error.details.invalid, 1);
+    assert.equal((await call('PATCH', '/records/migration-second', { data: { ...second, value: 34 } })).status, 200);
+    const applied = await call('POST', '/contract', { ...draft, ifVersion: 2 });
+    assert.equal(applied.status, 201, JSON.stringify(applied.body));
+    assert.equal(applied.body.contract.version, 3);
+    assert.equal((await call('POST', '/records', { data: { ...second, key: 'third' } })).body.error.code, 'contract_validation_failed');
+  } finally {
+    await h.close();
+  }
+});
+
 test('dataset constraints apply to updates, concurrent creates, bulk writes and form submissions', async () => {
   const h = await startHarness();
   try {
