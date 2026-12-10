@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Draft-7 validation for schemas authored in the native form designer. */
+/** Draft-7 validation for forms and dataset contracts. */
 import Ajv, { type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
 import { apiError } from "./errors";
@@ -20,18 +20,27 @@ function compile(schema: Record<string, any>): ValidateFunction {
     validate = ajv.compile(schema);
     if ("$async" in validate && validate.$async) throw new Error("Async schemas are unsupported");
   } catch {
-    throw apiError(400, "invalid_request", "Use a valid synchronous JSON Schema draft-7 form schema with local references and supported formats");
+    throw apiError(400, "invalid_request", "Use a valid synchronous JSON Schema draft-7 schema with local references and supported formats");
   }
   if (validators.size >= 32) validators.delete(validators.keys().next().value!);
   validators.set(key, validate);
   return validate;
 }
 
-export function validateFormSchema(schema: Record<string, any>): void {
+export function validateObjectSchema(schema: Record<string, any>): void {
   if (schema.type !== "object" || !schema.properties || typeof schema.properties !== "object" || Array.isArray(schema.properties)) {
-    throw apiError(400, "invalid_request", "form schema must be an object schema with properties");
+    throw apiError(400, "invalid_request", "schema must be an object schema with properties");
   }
   compile(schema);
+}
+
+export function validateSchemaValues(schema: Record<string, any>, values: Record<string, unknown>): string[] {
+  const validate = compile(schema);
+  if (validate(values)) return [];
+  return (validate.errors || []).slice(0, 32).map(error => {
+    const field = error.keyword === "required" ? error.params.missingProperty : error.keyword === "additionalProperties" ? error.params.additionalProperty : "";
+    return `${error.instancePath || "/"}${field ? ` ${field}` : ""} ${error.message || "is invalid"}`;
+  });
 }
 
 export function validateFormValues(schema: Record<string, any>, values: Record<string, any>): string[] {
@@ -52,10 +61,5 @@ export function validateFormValues(schema: Record<string, any>, values: Record<s
   for (const name of required) {
     if (values[name] === "" || values[name] === null) nonempty.push(`${name} is required`);
   }
-  const validate = compile({ ...schema, properties, required: [...required] });
-  if (validate(values)) return nonempty;
-  return [...nonempty, ...(validate.errors || []).slice(0, 32).map(error => {
-    const field = error.keyword === "required" ? error.params.missingProperty : error.keyword === "additionalProperties" ? error.params.additionalProperty : "";
-    return `${error.instancePath || "/"}${field ? ` ${field}` : ""} ${error.message || "is invalid"}`;
-  })];
+  return [...nonempty, ...validateSchemaValues({ ...schema, properties, required: [...required] }, values)];
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateFormSchema, validateFormValues } from "./form-schema";
+import { validateObjectSchema, validateFormValues } from "./form-schema";
 import { api, startHarness } from "./testing/harness";
 
 test("native schema controls enforce nested types, formats, limits and undeclared fields without coercing inputs", () => {
@@ -16,7 +16,7 @@ test("native schema controls enforce nested types, formats, limits and undeclare
       date: { type: "string", format: "date" },
     },
   };
-  validateFormSchema(schema);
+  validateObjectSchema(schema);
   const valid = { email: "member@example.com", count: 2, location: { name: "Office" }, tags: ["city"], website: "https://example.com", date: "2026-11-15" };
   assert.deepEqual(validateFormValues(schema, valid), []);
   for (const patch of [{ email: "wrong" }, { count: 1.5 }, { count: "2" }, { count: 4 }, { location: [] }, { location: { name: "Far too long" } }, { location: { name: "HQ", secret: true } }, { tags: ["city", "city"] }, { website: "invalid" }, { date: "2026-02-31" }, { unknown: true }]) {
@@ -28,7 +28,7 @@ test("native schema controls enforce nested types, formats, limits and undeclare
     { type: "object", properties: { name: { type: "string", pattern: "[" } } },
     { type: "object", properties: { name: { $ref: "https://example.com/schema.json" } } },
     { type: "object", properties: {}, $async: true },
-  ]) assert.throws(() => validateFormSchema(schema));
+  ]) assert.throws(() => validateObjectSchema(schema));
 });
 
 test("form validation uses draft-7 local references and keeps existing conditional visibility semantics", () => {
@@ -37,7 +37,7 @@ test("form validation uses draft-7 local references and keeps existing condition
     definitions: { reason: { type: "string", minLength: 3 } },
     properties: { needed: { type: "boolean" }, reason: { $ref: "#/definitions/reason", visibleWhen: { field: "needed", equals: true } } },
   };
-  validateFormSchema(schema);
+  validateObjectSchema(schema);
   assert.deepEqual(validateFormValues(schema, { needed: false }), []);
   assert.deepEqual(validateFormValues(schema, { needed: false, reason: 1 }), []);
   assert.ok(validateFormValues(schema, { needed: true }).some(error => error.includes("reason")));

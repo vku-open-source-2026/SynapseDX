@@ -98,7 +98,10 @@ erDiagram
         string datasetId
         number version
         object schema
-        array foreignKeys "DX write validation"
+        string primaryKey
+        array foreignKeys
+        array protectedColumns
+        boolean enforceOnWrite
     }
     lds_datasources {
         text id PK
@@ -154,7 +157,9 @@ erDiagram
 
 A **standard** defines shared interoperability rules. A **schema** defines a record’s fields, types, and required values. A **constraint** is a rule enforced by the system.
 
-The DX records API enforces dataset reference rules. In the employee dataset test, the API rejects a `deptCode` with no matching department `code`. [Write enforcement](apps/capabilities-service/src/routes/records.ts#L70) · [API test](apps/capabilities-service/src/dx-os-standardization.test.ts#L101)
+In the admin console, use **Data contracts and quality** to edit a dataset's JSON Schema Draft 7 and declare primary keys, foreign keys, and immutable columns. The latest contract applies to record creation, replacement, bulk and CSV import, form submissions, OCR, and native SOS writes. Set `enforceOnWrite` to `false` for an advisory contract. Datasets gain payload constraints when a contract is configured. [Write enforcement](apps/capabilities-service/src/dataset-contracts.ts) · [API tests](apps/capabilities-service/src/data-insights.test.ts)
+
+A primary key requires a nonempty scalar value unique to the dataset. Foreign keys match scalar values in the same tenant, using the target record ID by default. A target update or deletion that would leave a configured reference dangling is rejected. Retention purges skip referenced records. SynapseDX coordinates checks and writes using SynapseOne Faststore locks and stores records in SynapseBase. Contracts apply to subsequent writes. Existing records keep their stored values when a contract is saved.
 
 ## Quickstart
 

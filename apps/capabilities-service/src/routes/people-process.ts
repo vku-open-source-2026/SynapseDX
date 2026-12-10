@@ -12,7 +12,8 @@ import { CallerPrincipal, hasWriteScope, isAdmin, isTenantAdmin } from "../auth"
 import { decideApproval } from "./approvals";
 import { ServiceConfig } from "../config";
 import { apiError } from "../errors";
-import { validateFormSchema, validateFormValues } from "../form-schema";
+import { validateObjectSchema, validateFormValues } from "../form-schema";
+import { withDatasetRecordWrite } from "../dataset-contracts";
 import { handler } from "../http";
 import { parsePagination } from "../pagination";
 import {
@@ -1146,7 +1147,7 @@ function validatePokaYokeValues(
       const { principal, client } = await writeContext(req, config);
       const b = (req.body || {}) as Record<string, unknown>;
       const schema = objectValue(b.schema, "schema", 200_000);
-      validateFormSchema(schema);
+      validateObjectSchema(schema);
       const formPara = ['projects', 'areas', 'resources', 'archive'].includes(String(b.para || '').toLowerCase())
         ? String(b.para).toLowerCase()
         : 'resources';
@@ -1211,7 +1212,7 @@ function validatePokaYokeValues(
       );
       const b = (req.body || {}) as Record<string, unknown>;
       const schema = objectValue(b.schema, "schema", 200_000);
-      validateFormSchema(schema);
+      validateObjectSchema(schema);
       const versions = [
         ...(form.versions || []),
         {
@@ -1284,19 +1285,24 @@ function validatePokaYokeValues(
     if (form.targetDatasetId) {
       const dsDoc = await getDocumentOrNull<any>(client, COLLECTIONS.datasets, form.targetDatasetId);
       if (dsDoc && dsDoc.data.tenant === form.tenant) {
-        targetRecordId = newId();
-        await client.base.createDocument(COLLECTIONS.records, {
-          id: targetRecordId,
-          data: {
-            id: targetRecordId,
-            datasetId: form.targetDatasetId,
-            data: values,
-            published: false,
-            createdAt: now,
-            updatedAt: now,
-            provenance: { formId: form.id, formVersion: form.version, submittedBy: principal.subject },
-          },
+        const id = newId();
+        await withDatasetRecordWrite(client, form.targetDatasetId, async (validate, beforeWrite) => {
+          await validate({ id, data: values });
+          await beforeWrite();
+          await client.base.createDocument(COLLECTIONS.records, {
+            id,
+            data: {
+              id,
+              datasetId: form.targetDatasetId,
+              data: values,
+              published: false,
+              createdAt: now,
+              updatedAt: now,
+              provenance: { formId: form.id, formVersion: form.version, submittedBy: principal.subject },
+            },
+          });
         });
+        targetRecordId = id;
         await recordLineageEdge(client, principal, { type: "form", id: form.id }, { type: "dataset", id: form.targetDatasetId }, "ingests_form");
       }
     }

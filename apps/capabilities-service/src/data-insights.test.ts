@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { api, createDataset, startHarness } from './testing/harness';
+import { COLLECTIONS } from './platform';
 
 test('contracts reject incompatible schema changes unless a migration is recorded (#40)', async () => {
   const harness = await startHarness();
@@ -70,6 +71,87 @@ test('a dataset contract version can be saved by only one editor', async () => {
     assert.deepEqual(current.body.versions.map((contract: { version: number }) => contract.version), [2, 1]);
   } finally {
     await harness.close();
+  }
+});
+
+test('dataset constraints apply to updates, concurrent creates, bulk writes and form submissions', async () => {
+  const h = await startHarness();
+  try {
+    await createDataset(h, { slug: 'departments', public: false });
+    await createDataset(h, { slug: 'employees', public: false });
+    const apiCall = (path: string, method: string, body: unknown) => api(h, `/v1/capabilities/${path}`, {
+      method, token: 'user-token', body,
+    });
+    assert.equal((await apiCall('datasets/departments/records', 'POST', { id: 'dept-1', data: { code: 'HR' } })).status, 201);
+    const path = 'datasets/employees';
+    const contract = {
+      schema: {
+        type: 'object', additionalProperties: false, required: ['department', 'score'],
+        properties: { code: { type: 'string' }, department: { type: 'string' }, score: { type: 'integer', minimum: 0 } },
+      },
+      primaryKey: 'code', protectedColumns: ['department'],
+      foreignKeys: [{ field: 'department', targetDatasetId: 'departments', targetField: 'code' }],
+    };
+    const bad = await apiCall(`${path}/contract`, 'POST', { ...contract, primaryKey: 'missing' });
+    assert.equal(bad.status, 400);
+    const saved = await apiCall(`${path}/contract`, 'POST', { ...contract, ifVersion: 0 });
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    assert.equal(saved.body.contract.enforceOnWrite, true);
+    assert.equal((await apiCall(`${path}/contract`, 'POST', { ...contract, ifVersion: 0 })).status, 409);
+
+    const create = (id: string, data: Record<string, unknown>) => apiCall(`${path}/records`, 'POST', { id, data });
+    const department = 'HR';
+    assert.equal((await create('no-key', { department, score: 1 })).body.error.code, 'invalid_primary_key');
+    const concurrent = await Promise.all([
+      create('first', { code: 'ONE', department, score: 1 }),
+      create('second', { code: 'ONE', department, score: 1 }),
+    ]);
+    assert.deepEqual(concurrent.map(response => response.status).sort(), [201, 409]);
+    const winner = concurrent.find(response => response.status === 201)!.body.id;
+    const badUpdate = await apiCall(`${path}/records/${winner}`, 'PATCH', { data: { code: 'ONE', department, score: -1 } });
+    assert.equal(badUpdate.body.error.code, 'contract_validation_failed');
+    const immutable = await apiCall(`${path}/records/${winner}`, 'PATCH', { data: { code: 'ONE', department: 'IT', score: 2 } });
+    assert.equal(immutable.body.error.code, 'protected_column_immutable');
+    assert.equal((await apiCall(`${path}/records/${winner}`, 'PATCH', { data: { code: 'ONE', department, score: 2 } })).status, 200);
+
+    const rows = [
+      { id: 'batch-1', data: { code: 'TWO', department, score: 1 } },
+      { id: 'batch-2', data: { code: 'TWO', department, score: 2 } },
+      { id: 'batch-3', data: { code: 'THREE', department: 'UNKNOWN', score: 1 } },
+      { id: 'batch-4', data: { code: 'FOUR', department, score: 'wrong type' } },
+    ];
+    const bulk = await apiCall(`${path}/records/bulk`, 'POST', { records: rows });
+    assert.equal(bulk.status, 200, JSON.stringify(bulk.body));
+    assert.deepEqual(bulk.body.created.map((row: { id: string }) => row.id), ['batch-1']);
+    assert.deepEqual(bulk.body.errors.map(({ index, code }: { index: number; code: string }) => [index, code]), [
+      [1, 'duplicate_primary_key'], [2, 'foreign_key_violation'], [3, 'contract_validation_failed'],
+    ]);
+    const retry = await apiCall(`${path}/records/bulk`, 'POST', { records: rows.slice(0, 1) });
+    assert.equal(retry.body.errors[0].code, 'record_already_exists');
+
+    const form = await apiCall('forms', 'POST', {
+      name: 'Employee entry', targetDatasetId: 'employees', schema: { type: 'object', properties: {} },
+    });
+    assert.equal(form.status, 201, JSON.stringify(form.body));
+    const submitted = await apiCall(`forms/${form.body.form.id}/submit`, 'POST', {
+      values: { code: 'FORM', department, score: -1 },
+    });
+    assert.equal(submitted.body.error.code, 'contract_validation_failed');
+    assert.equal(h.fake.collections.get(COLLECTIONS.formSubmissions)?.size ?? 0, 0);
+
+    const departmentRow = 'datasets/departments/records/dept-1';
+    const restrictedUpdate = await apiCall(departmentRow, 'PATCH', { data: { code: 'FIN' } });
+    assert.equal(restrictedUpdate.status, 409);
+    assert.equal(restrictedUpdate.body.error.code, 'record_referenced');
+    const restrictedDelete = await apiCall(departmentRow, 'DELETE', undefined);
+    assert.equal(restrictedDelete.body.error.code, 'record_referenced');
+    const restrictedPurge = await apiCall('datasets/departments?purgeRecords=true', 'DELETE', undefined);
+    assert.equal(restrictedPurge.body.error.code, 'record_referenced');
+
+    assert.equal((await apiCall(`${path}/contract`, 'POST', { ...contract, foreignKeys: [], ifVersion: 1 })).status, 201);
+    assert.equal((await apiCall(departmentRow, 'DELETE', undefined)).status, 204);
+  } finally {
+    await h.close();
   }
 });
 

@@ -30,18 +30,23 @@ export interface TabularSchema { columns: TabularColumn[]; defaults?: Record<str
 const safePath = (value: unknown): value is string => typeof value === "string" && value.length <= 200 && value.split(".").length <= 6 && value.split(".").every(v => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(v) && !["__proto__", "prototype", "constructor"].includes(v));
 export function validateTabularSchema(value: any): asserts value is TabularSchema {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => !["columns", "defaults", "idField", "point"].includes(k)) || !Array.isArray(value.columns) || !value.columns.length || value.columns.length > 80) throw new Error("Declare 1..80 column mappings");
-  const fields = new Set();
+  const fields = new Set<string>();
   for (const c of value.columns) {
-    if (!c || Object.keys(c).some(k => !["column", "field", "type", "required", "min", "max", "maxLength", "options"].includes(k)) || typeof c.column !== "string" || c.column.length > 200 || !safePath(c.field) || fields.has(c.field)) throw new Error("Invalid or duplicate column mapping");
-    fields.add(c.field);
-    if (c.type && !["text", "number", "boolean", "json", "date"].includes(c.type)) throw new Error("Invalid column type");
+    if (!c || typeof c !== "object" || Array.isArray(c) || Object.keys(c).some(k => !["column", "field", "type", "required", "min", "max", "maxLength", "options"].includes(k)) || typeof c.column !== "string" || !c.column.trim() || c.column.length > 200 || !safePath(c.field)) throw new Error("Invalid column mapping");
+    const field = c.field;
+    if ([...fields].some(existing => existing === field || existing.startsWith(field + ".") || field.startsWith(existing + "."))) throw new Error("Overlapping column output fields");
+    fields.add(field);
+    if (c.type !== undefined && !["text", "number", "boolean", "json", "date"].includes(c.type)) throw new Error("Invalid column type");
     if (c.required !== undefined && typeof c.required !== "boolean") throw new Error("Invalid required setting");
-    for (const key of ["min", "max", "maxLength"]) if (c[key] !== undefined && (typeof c[key] !== "number" || !Number.isFinite(c[key]))) throw new Error("Invalid column limit");
-    if (c.options && (!Array.isArray(c.options) || c.options.length > 100 || c.options.some((v: any) => typeof v !== "string"))) throw new Error("Invalid column options");
+    if ([c.min, c.max].some(bound => bound !== undefined) &&
+        (c.type !== "number" || [c.min, c.max].some(bound => bound !== undefined && !Number.isFinite(bound)) ||
+         (c.min !== undefined && c.max !== undefined && c.min > c.max))) throw new Error("Invalid numeric column range");
+    if (c.maxLength !== undefined && (!Number.isSafeInteger(c.maxLength) || c.maxLength < 0)) throw new Error("Invalid maximum column length");
+    if (c.options !== undefined && (!Array.isArray(c.options) || !c.options.length || c.options.length > 100 || c.options.some((v: unknown) => typeof v !== "string"))) throw new Error("Invalid column options");
   }
-  if (value.idField && !safePath(value.idField)) throw new Error("Invalid ID field");
-  if (value.point && (!["longitude", "latitude", "target"].every(k => safePath(value.point[k])) || Object.keys(value.point).some(k => !["longitude", "latitude", "target"].includes(k)))) throw new Error("Invalid point mapping");
-  if (value.defaults && (typeof value.defaults !== "object" || Array.isArray(value.defaults) || JSON.stringify(value.defaults).length > 20000)) throw new Error("Invalid default data");
+  if (value.idField !== undefined && !safePath(value.idField)) throw new Error("Invalid ID field");
+  if (value.point !== undefined && (!value.point || typeof value.point !== "object" || Array.isArray(value.point) || !["longitude", "latitude", "target"].every(k => safePath(value.point[k])) || Object.keys(value.point).some(k => !["longitude", "latitude", "target"].includes(k)))) throw new Error("Invalid point mapping");
+  if (value.defaults !== undefined && (!value.defaults || typeof value.defaults !== "object" || Array.isArray(value.defaults) || JSON.stringify(value.defaults).length > 20000)) throw new Error("Invalid default data");
   const check = (obj: any) => { if (obj && typeof obj === "object") for (const [k, v] of Object.entries(obj)) { if (["__proto__", "prototype", "constructor"].includes(k)) throw new Error("Unsafe default key"); check(v); } };
   check(value.defaults);
 }
@@ -53,13 +58,14 @@ function assign(row: Record<string, any>, path: string, value: any): void {
 }
 export function mapCsv(csv: ReturnType<typeof parseCsv>, schema: TabularSchema) {
   validateTabularSchema(schema);
-  for (const c of schema.columns) if (c.required && !csv.headers.includes(c.column.toLowerCase())) throw new Error(`Missing required column: ${c.column}`);
+  const mappings = schema.columns.map(column => ({ column, index: csv.headers.indexOf(column.column.trim().toLowerCase()) }));
+  for (const { column, index } of mappings) if (column.required && index < 0) throw new Error(`Missing required column: ${column.column}`);
   const errors: { row: number; message: string }[] = [], records: { row: number; id?: string; data: Record<string, any> }[] = [];
   csv.rows.forEach((values, index) => {
     try {
       const data = JSON.parse(JSON.stringify(schema.defaults || {}));
-      for (const column of schema.columns) {
-        const raw = (values[csv.headers.indexOf(column.column.toLowerCase())] || "").trim();
+      for (const { column, index } of mappings) {
+        const raw = (values[index] || "").trim();
         if (!raw) { if (column.required) throw new Error(`${column.column} is required`); continue; }
         if (raw.length > (column.maxLength ?? 4000)) throw new Error(`${column.column} is too long`);
         let value: any = raw;

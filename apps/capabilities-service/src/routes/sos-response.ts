@@ -5,7 +5,7 @@ import type { Express, Request } from 'express';
 import { type SynapseOneClient } from '@synapseone/sdk';
 import { isWorkspaceAdministrator } from '../auth';
 import type { ServiceConfig } from '../config';
-import { apiError } from '../errors';
+import { ApiError, apiError } from '../errors';
 import { handler } from '../http';
 import { validateRecordId } from '../ids';
 import { buildEvent, COLLECTIONS, correlationIdOf, emitEvent, ensureCollection, getDocumentOrNull, isConflict, queryDocumentsWithRetry,
@@ -15,7 +15,8 @@ import { isRecordPublished } from '../publication';
 import { allocatePlan, checkAllocation, correctedDamage, inferenceJson, isTraining, planContent, reportedDamage,
   resourceOptions, SOS_RESPONSE_CAPABILITIES, textField, type Damage, type Evidence, type PlanContent } from '../sos-response-model';
 import { ensureApprovedSosRoom, resolveOrgDirectory } from './chat';
-import { enforceDatasetContractOnWrite, projectAfterChange } from './records';
+import { projectAfterChange } from './records';
+import { withDatasetRecordWrite } from '../dataset-contracts';
 import { accessibleDataset, authenticatedReadContext, expectedVersion } from './shared';
 
 const DATASETS = {
@@ -135,13 +136,16 @@ async function nativeCreate(ctx: OperationContext, key: Key, id: string, value: 
     }
     return;
   }
-  await enforceDatasetContractOnWrite(ctx.client, source.id, value);
   const now = clock();
   const payload: CapabilityRecord = { id, datasetId: source.id, data: value, published: false, createdAt: now, updatedAt: now };
   try {
-    await ctx.client.base.createDocument(COLLECTIONS.records, { id, data: payload as unknown as Record<string, unknown> });
+    await withDatasetRecordWrite(ctx.client, source.id, async (validate, beforeWrite) => {
+      await validate(payload);
+      await beforeWrite();
+      await ctx.client.base.createDocument(COLLECTIONS.records, { id, data: payload as unknown as Record<string, unknown> });
+    });
   } catch (error) {
-    if (!isConflict(error)) throw error;
+    if (!isConflict(error) && !(error instanceof ApiError && error.code === 'record_already_exists')) throw error;
     const raced = await getDocumentOrNull<CapabilityRecord>(ctx.client, COLLECTIONS.records, id);
     if (raced?.data.datasetId !== source.id || raced.data.data.response_case_id !== value.response_case_id) throw error;
     return;
@@ -155,12 +159,15 @@ async function patchEvent(ctx: OperationContext, event: Awaited<ReturnType<typeo
   const { doc, source } = event;
   const now = clock();
   const data = { ...doc.data.data, ...values, updated_at: now };
-  await enforceDatasetContractOnWrite(ctx.client, source.id, data, { excludeRecordId: doc.id, existingData: doc.data.data });
   const next = { ...doc.data, updatedAt: now, data };
   try {
-    await ctx.client.base.updateDocument(COLLECTIONS.records, doc.id, {
-      data: next as unknown as Record<string, unknown>, ifVersion: doc.version,
-    });
+    await withDatasetRecordWrite(ctx.client, source.id, async (validate, beforeWrite) => {
+      await validate({ id: doc.id, data, existingData: doc.data.data });
+      await beforeWrite();
+      await ctx.client.base.setDocument(COLLECTIONS.records, doc.id, {
+        data: next as unknown as Record<string, unknown>, ifVersion: doc.version,
+      });
+    }, true);
   } catch (error) {
     if (isConflict(error)) throw apiError(409, 'version_conflict', 'the emergency event changed; reload before continuing');
     throw error;

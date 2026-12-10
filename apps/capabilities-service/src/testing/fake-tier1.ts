@@ -9,6 +9,7 @@
  */
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const FAKE_EMBED_DIM = 64;
 /** Tiny cross-language concept table so tests can check meaning-only matches. */
@@ -321,6 +322,7 @@ export class FakeTier1 {
   readonly queues = new Map<string, Json[]>();
   readonly topics = new Map<string, Array<{ id: string; payload: unknown }>>();
   readonly faststore = new Map<string, unknown>();
+  private readonly faststoreLocks = new Map<string, { token: string; expiresAt: number }>();
   readonly workflows = new Map<string, Workflow>();
   readonly credentials = new Map<string, {
     id: string; account_id: string; name: string; kind: string; secret: string;
@@ -413,6 +415,7 @@ export class FakeTier1 {
     this.queues.clear();
     this.topics.clear();
     this.faststore.clear();
+    this.faststoreLocks.clear();
     this.workflows.clear();
     this.credentials.clear();
     this.executions.length = 0;
@@ -1797,9 +1800,36 @@ export class FakeTier1 {
     this.json(res, 404, { error: 'not_found', path });
   }
 
-  private handleFaststore(method: string, path: string, body: any, res: ServerResponse): void {
+  private async handleFaststore(method: string, path: string, body: any, res: ServerResponse): Promise<void> {
     if (this.failFaststore) return this.json(res, 503, { error: 'faststore_unavailable' });
     if (path === '/v1/faststore/stats' && method === 'GET') return this.json(res, 200, { keys: this.faststore.size });
+    const lock = path.match(/^\/v1\/faststore\/locks\/([^/]+)\/(acquire|release|extend)$/);
+    if (lock && method === 'POST') {
+      const [, name, action] = lock;
+      const ttlSeconds = Number(body?.ttlSeconds ?? 30);
+      const deadline = Date.now() + Number(body?.waitMs ?? 0);
+      if (action === 'acquire') {
+        const token = String(body?.token || randomUUID());
+        do {
+          const held = this.faststoreLocks.get(name);
+          if (!held || Date.now() >= held.expiresAt) {
+            this.faststoreLocks.set(name, { token, expiresAt: Date.now() + ttlSeconds * 1000 });
+            return this.json(res, 200, { acquired: true, lock: name, token, ttlSeconds });
+          }
+          if (Date.now() >= deadline) break;
+          await delay(10);
+        } while (Date.now() < deadline);
+        return this.json(res, 200, { acquired: false, lock: name });
+      }
+      const held = this.faststoreLocks.get(name);
+      const owns = held?.token === body?.token && held !== undefined && held.expiresAt > Date.now();
+      if (action === 'release') {
+        if (owns) this.faststoreLocks.delete(name);
+        return this.json(res, 200, { released: owns });
+      }
+      if (owns) held.expiresAt = Date.now() + ttlSeconds * 1000;
+      return this.json(res, 200, { extended: owns });
+    }
     const increment = path.match(/^\/v1\/faststore\/keys\/(.+)\/incr$/);
     if (increment && method === 'POST') {
       const key = increment[1];

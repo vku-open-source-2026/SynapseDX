@@ -222,7 +222,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
       primaryKey: value?.primaryKey ?? '',
       foreignKeys: foreignKeyLines(value?.foreignKeys),
       protectedColumns: (value?.protectedColumns ?? []).join(', '),
-      enforceOnWrite: value ? value.enforceOnWrite === true : true,
+      enforceOnWrite: value?.enforceOnWrite !== false,
     });
   };
 
@@ -234,8 +234,8 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
       setSchemaError(uiCopy('Enter valid JSON.'));
       return;
     }
-    if (!isObject(schema) || !isObject(schema.properties) || Object.keys(schema.properties).length === 0) {
-      setSchemaError(uiCopy('Define at least one field in properties.'));
+    if (!isObject(schema) || !isObject(schema.properties)) {
+      setSchemaError(uiCopy('Define a properties object.'));
       return;
     }
     setSchemaError('');
@@ -418,8 +418,8 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                       {(value.protectedColumns ?? []).length > 0 ? (
                         <Pill tone="warn">{uiCopy("Protected:")}{" "} {(value.protectedColumns ?? []).join(', ')}</Pill>
                       ) : null}
-                      <Pill tone={value.enforceOnWrite ? 'ok' : 'neutral'}>
-                        {value.enforceOnWrite ? 'Table Protection ON' : 'Advisory only'}
+                      <Pill tone={value.enforceOnWrite !== false ? 'ok' : 'neutral'}>
+                        {uiCopy(value.enforceOnWrite !== false ? 'Enforced on write' : 'Advisory only')}
                       </Pill>
                     </div>
                   ) : null}
@@ -482,7 +482,7 @@ export function QualityModule({ datasetId }: { datasetId?: string }) {
                             checked={draft.enforceOnWrite}
                             onChange={event => setDraft({ ...draft, enforceOnWrite: event.target.checked })}
                           />
-                          {uiCopy("Bật rào chắn Table Protection (chặn ghi PK trùng / sai FK / sửa cột bảo vệ)")}
+                          {uiCopy('Enforce schema and constraints on write')}
                         </label>
                         {contractError && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{contractError}</p>}
                         <div className="flex justify-end">

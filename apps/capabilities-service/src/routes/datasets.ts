@@ -23,6 +23,7 @@ import {
   accessibleDataset, expectedVersion, readContext, requireVersionMatch, setVersionHeaders, writeContext,
 } from './shared';
 import { assertDatasetPublishable } from './data-insights';
+import { assertRecordReferencesPreserved, loadIncomingReferences, withDatasetContractLock } from '../dataset-contracts';
 
 function idempotencyTenant(principal: CallerPrincipal): string {
   return principal.tenantKey;
@@ -416,27 +417,34 @@ export function registerDatasetRoutes(app: Express, config: ServiceConfig): void
     const body = (req.body || {}) as Record<string, unknown>;
     const requestedVersion = expectedVersion(req, body);
     requireVersionMatch(requestedVersion, document.version, 'dataset');
-    const records = await listDatasetRecords(client, id);
     const purge = booleanParam(req.query.purgeRecords) === true;
-    if (records.length && !purge) {
-      throw apiError(409, 'dataset_not_empty', 'dataset still contains records; pass purgeRecords=true to cascade', { records: records.length });
-    }
-    if (purge) {
-      for (const record of records) {
-        try {
-          await client.base.deleteDocument(COLLECTIONS.records, record.id);
-        } catch (error) {
-          if (!(error instanceof SynapseOneError && error.status === 404)) throw error;
-        }
+    const records = await withDatasetContractLock(client, id, async verify => {
+      const rows = await listDatasetRecords(client, id);
+      if (rows.length && !purge) {
+        throw apiError(409, 'dataset_not_empty', 'dataset still contains records; pass purgeRecords=true to cascade', { records: rows.length });
       }
-      await removeAllRecordGeo(client, data, records.map((record) => record.id));
-    }
-    await revokeProjection(client, data);
-    try {
-      await client.base.deleteDocument(COLLECTIONS.datasets, id);
-    } catch (error) {
-      if (!(error instanceof SynapseOneError && error.status === 404)) throw error;
-    }
+      if (purge && rows.length) {
+        const references = await loadIncomingReferences(client, id);
+        for (const row of rows) await assertRecordReferencesPreserved(client, references, row, undefined, true);
+        for (const row of rows) {
+          try {
+            await verify();
+            await client.base.deleteDocument(COLLECTIONS.records, row.id, { ifVersion: row.version });
+          } catch (error) {
+            if (!(error instanceof SynapseOneError && error.status === 404)) throw error;
+          }
+        }
+        await removeAllRecordGeo(client, data, rows.map(row => row.id));
+      }
+      await revokeProjection(client, data);
+      try {
+        await verify();
+        await client.base.deleteDocument(COLLECTIONS.datasets, id, { ifVersion: document.version });
+      } catch (error) {
+        if (!(error instanceof SynapseOneError && error.status === 404)) throw error;
+      }
+      return rows;
+    });
     const event = buildEvent('dataset.deleted', {
       datasetId: id, version: data.schemaVersion, correlationId: correlationIdOf(req),
       payload: { recordsPurged: purge ? records.length : 0 },

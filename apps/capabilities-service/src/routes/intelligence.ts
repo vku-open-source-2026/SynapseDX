@@ -10,6 +10,7 @@ import { Express } from 'express';
 import { isAdmin } from '../auth';
 import { ServiceConfig } from '../config';
 import { ApiError, apiError } from '../errors';
+import { withDatasetRecordWrite } from '../dataset-contracts';
 import { handler } from '../http';
 import { runWorkspaceAssistant, type LookupAssistantPara } from '../workspace-assistant';
 import { OcrPage, recognizeImage } from '../ocr';
@@ -148,8 +149,12 @@ async function persistOcrRecord(client: SynapseOneClient, job: OcrJobRecord, ver
     provenance: { fileId: job.fileId, ocrJobId: job.id, jobVersion: version,
       pages: accepted.map(field => ({ field: field.name, page: field.page, bbox: field.bbox })) },
   };
-  if (prior) await client.base.updateDocument(COLLECTIONS.records, recordId, { data: record, ifVersion: prior.version });
-  else await client.base.createDocument(COLLECTIONS.records, { id: recordId, data: record });
+  await withDatasetRecordWrite(client, job.datasetId!, async (validate, beforeWrite) => {
+    await validate({ id: recordId, data: record.data, existingData: prior?.data.data });
+    await beforeWrite();
+    if (prior) await client.base.setDocument(COLLECTIONS.records, recordId, { data: record, ifVersion: prior.version });
+    else await client.base.createDocument(COLLECTIONS.records, { id: recordId, data: record });
+  }, Boolean(prior));
   return record;
 }
 

@@ -10,6 +10,8 @@ test("strict CSV supports BOM, escaped quotes and embedded newlines, and rejects
   for (const text of ['id,id\na,b', 'id,name\na', 'id,name\na,"broken', 'id,name\na,b"c', 'id,name\na,"b"c']) assert.throws(() => parseCsv(text));
   assert.equal(csvCell("=SUM(A1)"), '"\'=SUM(A1)"');
   assert.throws(() => mapCsv(parseCsv('id\na'), { columns: [{ column: "id", field: "__proto__.x" }] }));
+  assert.throws(() => mapCsv(parseCsv('id\na'), { columns: [{ column: "id", field: "id", type: "number", min: 2, max: 1 }] }), /range/);
+  assert.throws(() => mapCsv(parseCsv('id\na'), { columns: [{ column: "id", field: "meta" }, { column: "id", field: "meta.id" }] }), /Overlapping/);
 });
 
 test("native table files preview, import actual records with typed geometry, resume idempotently and generate downloadable artifacts", async () => {
@@ -19,6 +21,13 @@ test("native table files preview, import actual records with typed geometry, res
     await api(h, "/v1/capabilities/workspaces/members/member-1", { token: "admin-token", method: "PUT", body: { productRoles: { city: ["volunteer"] } } });
     const ds = await createDataset(h, { slug: "city-assets", public: false }, { token: "admin-token" });
     assert.equal(ds.status, 201);
+    const contract = await api(h, '/v1/capabilities/datasets/city-assets/contract', {
+      token: 'admin-token', method: 'POST', body: {
+        schema: { type: 'object', required: ['asset_code', 'name'], properties: { asset_code: { type: 'string' }, name: { type: 'string', minLength: 5 } } },
+        primaryKey: 'asset_code',
+      },
+    });
+    assert.equal(contract.status, 201, JSON.stringify(contract.body));
     const content = 'id,name,lat,lng\nA,Bridge,16,108\nB,Invalid,200,108\nC,Lamp,16.1,108.2\n';
     const file = await api(h, "/v1/capabilities/files", { token: "admin-token", method: "POST", headers, body: { filename: "assets.csv", contentType: "text/csv" } });
     const id = file.body.id;
@@ -33,7 +42,8 @@ test("native table files preview, import actual records with typed geometry, res
     const first = await run();
     assert.equal(first.status, 200, JSON.stringify(first.body)); assert.equal(first.body.imported, 1); assert.equal(first.body.invalid, 1); assert.equal(first.body.nextOffset, 2);
     const repeated = await run(); assert.equal(repeated.body.imported, 0); assert.equal(repeated.body.skipped, 1);
-    const last = await run({ ...request, offset: 2 }); assert.equal(last.body.imported, 1); assert.equal(last.body.nextOffset, undefined);
+    const last = await run({ ...request, offset: 2 }); assert.equal(last.body.imported, 0); assert.equal(last.body.nextOffset, undefined);
+    assert.match(last.body.errors[0].message, /name/);
     assert.equal((await run({ ...request, offset: 4 })).status, 400, "a resume offset beyond the file must not report negative processed rows");
     const record = await api(h, "/v1/capabilities/datasets/city-assets/records/A", { token: "admin-token" });
     assert.deepEqual(record.body.data.geometry, { type: "Point", coordinates: [108, 16] });

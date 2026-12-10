@@ -161,7 +161,7 @@ test('dataset schema editor opens the selected contract and preserves its metada
     foreignKeys: [{ field: 'asset_id', targetDatasetId: 'city-assets', targetField: 'id' }],
     protectedColumns: ['id'],
   };
-  let current = { version: 3, schema: initialSchema, ...metadata };
+  let current = { version: 3, schema: initialSchema, enforceOnWrite: false, ...metadata };
   const writes = [];
   await page.route('**/v1/capabilities/datasets/city-incidents/contract', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { contract: current } });
@@ -188,7 +188,7 @@ test('dataset schema editor opens the selected contract and preserves its metada
   await expect(schema).toHaveValue(JSON.stringify(initialSchema, null, 2));
   const foreignKeys = page.getByRole('textbox', { name: 'Foreign keys (field:dataset:targetField per line)' });
   await expect(foreignKeys).toHaveValue('asset_id:city-assets:id');
-  await expect(page.getByRole('checkbox', { name: /Table Protection/ })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Enforce schema and constraints on write' })).not.toBeChecked();
 
   await schema.fill('{invalid');
   await save.click();

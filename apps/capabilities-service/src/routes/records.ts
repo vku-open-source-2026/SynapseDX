@@ -20,73 +20,13 @@ import {
 import {
   extractRecordGeometry, removeRecordGeo, syncRecordGeo, syncRecordsGeoBatch,
 } from '../spatial';
-import { validateFormValues } from '../form-schema';
+import {
+  assertRecordReferencesPreserved, loadIncomingReferences, withDatasetContractLock, withDatasetRecordWrite,
+} from '../dataset-contracts';
 import {
   accessibleDataset, canReadRecordDrafts, expectedVersion, publishedRowFilter, readContext,
   requireVersionMatch, setVersionHeaders, writeContext,
 } from './shared';
-
-export async function enforceDatasetContractOnWrite(
-  client: import('@synapseone/sdk').SynapseOneClient,
-  datasetId: string,
-  data: Record<string, unknown>,
-  options: { excludeRecordId?: string; existingData?: Record<string, unknown> } = {},
-): Promise<void> {
-  const contracts = await queryDocuments<any>(client, COLLECTIONS.contracts, {
-    where: { datasetId }, orderBy: { field: 'version', direction: 'desc' }, limit: 1,
-  });
-  const contract = contracts.items[0]?.data;
-  if (!contract || !contract.enforceOnWrite) return;
-
-  if (contract.schema && typeof contract.schema === 'object') {
-    const errors = validateFormValues({ type: 'object', properties: {}, ...contract.schema }, data as Record<string, any>);
-    if (errors.length) {
-      throw apiError(422, 'contract_validation_failed', errors[0], { errors, contractVersion: contract.version });
-    }
-  }
-
-  if (options.existingData && Array.isArray(contract.protectedColumns)) {
-    for (const col of contract.protectedColumns) {
-      const key = String(col);
-      if (key in options.existingData && JSON.stringify(options.existingData[key]) !== JSON.stringify(data[key])) {
-        throw apiError(403, 'protected_column_immutable', `protected column '${key}' cannot be modified once committed`, { field: key });
-      }
-    }
-  }
-
-  if (contract.primaryKey && data[contract.primaryKey] !== undefined && data[contract.primaryKey] !== null && data[contract.primaryKey] !== '') {
-    const pkVal = String(data[contract.primaryKey]);
-    const peers = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
-      where: { datasetId }, limit: 1000,
-    });
-    const clash = peers.items.find((item) => item.id !== options.excludeRecordId && String(item.data.data?.[contract.primaryKey]) === pkVal);
-    if (clash) {
-      throw apiError(409, 'duplicate_primary_key', `primary key '${contract.primaryKey}' value '${pkVal}' already exists`, {
-        field: contract.primaryKey, value: pkVal,
-      });
-    }
-  }
-
-  if (Array.isArray(contract.foreignKeys)) {
-    for (const fk of contract.foreignKeys) {
-      const rawVal = data[fk.field];
-      if (rawVal === undefined || rawVal === null || rawVal === '') continue;
-      const needle = String(rawVal);
-      const targetField = fk.targetField || 'id';
-      const targets = await queryDocuments<CapabilityRecord>(client, COLLECTIONS.records, {
-        where: { datasetId: fk.targetDatasetId }, limit: 1000,
-      });
-      const found = targets.items.some((item) =>
-        targetField === 'id' ? item.id === needle : String(item.data.data?.[targetField] ?? '') === needle,
-      );
-      if (!found) {
-        throw apiError(422, 'foreign_key_violation', `foreign key '${fk.field}' references missing ${fk.targetDatasetId}.${targetField} '${needle}'`, {
-          field: fk.field, targetDatasetId: fk.targetDatasetId, targetField, value: needle,
-        });
-      }
-    }
-  }
-}
 
 export interface RecordResponse {
   id: string;
@@ -349,13 +289,41 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
       }
 
       const savedByIndex = new Map<number, StoredDocument<CapabilityRecord>>();
-      if (prepared.length) {
+      if (prepared.length) await withDatasetRecordWrite(client, datasetId, async (validate, beforeWrite) => {
+        const accepted: typeof prepared = [];
+        const ids = new Set<string>();
+        const keys = new Set<string | number | boolean>();
+        for (let start = 0; start < prepared.length; start += 6) {
+          const wave = prepared.slice(start, start + 6);
+          const results = await Promise.allSettled(wave.map(entry => validate(entry.record)));
+          for (const [index, result] of results.entries()) {
+            const entry = wave[index];
+            if (result.status === 'rejected') {
+              const error: unknown = result.reason;
+              if (!(error instanceof ApiError) || error.status >= 500) throw error;
+              errors.push({ index: entry.index, code: error.code, message: error.message });
+              continue;
+            }
+            const key = result.value;
+            if (ids.has(entry.record.id)) {
+              errors.push({ index: entry.index, code: 'record_already_exists', message: 'record already exists' });
+            } else if (key !== undefined && keys.has(key)) {
+              errors.push({ index: entry.index, code: 'duplicate_primary_key', message: 'primary key already exists in this batch' });
+            } else {
+              ids.add(entry.record.id);
+              if (key !== undefined) keys.add(key);
+              accepted.push(entry);
+            }
+          }
+        }
+        if (!accepted.length) return;
+        await beforeWrite();
         // One Base batch instead of one HTTP request per record. The old loop
         // was the dominant cost of large CSV imports (and could exceed the
         // gateway timeout before the first projection was built).
         const batch = await client.base.batch(
           COLLECTIONS.records,
-          prepared.map((entry) => ({
+          accepted.map((entry) => ({
             op: 'create',
             id: entry.record.id,
             data: entry.record as unknown as Record<string, unknown>,
@@ -363,7 +331,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
         );
         for (const result of batch.results || []) {
           const index = Number(result.index);
-          const entry = prepared[index];
+          const entry = accepted[index];
           if (!entry) continue;
           if (!result.ok) {
             const message = String(result.message || '');
@@ -384,7 +352,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
           savedByIndex.set(index, saved);
           datasetVersion = Math.max(datasetVersion, saved.version);
         }
-      }
+      });
 
       const created: RecordResponse[] = [];
       for (const entry of prepared) {
@@ -437,6 +405,7 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
         if (delivered.some((ok) => !ok)) pendingEvents = true;
       }
 
+      errors.sort((left, right) => left.index - right.index);
       const response = { created, errors, total: created.length };
       await recordAudit(client, config, {
         actor: principal.subject, tenant: principal.tenantKey, action: 'record.bulk_create',
@@ -461,7 +430,6 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     requireEditableProjection(dataset);
     const body = (req.body || {}) as Record<string, unknown>;
     const data = requireData(body);
-    await enforceDatasetContractOnWrite(client, datasetId, data);
     const extracted = dataset.geo ? extractRecordGeometry(data, dataset.geo.field) : {};
     if (extracted.error) throw apiError(400, 'invalid_geometry', extracted.error);
     const publish = publishFlag(body);
@@ -484,8 +452,12 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
       };
       let saved: StoredDocument<CapabilityRecord>;
       try {
-        const document = await client.base.createDocument(COLLECTIONS.records, {
-          id, data: record as unknown as Record<string, unknown>,
+        const document = await withDatasetRecordWrite(client, datasetId, async (validate, beforeWrite) => {
+          await validate(record);
+          await beforeWrite();
+          return client.base.createDocument(COLLECTIONS.records, {
+            id, data: record as unknown as Record<string, unknown>,
+          });
         });
         saved = { id: document.id, version: document.version, data: document.data as unknown as CapabilityRecord };
       } catch (error) {
@@ -562,10 +534,14 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
         updatedAt: now,
         ...(publish !== undefined ? { published: publish } : {}),
       };
-      const savedDoc = await client.base.updateDocument(COLLECTIONS.records, document.id, {
-        data: updated as unknown as Record<string, unknown>,
-        ifVersion: requestedVersion ?? document.version,
-      }).catch((error: unknown) => {
+      const savedDoc = await withDatasetRecordWrite(client, datasetId, async (validate, beforeWrite) => {
+        await validate({ id: document.id, data, existingData: old.data });
+        await beforeWrite();
+        return client.base.setDocument(COLLECTIONS.records, document.id, {
+          data: updated as unknown as Record<string, unknown>,
+          ifVersion: requestedVersion ?? document.version,
+        });
+      }, true).catch((error: unknown) => {
         if (error instanceof SynapseOneError && error.status === 409) {
           throw apiError(409, 'version_conflict', 'the record was modified by another request');
         }
@@ -613,8 +589,11 @@ export function registerRecordRoutes(app: Express, config: ServiceConfig): void 
     requireVersionMatch(requestedVersion, document.version, 'record');
     const wasPublished = isRecordPublished(dataset, document.data);
     try {
-      await client.base.deleteDocument(COLLECTIONS.records, document.id, {
-        ...(requestedVersion ? { ifVersion: requestedVersion } : {}),
+      await withDatasetContractLock(client, dataset.id, async verify => {
+        const references = await loadIncomingReferences(client, dataset.id);
+        await assertRecordReferencesPreserved(client, references, document);
+        await verify();
+        await client.base.deleteDocument(COLLECTIONS.records, document.id, { ifVersion: document.version });
       });
     } catch (error) {
       if (error instanceof SynapseOneError && error.status === 404) throw apiError(404, 'record_not_found', 'record not found');
@@ -680,18 +659,24 @@ export async function purgeExpiredRecords(
   const records = await listDatasetRecords(client, dataset.id);
   let purged = 0;
   let projectionDirty = false;
-  for (const record of records) {
-    const created = Date.parse(record.data.createdAt);
-    if (!Number.isFinite(created) || created >= cutoffMs) continue;
-    try {
-      await client.base.deleteDocument(COLLECTIONS.records, record.id);
-      purged += 1;
-      await removeRecordGeo(client, dataset, record.id);
-      if (isRecordPublished(dataset, record.data)) projectionDirty = true;
-    } catch (error) {
-      if (!(error instanceof SynapseOneError && error.status === 404)) throw error;
+  await withDatasetContractLock(client, dataset.id, async verify => {
+    const references = await loadIncomingReferences(client, dataset.id);
+    for (const record of records) {
+      const created = Date.parse(record.data.createdAt);
+      if (!Number.isFinite(created) || created >= cutoffMs) continue;
+      try {
+        await assertRecordReferencesPreserved(client, references, record);
+        await verify();
+        await client.base.deleteDocument(COLLECTIONS.records, record.id, { ifVersion: record.version });
+        purged += 1;
+        await removeRecordGeo(client, dataset, record.id);
+        if (isRecordPublished(dataset, record.data)) projectionDirty = true;
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'record_referenced') continue;
+        if (!(error instanceof SynapseOneError && [404, 409].includes(error.status ?? 0))) throw error;
+      }
     }
-  }
+  });
   if (projectionDirty && dataset.status === 'published') {
     await rebuildProjection(client, dataset, undefined, { correlationId });
   }
