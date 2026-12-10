@@ -22,6 +22,7 @@ export const Route = createFileRoute('/admin/modules')({
     ...paraSearch(search),
     ...(search.product === 'city' || search.product === 'sos' ? { product: search.product as 'city' | 'sos' } : {}),
     module: typeof search.module === 'string' && search.module.length > 0 ? search.module : undefined,
+    ...(typeof search.dataset === 'string' && search.dataset.length > 0 ? { dataset: search.dataset } : {}),
   }),
   component: ModulesRoute,
 });

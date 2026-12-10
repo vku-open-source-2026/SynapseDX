@@ -427,7 +427,7 @@ fallback rules. SDK: `dx.plans.*`.
 | POST/GET | `/v1/capabilities/dashboards` | Widget layout + shared filters. |
 | POST | `/v1/capabilities/dashboards/:id/share` | Stable share link id. |
 | GET | `/v1/capabilities/dashboards/:id/data` | Runs every widget with the same filters. |
-| POST | `/v1/capabilities/datasets/:id/contract` | Schema/semantic types/owner/SLA/license + compatibility check. |
+| POST | `/v1/capabilities/datasets/:id/contract` | Creates a version with schema, semantic types, owner, SLA, license and compatibility checks. Optional `ifVersion` checks the current contract version (`0` for a new contract). A stale save returns `409 version_conflict`. |
 | GET | `/v1/capabilities/datasets/:id/contract` | Current contract and history. |
 | PUT | `/v1/capabilities/datasets/:id/quality/rules` | Required/unique/range/regex/freshness + publication gate. |
 | POST/GET | `/v1/capabilities/datasets/:id/quality[/run]` | Run and inspect quality results. |

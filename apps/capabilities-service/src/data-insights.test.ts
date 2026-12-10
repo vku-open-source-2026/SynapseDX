@@ -46,6 +46,33 @@ test('contracts reject incompatible schema changes unless a migration is recorde
   }
 });
 
+test('a dataset contract version can be saved by only one editor', async () => {
+  const harness = await startHarness();
+  try {
+    const dataset = await createDataset(harness, { slug: 'contract-concurrency', public: false });
+    assert.equal(dataset.status, 201);
+    const path = `/v1/capabilities/datasets/${dataset.body.id}/contract`;
+    const schema = { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] };
+    const save = (ifVersion: number, title: string) => api(harness, path, {
+      method: 'POST', token: 'user-token', body: { schema: { ...schema, title }, ifVersion },
+    });
+    const first = await save(0, 'Initial schema');
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const results = await Promise.all([save(1, 'First editor'), save(1, 'Second editor')]);
+    assert.deepEqual(results.map(response => response.status).sort(), [201, 409]);
+    const conflict = results.find(response => response.status === 409);
+    assert.equal(conflict?.body.error.code, 'version_conflict');
+    const winner = results.find(response => response.status === 201);
+    const retry = await save(1, winner?.body.contract.schema.title);
+    assert.equal(retry.status, 409);
+    const current = await api(harness, path, { token: 'user-token' });
+    assert.equal(current.body.contract.schema.title, winner?.body.contract.schema.title);
+    assert.deepEqual(current.body.versions.map((contract: { version: number }) => contract.version), [2, 1]);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('quality rules run over records and block publication when configured (#40)', async () => {
   const harness = await startHarness();
   try {

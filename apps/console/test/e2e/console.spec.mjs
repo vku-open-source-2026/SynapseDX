@@ -142,6 +142,100 @@ test('public visitor sees the catalog but no management navigation', async ({ pa
   await expect(page.locator('[data-nav]')).toHaveCount(0);
 });
 
+test('dataset schema editor opens the selected contract and preserves its metadata', async ({ page }) => {
+  await openAs(page, 'admin', '/admin/datasets');
+  const initialSchema = {
+    type: 'object',
+    properties: { id: { type: 'string' }, asset_id: { type: 'string' } },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  const metadata = {
+    compatibility: 'backward',
+    license: 'PDDL-1.0',
+    semanticTypes: { id: 'identifier' },
+    owner: 'City operations',
+    sla: '24h',
+    retentionDays: 120,
+    primaryKey: 'id',
+    foreignKeys: [{ field: 'asset_id', targetDatasetId: 'city-assets', targetField: 'id' }],
+    protectedColumns: ['id'],
+  };
+  let current = { version: 3, schema: initialSchema, ...metadata };
+  const writes = [];
+  await page.route('**/v1/capabilities/datasets/city-incidents/contract', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { contract: current } });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (!body.schema.properties.id) {
+      return route.fulfill({ status: 409, json: { error: {
+        code: 'incompatible_schema',
+        message: 'The required field id was removed.',
+      } } });
+    }
+    current = { ...body, version: 4 };
+    return route.fulfill({ status: 201, json: { contract: current } });
+  });
+  await page.route('**/v1/capabilities/datasets/city-incidents/quality', route =>
+    route.fulfill({ json: { rules: null, latest: null } }));
+
+  await page.getByRole('row', { name: /City incidents/ }).getByRole('link', { name: 'Schema', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Select dataset for quality check' })).toHaveValue('city-incidents');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Edit schema' }).click();
+  const schema = page.getByRole('textbox', { name: 'JSON Schema' });
+  const save = page.getByRole('button', { name: 'Save schema' });
+  await expect(schema).toHaveValue(JSON.stringify(initialSchema, null, 2));
+  const foreignKeys = page.getByRole('textbox', { name: 'Foreign keys (field:dataset:targetField per line)' });
+  await expect(foreignKeys).toHaveValue('asset_id:city-assets:id');
+  await expect(page.getByRole('checkbox', { name: /Table Protection/ })).not.toBeChecked();
+
+  await schema.fill('{invalid');
+  await save.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Enter valid JSON.' })).toBeVisible();
+  await expect(schema).toBeFocused();
+  expect(writes).toEqual([]);
+
+  const incompatible = JSON.stringify({ type: 'object', properties: { asset_id: { type: 'string' } } });
+  await schema.fill(incompatible);
+  await save.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The required field id was removed.' })).toBeVisible();
+  await expect(schema).toHaveValue(incompatible);
+  await foreignKeys.fill('asset_id:city-assets:asset_code');
+  const updatedSchema = { ...initialSchema, properties: { ...initialSchema.properties, note: { type: 'string' } } };
+  await schema.fill(JSON.stringify(updatedSchema));
+  await save.click();
+  await expect(page.getByRole('heading', { name: 'v4 · backward' })).toBeVisible();
+  await expect(schema).toHaveCount(0);
+  expect(writes[1]).toEqual({
+    ...metadata,
+    ifVersion: 3,
+    schema: updatedSchema,
+    enforceOnWrite: false,
+    foreignKeys: [{ field: 'asset_id', targetDatasetId: 'city-assets', targetField: 'asset_code' }],
+  });
+});
+
+test('dataset schema editor can create the first contract', async ({ page }) => {
+  await openAs(page, 'admin', '/admin/datasets');
+  const schema = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] };
+  await page.route('**/v1/capabilities/datasets/city-assets/contract', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { contract: null } });
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ ifVersion: 0, schema, enforceOnWrite: true });
+    return route.fulfill({ status: 201, json: { contract: { ...body, version: 1, compatibility: 'backward' } } });
+  });
+  await page.route('**/v1/capabilities/datasets/city-assets/quality', route =>
+    route.fulfill({ json: { rules: null, latest: null } }));
+  await page.getByRole('row', { name: /City assets/ }).getByRole('link', { name: 'Schema', exact: true }).click();
+  await page.getByRole('button', { name: 'Create schema' }).click();
+  const editor = page.getByRole('textbox', { name: 'JSON Schema' });
+  await expect(editor).toHaveValue(JSON.stringify({ type: 'object', properties: {} }, null, 2));
+  await editor.fill(JSON.stringify(schema));
+  await page.getByRole('button', { name: 'Save schema' }).click();
+  await expect(page.getByRole('heading', { name: 'v1 · backward' })).toBeVisible();
+});
+
 test('City workspace opens the SynapseCity sign-in and keeps its destination', async ({ page }) => {
   const destination = '/workspace?product=city&page=city-iot-network';
   const cityAdmin = { ...contexts.operator, roles: ['viewer'], isOrganizationAdmin: false };

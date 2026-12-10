@@ -6,6 +6,9 @@ Keep a Changelog format and version tags use Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **Dataset schema editor.** Open a dataset’s schema from the catalog and save
+  a new contract version with its JSON Schema, keys, and protected columns.
+  The editor preserves existing contract metadata and detects stale saves.
 - **Platform as Code manifest.** Manage the default Base collections, Queue,
   and Stream topic in `infra/platform/synapsedx.json`. Download the manifest
   from the Admin Console or preview and apply it with SynapseOne CLI 0.14.0.

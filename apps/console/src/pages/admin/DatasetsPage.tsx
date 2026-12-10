@@ -563,11 +563,11 @@ export function DatasetsPage() {
                       ) : null}
                       <Link
                         to="/admin/modules"
-                        search={{ module: undefined } as never}
+                        search={{ module: undefined, dataset: dataset.slug || dataset.id }}
                         hash="quality"
                         className="inline-flex min-h-7 items-center px-2 py-1 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
                       >
-                        PK/FK
+                        Schema
                       </Link>
                       <Link
                         to="/admin/audit"

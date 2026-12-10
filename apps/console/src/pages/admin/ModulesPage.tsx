@@ -143,6 +143,7 @@ export function ModulesPage() {
     return () => setWorkspaceAppHeaderOverride(null);
   }, []);
   const entry = MODULE_CATALOG.find((item) => item.id === active);
+  const datasetId = entry?.id === 'quality' ? routeSearch.dataset : undefined;
   const needle = search.trim().toLowerCase();
   const builderProduct = targetApp === 'org' ? 'dx' : targetApp;
   const visibleLanes = laneFilter ? [laneFilter] : LANE_ORDER;
@@ -273,7 +274,12 @@ export function ModulesPage() {
             ))}
           </nav>
           <Card className="p-5">
-            <CapabilityModule key={`${targetApp}:${entry.id}`} module={entry.id} product={builderProduct} />
+            <CapabilityModule
+              key={JSON.stringify([targetApp, entry.id, datasetId])}
+              module={entry.id}
+              product={builderProduct}
+              datasetId={datasetId}
+            />
           </Card>
         </>
       ) : (

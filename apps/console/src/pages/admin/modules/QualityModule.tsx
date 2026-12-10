@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 /** Data quality lane: dataset selector, contracts, rules editor and live quality gate runs. */
 import { useWorkspaceText } from "../../../lib/workspace-copy";
-import { useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play, Plus, ShieldCheck, Loader2, Trash2 } from 'lucide-react';
@@ -22,25 +22,51 @@ import {
 } from '../../../components/ui';
 import { previewJson, relativeTime } from '../../../lib/format';
 import { api } from '../../../lib/api';
+import { fetchAllDatasets } from '../../../lib/datasets';
+import { ApiError, formatApiError } from '../../../lib/httpClient';
+import { can } from '../../../lib/rbac';
+import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
-import type { DatasetDto } from '../../../types';
 
 interface ForeignKeyRef {
   field: string;
-  refDatasetId: string;
-  refField: string;
+  targetDatasetId: string;
+  targetField?: string;
 }
 
 interface Contract {
-  version?: string | number;
+  version: number;
   compatibility?: string;
   license?: string;
+  semanticTypes?: Record<string, string>;
+  owner?: string;
+  sla?: string;
+  retentionDays?: number;
   primaryKey?: string;
   foreignKeys?: ForeignKeyRef[];
   enforceOnWrite?: boolean;
   protectedColumns?: string[];
   schema?: Record<string, unknown>;
 }
+interface ContractDraft {
+  base: Contract | null;
+  schema: string;
+  primaryKey: string;
+  foreignKeys: string;
+  protectedColumns: string;
+  enforceOnWrite: boolean;
+}
+
+function foreignKeyLines(keys: ForeignKeyRef[] = []) {
+  return keys.map(({ field, targetDatasetId, targetField }) =>
+    [field, targetDatasetId, targetField].filter(Boolean).join(':'),
+  ).join('\n');
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 interface QualityRule {
   name?: string;
   type: 'required' | 'unique' | 'range' | 'regex' | 'freshness';
@@ -71,10 +97,11 @@ interface QualityPayload {
   runs?: QualityRun[];
 }
 
-export function QualityModule() {
+export function QualityModule({ datasetId }: { datasetId?: string }) {
   const uiCopy = useWorkspaceText();
   const queryClient = useQueryClient();
   const push = useToastStore((state) => state.push);
+  const context = useAuthStore(state => state.context);
   const [selectedSlug, setSelectedSlug] = useState('');
   const [runBusy, setRunBusy] = useState(false);
   const [ruleBusy, setRuleBusy] = useState(false);
@@ -83,24 +110,28 @@ export function QualityModule() {
   const [newRulePattern, setNewRulePattern] = useState('');
   const [newRuleMin, setNewRuleMin] = useState('');
   const [newRuleMax, setNewRuleMax] = useState('');
-  const [contractOpen, setContractOpen] = useState(false);
+  const [draft, setDraft] = useState<ContractDraft | null>(null);
   const [contractBusy, setContractBusy] = useState(false);
-  const [pkField, setPkField] = useState('');
-  const [fkLines, setFkLines] = useState('');
-  const [protectedColsText, setProtectedColsText] = useState('');
-  const [enforceOnWrite, setEnforceOnWrite] = useState(true);
+  const [schemaError, setSchemaError] = useState('');
+  const [contractError, setContractError] = useState('');
+  const schemaHelpId = useId();
+  const schemaInput = useRef<HTMLTextAreaElement>(null);
 
   const datasets = useQuery({
     queryKey: ['datasets', 'quality-all'],
-    queryFn: () => api.get<DatasetDto[]>('/v1/capabilities/datasets?limit=200'),
+    queryFn: () => fetchAllDatasets(),
     retry: false,
   });
 
   const datasetList = datasets.data ?? [];
-  const activeDataset =
-    datasetList.find((d) => (d.slug || d.id) === selectedSlug) ?? datasetList[0];
+  const requestedDataset = selectedSlug || datasetId;
+  const activeDataset = requestedDataset
+    ? datasetList.find(d => (d.slug || d.id) === requestedDataset)
+    : datasetList[0];
   const rawSlug = activeDataset ? activeDataset.slug || activeDataset.id : '';
   const slug = rawSlug ? encodeURIComponent(rawSlug) : '';
+  const canEditContract = can(context, 'datasets:write') &&
+    (!/^(city|sos)-/.test(rawSlug) || context?.isOrganizationAdmin === true);
 
   const contract = useQuery({
     queryKey: ['contract', slug],
@@ -177,52 +208,89 @@ export function QualityModule() {
     setNewRuleMax('');
   };
 
+  const closeContractEditor = () => {
+    setDraft(null);
+    setSchemaError('');
+    setContractError('');
+  };
+
   const openContractEditor = () => {
-    setPkField(value?.primaryKey ?? '');
-    setFkLines(
-      (value?.foreignKeys ?? [])
-        .map((fk) => `${fk.field}:${fk.refDatasetId}:${fk.refField}`)
-        .join('\n'),
-    );
-    setProtectedColsText((value?.protectedColumns ?? []).join(', '));
-    setEnforceOnWrite(value?.enforceOnWrite !== false);
-    setContractOpen((prev) => !prev);
+    if (!contract.isSuccess || !canEditContract) return;
+    setDraft({
+      base: value ?? null,
+      schema: JSON.stringify(value?.schema ?? { type: 'object', properties: {} }, null, 2),
+      primaryKey: value?.primaryKey ?? '',
+      foreignKeys: foreignKeyLines(value?.foreignKeys),
+      protectedColumns: (value?.protectedColumns ?? []).join(', '),
+      enforceOnWrite: value ? value.enforceOnWrite === true : true,
+    });
+  };
+
+  const validateSchema = (text: string) => {
+    let schema: unknown;
+    try {
+      schema = JSON.parse(text);
+    } catch {
+      setSchemaError(uiCopy('Enter valid JSON.'));
+      return;
+    }
+    if (!isObject(schema) || !isObject(schema.properties) || Object.keys(schema.properties).length === 0) {
+      setSchemaError(uiCopy('Define at least one field in properties.'));
+      return;
+    }
+    setSchemaError('');
+    return schema;
   };
 
   const saveContract = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!slug || contractBusy) return;
+    if (!slug || !draft || contractBusy || !canEditContract) return;
+    setContractError('');
+    const schema = validateSchema(draft.schema);
+    if (!schema) {
+      schemaInput.current?.focus();
+      return;
+    }
+
+    let foreignKeys = draft.base?.foreignKeys ?? [];
+    if (draft.foreignKeys !== foreignKeyLines(foreignKeys)) {
+      foreignKeys = [];
+      for (const line of draft.foreignKeys.split(/\r?\n/).filter(line => line.trim())) {
+        const [field, targetDatasetId, targetField, ...extra] = line.split(':').map(part => part.trim());
+        if (!field || !targetDatasetId || extra.length) {
+          setContractError(uiCopy('Enter foreign keys as field:dataset:targetField, one per line.'));
+          return;
+        }
+        foreignKeys.push({ field, targetDatasetId, ...(targetField ? { targetField } : {}) });
+      }
+    }
     setContractBusy(true);
     try {
-      const foreignKeys: ForeignKeyRef[] = fkLines
-        .split(/\r?\n/)
-        .map((line) => line.split(':').map((s) => s.trim()))
-        .filter((parts) => parts[0] && parts[1])
-        .map((parts) => ({
-          field: parts[0],
-          refDatasetId: parts[1],
-          refField: parts[2] || 'id',
-        }));
-      const protectedColumns = protectedColsText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await api.post(`/v1/capabilities/datasets/${slug}/contract`, {
-        version: value?.version ?? '1.0.0',
-        compatibility: value?.compatibility ?? 'BACKWARD',
-        license: value?.license ?? 'Apache-2.0',
-        ...(pkField.trim() ? { primaryKey: pkField.trim() } : {}),
+      const base = draft.base;
+      const { contract: saved } = await api.post<{ contract: Contract }>(`/v1/capabilities/datasets/${slug}/contract`, {
+        ifVersion: base?.version ?? 0,
+        schema,
+        compatibility: base?.compatibility,
+        license: base?.license,
+        semanticTypes: base?.semanticTypes,
+        owner: base?.owner,
+        sla: base?.sla,
+        retentionDays: base?.retentionDays,
+        primaryKey: draft.primaryKey.trim() || undefined,
         foreignKeys,
-        protectedColumns,
-        enforceOnWrite,
-        schema: value?.schema ?? { type: 'object', properties: {} },
+        protectedColumns: draft.protectedColumns.split(',').map(column => column.trim()).filter(Boolean),
+        enforceOnWrite: draft.enforceOnWrite,
       });
-      void queryClient.invalidateQueries({ queryKey: ['contract', slug] });
+      await queryClient.cancelQueries({ queryKey: ['contract', slug] });
+      queryClient.setQueryData(['contract', slug], { contract: saved });
       void queryClient.invalidateQueries({ queryKey: ['datasets'] });
-      setContractOpen(false);
-      push('Đã cập nhật hợp đồng PK/FK & Table Protection.');
+      closeContractEditor();
+      push(uiCopy('Dataset schema saved.'));
     } catch (failure) {
-      push((failure as Error)?.message || 'Không thể lưu hợp đồng dữ liệu.', 'bad');
+      if (failure instanceof ApiError && failure.code === 'version_conflict') {
+        void queryClient.invalidateQueries({ queryKey: ['contract', slug] });
+      }
+      setContractError(formatApiError(failure, uiCopy('Could not save the dataset schema.')));
     } finally {
       setContractBusy(false);
     }
@@ -260,8 +328,10 @@ export function QualityModule() {
         <div className="h-32 animate-pulse rounded-2xl bg-slate-100" />
       ) : !activeDataset ? (
         <EmptyState
-          title={uiCopy("No dataset yet")}
-          message={uiCopy("Create a dataset before contracts and quality rules can run.")}
+          title={requestedDataset ? uiCopy('Dataset unavailable') : uiCopy('No dataset yet')}
+          message={requestedDataset
+            ? uiCopy('Choose an available dataset from the catalog.')
+            : uiCopy('Create a dataset before contracts and quality rules can run.')}
           action={
             <Link
               to="/admin/datasets"
@@ -278,9 +348,13 @@ export function QualityModule() {
               <span>{uiCopy("Dataset kiểm tra:")}</span>
               <select
                 aria-label={uiCopy("Chọn dataset kiểm tra chất lượng")}
-                className={`${selectClassName} min-w-60 max-w-md`}
+                className={`${selectClassName} min-w-0 max-w-md`}
                 value={rawSlug}
-                onChange={(e) => setSelectedSlug(e.target.value)}
+                disabled={contractBusy}
+                onChange={(e) => {
+                  closeContractEditor();
+                  setSelectedSlug(e.target.value);
+                }}
               >
                 {datasetList.map((ds) => {
                   const key = ds.slug || ds.id;
@@ -299,7 +373,7 @@ export function QualityModule() {
           </Card>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card className="p-5">
+            <Card className="min-w-0 p-4 sm:p-5">
               <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">{uiCopy("Contract")}</p>
               {contract.isError ? (
                 <>
@@ -315,23 +389,30 @@ export function QualityModule() {
                 <>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-dx-fg">
-                      {value ? `v${value.version ?? 1} · ${value.compatibility || 'n/a'}` : 'No contract'}
+                      {value ? `v${value.version} · ${value.compatibility || 'n/a'}` : uiCopy('No contract')}
                     </h3>
-                    <Button variant="ghost" onClick={openContractEditor}>
-                      {contractOpen ? 'Đóng cấu hình' : 'Cấu hình PK / FK & Bảo vệ cột'}
-                    </Button>
+                    {canEditContract && (
+                      <Button
+                        variant="ghost"
+                        disabled={!contract.isSuccess || contractBusy}
+                        aria-expanded={Boolean(draft)}
+                        onClick={draft ? closeContractEditor : openContractEditor}
+                      >
+                        {uiCopy(draft ? 'Cancel' : value ? 'Edit schema' : 'Create schema')}
+                      </Button>
+                    )}
                   </div>
                   <p className="mt-1 text-sm text-slate-500">
                     {value
                       ? `${fieldCount} fields · license ${value.license || '—'}${value.primaryKey ? ` · PK: ${value.primaryKey}` : ''}${value.foreignKeys?.length ? ` · ${value.foreignKeys.length} FK` : ''}`
-                      : 'Publish a contract to pin PK, FK, protected columns, owner and SLA.'}
+                      : uiCopy('Create a schema to define fields and constraints for this dataset.')}
                   </p>
                   {value ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {value.primaryKey ? <Pill tone="ok">{uiCopy("PK:")}{" "} {value.primaryKey}</Pill> : null}
                       {(value.foreignKeys ?? []).map((fk) => (
-                        <Pill key={`${fk.field}-${fk.refDatasetId}`} tone="neutral">
-                          {uiCopy("FK:")}{" "} {fk.field} → {fk.refDatasetId}.{fk.refField}
+                        <Pill key={`${fk.field}-${fk.targetDatasetId}-${fk.targetField ?? 'id'}`} tone="neutral">
+                          {uiCopy("FK:")}{" "} {fk.field} → {fk.targetDatasetId}.{fk.targetField ?? 'id'}
                         </Pill>
                       ))}
                       {(value.protectedColumns ?? []).length > 0 ? (
@@ -342,49 +423,77 @@ export function QualityModule() {
                       </Pill>
                     </div>
                   ) : null}
-                  {contractOpen ? (
-                    <form onSubmit={saveContract} className="mt-3 space-y-2.5 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
-                      <Field label={uiCopy("Khóa chính (Primary Key field)")}>
-                        <input
-                          className={`${inputClassName} text-xs`}
-                          value={pkField}
-                          onChange={(e) => setPkField(e.target.value)}
-                          placeholder={uiCopy("vd: asset_code hoặc code")}
-                        />
-                      </Field>
-                      <Field label={uiCopy("Khóa ngoại (mỗi dòng: field:refDatasetId:refField)")}>
-                        <textarea
-                          rows={2}
-                          className={`${inputClassName} font-mono text-xs`}
-                          value={fkLines}
-                          onChange={(e) => setFkLines(e.target.value)}
-                          placeholder={uiCopy("department_id:departments:id")}
-                        />
-                      </Field>
-                      <Field label={uiCopy("Cột bảo vệ bất biến khi cập nhật (cách nhau dấu phẩy)")}>
-                        <input
-                          className={`${inputClassName} text-xs`}
-                          value={protectedColsText}
-                          onChange={(e) => setProtectedColsText(e.target.value)}
-                          placeholder={uiCopy("vd: createdBy, sourceFormId")}
-                        />
-                      </Field>
-                      <label className="flex items-center gap-2 text-xs text-dx-fg">
-                        <input
-                          type="checkbox"
-                          checked={enforceOnWrite}
-                          onChange={(e) => setEnforceOnWrite(e.target.checked)}
-                        />
-                        {uiCopy("Bật rào chắn Table Protection (chặn ghi PK trùng / sai FK / sửa cột bảo vệ)")}
-                      </label>
-                      <div className="flex justify-end gap-2">
-                        <Button variant="primary" type="submit" disabled={contractBusy}>
-                          {contractBusy ? 'Đang lưu…' : 'Lưu Contract PK/FK'}
-                        </Button>
-                      </div>
+                  {draft && canEditContract ? (
+                    <form onSubmit={saveContract} aria-busy={contractBusy} className="mt-3 rounded-xl border border-dx-line bg-dx-subtle/50 p-3">
+                      <fieldset disabled={contractBusy} className="min-w-0 space-y-3">
+                        <Field label="JSON Schema" required>
+                          <textarea
+                            ref={schemaInput}
+                            rows={14}
+                            autoFocus
+                            spellCheck={false}
+                            aria-required="true"
+                            aria-invalid={Boolean(schemaError)}
+                            aria-describedby={schemaHelpId}
+                            className={`${inputClassName} min-w-0 font-mono`}
+                            value={draft.schema}
+                            onChange={event => {
+                              setDraft({ ...draft, schema: event.target.value });
+                              setSchemaError('');
+                            }}
+                            onBlur={() => validateSchema(draft.schema)}
+                          />
+                        </Field>
+                        <p
+                          id={schemaHelpId}
+                          role={schemaError ? 'alert' : undefined}
+                          className={`min-h-12 break-words text-xs leading-4 ${schemaError ? 'text-red-700 dark:text-red-300' : 'text-dx-muted'}`}
+                        >
+                          {schemaError || uiCopy('Use properties for fields and required for mandatory fields. Saving creates a new contract version.')}
+                        </p>
+                        <Field label={uiCopy("Khóa chính (Primary Key field)")}>
+                          <input
+                            className={`${inputClassName} text-xs`}
+                            value={draft.primaryKey}
+                            onChange={event => setDraft({ ...draft, primaryKey: event.target.value })}
+                            placeholder={uiCopy("vd: asset_code hoặc code")}
+                          />
+                        </Field>
+                        <Field label={uiCopy('Foreign keys (field:dataset:targetField per line)')}>
+                          <textarea
+                            rows={2}
+                            className={`${inputClassName} font-mono text-xs`}
+                            value={draft.foreignKeys}
+                            onChange={event => setDraft({ ...draft, foreignKeys: event.target.value })}
+                            placeholder={uiCopy("department_id:departments:id")}
+                          />
+                        </Field>
+                        <Field label={uiCopy("Cột bảo vệ bất biến khi cập nhật (cách nhau dấu phẩy)")}>
+                          <input
+                            className={`${inputClassName} text-xs`}
+                            value={draft.protectedColumns}
+                            onChange={event => setDraft({ ...draft, protectedColumns: event.target.value })}
+                            placeholder={uiCopy("vd: createdBy, sourceFormId")}
+                          />
+                        </Field>
+                        <label className="flex items-center gap-2 text-xs text-dx-fg">
+                          <input
+                            type="checkbox"
+                            checked={draft.enforceOnWrite}
+                            onChange={event => setDraft({ ...draft, enforceOnWrite: event.target.checked })}
+                          />
+                          {uiCopy("Bật rào chắn Table Protection (chặn ghi PK trùng / sai FK / sửa cột bảo vệ)")}
+                        </label>
+                        {contractError && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{contractError}</p>}
+                        <div className="flex justify-end">
+                          <Button variant="primary" type="submit">
+                            {uiCopy(contractBusy ? 'Saving…' : 'Save schema')}
+                          </Button>
+                        </div>
+                      </fieldset>
                     </form>
                   ) : null}
-                  {value ? (
+                  {value && !draft ? (
                     <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] text-slate-100">
                       {previewJson(value.schema, 800)}
                     </pre>

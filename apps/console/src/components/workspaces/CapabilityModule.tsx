@@ -36,11 +36,15 @@ const COMPONENTS = {
   agents: AgentsModule,
 } satisfies Record<(typeof MODULE_CATALOG)[number]['id'], unknown>;
 
-export function CapabilityModule({ module, product = 'city' }: { module: string; product?: string }) {
+export function CapabilityModule({ module, product = 'city', datasetId }: {
+  module: string;
+  product?: string;
+  datasetId?: string;
+}) {
   const uiCopy = useWorkspaceText();
   const client = useMemo(() => new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}}), [product]);
   const entry = MODULE_CATALOG.find((item) => item.id === module);
   if (!entry) return <p role="alert">{uiCopy("This capability is unavailable.")}</p>;
-  const Component = COMPONENTS[entry.id] as ComponentType<{ product?: string }>;
-  return <QueryClientProvider client={client}><Component product={product} /></QueryClientProvider>;
+  const Component = COMPONENTS[entry.id] as ComponentType<{ product?: string; datasetId?: string }>;
+  return <QueryClientProvider client={client}><Component product={product} datasetId={datasetId} /></QueryClientProvider>;
 }

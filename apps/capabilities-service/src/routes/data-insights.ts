@@ -45,7 +45,7 @@ import { loadDataset } from '../publication';
 import { csvCell } from '../tabular';
 import { assertRecipientBinding, readNotificationPreference } from './notifications';
 import { validateFormSchema } from '../form-schema';
-import { accessibleDataset, canUseOrganizationCommonCapabilities, personalParaIdentity, readContext, requiredDatasetApp, writeContext } from './shared';
+import { accessibleDataset, canUseOrganizationCommonCapabilities, expectedVersion, personalParaIdentity, readContext, requiredDatasetApp, writeContext } from './shared';
 import { canReadRecords, authenticatedReadContext, canReadCapabilityRecord, canReadRecordDrafts, canWriteDataset, readableRecordsWhere } from './shared';
 import {
   createScoped, deleteScoped, getScoped, listScoped, newId, nowIso, objectValue, optionalString,
@@ -371,10 +371,14 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       where: { datasetId: dataset.data.id }, orderBy: { field: 'version', direction: 'desc' }, limit: 1,
     });
     const previousContract = previous.items[0]?.data;
+    const previousVersion = previousContract?.version ?? 0;
+    const ifVersion = expectedVersion(req, { ifVersion: b.ifVersion });
+    const versionConflict = () => apiError(409, 'version_conflict', 'The dataset contract changed. Reopen the editor to load the latest version.');
+    if (ifVersion !== undefined && ifVersion !== previousVersion) throw versionConflict();
     const check = checkSchemaCompatibility(previousContract?.schema || null, schema, compatibility);
     if (!check.compatible && b.migration !== true) {
       throw apiError(409, 'incompatible_schema', check.reason || 'schema change is not compatible', {
-        compatibility, previousVersion: previousContract?.version || 0,
+        compatibility, previousVersion,
       });
     }
     const primaryKey = optionalString(b.primaryKey, 'primaryKey', 80);
@@ -386,8 +390,11 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
         }))
       : undefined;
     const protectedColumns = b.protectedColumns !== undefined ? stringArray(b.protectedColumns, 'protectedColumns', 50) : undefined;
+    const version = previousVersion + 1;
     const contract = await createScoped(client, COLLECTIONS.contracts, principal, {
-      datasetId: dataset.data.id, version: (previousContract?.version || 0) + 1,
+      // Concurrent saves based on the same version compete for this document ID.
+      id: eventIdFor(['dataset-contract', dataset.data.id, String(version)]),
+      datasetId: dataset.data.id, version,
       schema, semanticTypes: objectValue(b.semanticTypes, 'semanticTypes', 50_000),
       owner: optionalString(b.owner, 'owner', 200), sla: optionalString(b.sla, 'sla', 200),
       retentionDays: b.retentionDays === undefined ? dataset.data.retentionDays : Number(b.retentionDays),
@@ -397,7 +404,10 @@ export function registerDataInsightRoutes(app: Express, config: ServiceConfig): 
       ...(foreignKeys?.length ? { foreignKeys } : {}),
       ...(b.enforceOnWrite === true ? { enforceOnWrite: true } : {}),
       ...(protectedColumns?.length ? { protectedColumns } : {}),
-    } as any) as unknown as ContractRecord;
+    }).catch((error: unknown) => {
+      if (isConflict(error)) throw versionConflict();
+      throw error;
+    });
     await recordAudit(client, config, {
       actor: principal.subject, tenant: principal.tenantKey, action: 'data.contract.create',
       correlationId: correlationIdOf(req), details: { datasetId: dataset.data.id, version: contract.version, compatibility, migration: b.migration === true },
