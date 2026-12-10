@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 
 const SESSION_KEY = 'synapsedx.console.session.v1';
@@ -279,6 +280,20 @@ test('administrator can change the publication review policy', async ({ page }) 
   await page.click('[data-action="save-settings"]');
   await expect(page.getByText('Publication policy saved.')).toBeVisible();
   await expect(page.getByText('Review required')).toBeVisible();
+});
+
+test('administrator can download the managed SynapseDX platform manifest', async ({ page }) => {
+  await openAs(page, 'admin', '/admin/settings');
+  await expect(page.getByText('Platform as Code', { exact: true })).toBeVisible();
+  const consoleLink = page.getByRole('link', { name: 'Open SynapseOne Console' });
+  await expect(consoleLink).toHaveAttribute('href', /\/platform-as-code$/);
+  const pending = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download SynapseDX manifest' }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe('synapsedx.json');
+  const saved = await readFile(await download.path(), 'utf8');
+  const managed = await readFile(new URL('../../../../infra/platform/synapsedx.json', import.meta.url), 'utf8');
+  expect(JSON.parse(saved)).toEqual(JSON.parse(managed));
 });
 
 test('login form exchanges credentials and opens the administrator overview', async ({ page }) => {

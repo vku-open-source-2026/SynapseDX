@@ -6,6 +6,9 @@ Keep a Changelog format and version tags use Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **Platform as Code manifest.** Manage the default Base collections, Queue,
+  and Stream topic in `infra/platform/synapsedx.json`. Download the manifest
+  from the Admin Console or preview and apply it with SynapseOne CLI 0.14.0.
 - **RFC 3161 timestamp display for evidence.** Signature records expose
   `timestampStatus`/`timestampGenTime`; the Drive signature panel shows TSA
   time and verification explains whether trusted time is present. A valid
