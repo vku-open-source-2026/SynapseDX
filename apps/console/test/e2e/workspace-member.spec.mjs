@@ -454,22 +454,30 @@ for (const admin of [false, true]) {
 test('Monitor HPDI refreshes the organization assessment while the DSS source changes', async ({ page }) => {
   await mockMember(page, ['reports'], false, { sourceFixture: true });
   await page.clock.install();
-  let count = 0;
+  // Keep the shared assessment stable across requests during page startup.
+  let scores = [40, 24, 24, 12];
   await page.route('**/v1/capabilities/dss/hpdi', route => route.fulfill({ json: {
     assessment: { assessmentId: 'assessment-1', period: '2026-12', scope: 'Tổ chức',
       methodVersion: 'synapsedx-operational-v1', sharedAt: '2026-12-06T12:00:00Z',
-      scores: ++count === 1 ? [40, 24, 24, 12] : [38, 24, 24, 14] },
+      scores },
   } }));
   await page.goto('/workspace?section=dss');
   await expect(page.getByRole('heading', { name: 'Monitor HPDI' })).toBeVisible();
   await expect(page.getByRole('img', { name: /H 40%, P 24%, D 24%, I 12%/ })).toBeVisible();
-  await page.getByLabel('Nguồn dữ liệu DSS').selectOption('city-incidents');
+  const source = page.getByLabel('Nguồn dữ liệu DSS');
+  await source.selectOption('city-incidents');
+  await expect(page.getByText('Đang xem Sự cố hạ tầng · City')).toBeVisible();
+  await expect(page.getByRole('img', { name: /H 40%, P 24%, D 24%, I 12%/ })).toBeVisible();
+
+  scores = [38, 24, 24, 14];
   await page.clock.fastForward(61_000);
   await expect(page.getByRole('img', { name: /H 38%, P 24%, D 24%, I 14%/ })).toBeVisible();
   await expect(page.getByText(/Kiểm tra thành công lúc/)).toBeVisible();
+
+  scores = [36, 24, 24, 16];
   await page.getByRole('button', { name: 'Cập nhật HPDI' }).click();
-  await expect.poll(() => count).toBeGreaterThanOrEqual(3);
-  await page.getByLabel('Nguồn dữ liệu DSS').selectOption(':demo');
+  await expect(page.getByRole('img', { name: /H 36%, P 24%, D 24%, I 16%/ })).toBeVisible();
+  await source.selectOption(':demo');
   await expect(page.getByRole('img', { name: /H 37%, P 23%, D 24%, I 16%/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cập nhật HPDI' })).toHaveCount(0);
 });
