@@ -288,6 +288,9 @@ infra/                     Edge reverse-proxy snippets and deployment configs
 docs/                      API specification, runner contract, and DX-OS tier model
 ```
 
+The [Platform as Code manifest](infra/platform/README.md) manages the default
+SynapseOne resources used by SynapseDX.
+
 ## Documentation & Testing
 
 - [API Specification](docs/API.md) — full endpoint, pagination, concurrency, and error reference

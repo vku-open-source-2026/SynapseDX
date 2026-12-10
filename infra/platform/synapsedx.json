@@ -1,0 +1,406 @@
+{
+  "apiVersion": "synapseone.space/v1",
+  "resources": [
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_agent_runs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_agents",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_approvals",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_audit",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_chat_messages",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_chat_rooms",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_comments",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_contracts",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_dashboards",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_dataset_snapshots",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_datasets",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_files",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_form_submissions",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_form_versions",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_forms",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_hpdi_assessments",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_hpdi_operational",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_hpdi_shares",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_inbox",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_job_runs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_jobs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_kpi_checkins",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_kpis",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_lineage",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_milestones",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_module_settings",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_notification_preferences",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_notification_refs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_notification_templates",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_ocr_jobs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_org_units",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_pages",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_para_nodes",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_para_personal_files",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_para_pins",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_para_shares",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_para_thread_references",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_people",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_plans",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_process_instances",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_processes",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_project_dependencies",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_project_tasks",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_projects",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_quality_rules",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_quality_runs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_rag_chunks",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_rag_documents",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_rag_queries",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_raid",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_records",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_report_runs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_reports",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_settings",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_signatures",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_thread_comments",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_thread_reactions",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_thread_reports",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_thread_uploads",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_threads",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_timesheets",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_warehouse_dashboards",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_warehouse_reports",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_admin_api_keys",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_apps",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_installs",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_members",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_plugin_revisions",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_plugin_snapshots",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_plugins",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspace_tokens",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_capability_workspaces",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_knowledge_chunks",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_knowledge_documents",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_kttv_hazards",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_kttv_state",
+      "spec": {}
+    },
+    {
+      "kind": "BaseCollection",
+      "name": "synapsedx_sos_response_cases",
+      "spec": {}
+    },
+    {
+      "kind": "Queue",
+      "name": "synapsedx-capability-events",
+      "spec": {
+        "maxAttempts": 8,
+        "visibilityTimeoutSeconds": 30
+      }
+    },
+    {
+      "kind": "StreamTopic",
+      "name": "synapsedx-capability-events",
+      "spec": {
+        "maxLen": 100000,
+        "retentionMs": 604800000
+      }
+    }
+  ]
+}

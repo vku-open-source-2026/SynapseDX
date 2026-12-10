@@ -3,7 +3,7 @@
 /** Session, publication policy, API keys and role model. */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LogOut, ShieldCheck, Copy, Check } from 'lucide-react';
+import { LogOut, ShieldCheck, Copy, Check, Download, ExternalLink } from 'lucide-react';
 import { api, getHealth } from '../../lib/api';
 import { formatApiError } from '../../lib/httpClient';
 import { useAdminT } from '../../lib/i18n-context';
@@ -13,6 +13,10 @@ import { useToastStore } from '../../stores/toastStore';
 import { Button, Card, CardHeader, Chip, ConfirmDialog, Pill } from '../../components/ui';
 import { ModalError } from '../../components/Modal';
 import { ApiKeysCard } from './ApiKeysCard';
+
+const PLATFORM_MANIFEST_URL = new URL('../../../../../infra/platform/synapsedx.json', import.meta.url).href;
+const SYNAPSEONE_CONSOLE = (import.meta.env.VITE_SYNAPSEONE_CONSOLE_URL || 'https://cloud.synapseone.space').replace(/\/$/, '');
+const PLATFORM_LINK_CLASS = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-dx-border px-3 text-sm font-medium text-dx-fg hover:bg-dx-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-dx-accent';
 
 const ROLE_MODEL = [
   { role: 'Administrator', textVi: 'Toàn quyền, cài đặt tổ chức và quản lý vai trò.', textEn: 'Full control, tenant settings and role visibility.' },
@@ -190,6 +194,26 @@ export function SettingsPage() {
           </div>
         </Card>
       </section>
+
+      {canReadSettings && (
+        <Card>
+          <CardHeader
+            title="Platform as Code"
+            description={t(
+              'Manifest này khai báo các collection và kênh sự kiện mặc định mà SynapseDX sử dụng trên SynapseOne.',
+              'This manifest declares the default collections and event channels SynapseDX uses on SynapseOne.',
+            )}
+          />
+          <div className="flex flex-wrap gap-2 px-5 py-4">
+            <a className={PLATFORM_LINK_CLASS} href={PLATFORM_MANIFEST_URL} download="synapsedx.json">
+              <Download size={16} aria-hidden="true" /> {t('Tải manifest SynapseDX', 'Download SynapseDX manifest')}
+            </a>
+            <a className={PLATFORM_LINK_CLASS} href={`${SYNAPSEONE_CONSOLE}/platform-as-code`} target="_blank" rel="noreferrer">
+              <ExternalLink size={16} aria-hidden="true" /> {t('Mở Console SynapseOne', 'Open SynapseOne Console')}
+            </a>
+          </div>
+        </Card>
+      )}
 
       <Card>
         <CardHeader
