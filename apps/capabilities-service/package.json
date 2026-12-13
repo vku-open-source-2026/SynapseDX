@@ -12,13 +12,13 @@
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "2.0.96",
-    "@synapseone/sdk": "^0.9.1",
+    "@synapseone/sdk": "^0.10.2",
     "ai": "6.0.343",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "cheerio": "^1.2.0",
     "express": "^4.21.2",
-    "image-size": "2.1.0",
+    "image-size": "2.3.0",
     "pdf-parse": "^1.1.1"
   },
   "devDependencies": {
