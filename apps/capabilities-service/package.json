@@ -19,7 +19,7 @@
     "cheerio": "^1.2.0",
     "express": "^4.21.2",
     "image-size": "2.1.0",
-    "pdf-parse": "^1.1.1"
+    "pdf-parse": "^2.4.5"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
